@@ -1,0 +1,37 @@
+# `drift-audit` — Whole-Repository Hygiene & Drift Audit
+
+Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions.
+
+**Default behavior: Read-only audit first.** Do not delete files or create or update Issues until the user confirms the triage table, unless cleanup execution was explicitly requested.
+
+## Workflow
+
+1. **Inventory & Read Context**
+   - List tracked docs, agent entrypoints, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included).
+   - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Drift Rules](../references/drift-rules.md).
+
+2. **Evaluate Against Shared Checks & Assign Actions**
+   - Evaluate the inventory against the shared checks in [Drift Rules](../references/drift-rules.md), and assign each item an action:
+     - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
+     - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
+     - `DEDUP` — Duplicated rules or agent entrypoints; consolidate into the single canonical owner and replace extras with links (or a one-line pointer or symlink for host-required aliases).
+     - `DISTILL` — Tracked alignment materials, shadow specs, or temporary artifacts with surviving active invariants; extract those invariants into Tier-2 or Tier-3, then remove the file from Git tracking.
+     - `MIGRATE [Tier 2]` — Implementation-coupled details inside standalone docs; move beside the relevant code or config line as a Tier-2 inline comment.
+     - `ADD / TIGHTEN` — Missing or drifted Tier-2 comments, Tier-3 docs, or doc headers.
+     - `RESOLVE` — `@review-note` and `TODO(#id)` / `FIXME(#id)` markers resolved per [Live Code Anchors](../references/code-anchors.md) (including the Four-State Liveness Resolution Matrix).
+     - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue, then remove the tracked item from Git tracking (or delete the marker).
+     - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
+
+3. **Output Triage Table & Confirm**
+   - Summarize unchanged `KEEP` items briefly, and list every actionable finding in one table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md):
+
+   ```markdown
+   | Action | Check | Anchor | Finding | Proposed Change |
+   | :--- | :--- | :--- | :--- | :--- |
+   | <action> | <check> | `<sha>:path#<target>` | What drifted or violated IDD | Exact edit or Issue action |
+   ```
+
+   - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
+
+4. **Post-Cleanup Verification**
+   - After applying approved cleanups, re-check the shared checks from [Drift Rules](../references/drift-rules.md) (including relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).

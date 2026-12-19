@@ -1,0 +1,117 @@
+<p align="center">
+  <img src="../assets/ofidd-banner.png" alt="OFIDD — Open Framework for Invariant-Driven Development" width="100%" />
+</p>
+
+<h1 align="center">OFIDD</h1>
+
+<p align="center">
+  <strong>Specs will drift. Trust what you ship.</strong><br />
+  Marco abierto para Desarrollo Guiado por Invariantes (Invariant-Driven Development, IDD) — mantén tu base de código autoexplicativa, libre de deriva y preparada para agentes de IA, sin mantener carpetas paralelas de especificaciones.
+</p>
+
+<p align="center">
+  <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=flat-square&label=Verify&labelColor=18181B" alt="Verify" /></a>
+  <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-E5B84B?style=flat-square&labelColor=18181B" alt="Agent Skills: compatible" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-E5B84B?style=flat-square&labelColor=18181B" alt="Runtime: zero deps" /></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-E5B84B?style=flat-square&labelColor=18181B" alt="License: MIT" /></a>
+</p>
+
+<p align="center">
+  <a href="../README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · Español · <a href="README.de.md">Deutsch</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+> Esta es una traducción general del [README en inglés](../README.md) (fuente canónica). Todas las especificaciones normativas y plantillas residen directamente en `skills/ofidd/references/` y `skills/ofidd/assets/templates/`.
+
+---
+
+## Inicio rápido
+
+Pégalo en tu agente de programación (p. ej., Codex, Claude Code, Cursor, Antigravity, Copilot, Windsurf):
+
+```text
+Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
+```
+
+O ejecuta `npx skills add CNJ-Devs/ofidd` directamente, o copia `skills/ofidd/` a `~/.agents/skills/ofidd` (global) / `.agents/skills/ofidd` (proyecto) — sigue [Agent Skills](https://agentskills.io).
+
+## ¿Por qué IDD?
+
+Mantener especificaciones persistentes en prosa en paralelo al código (un patrón ampliamente promovido bajo **Spec-Driven Development, SDD**) crea dos fuentes de verdad desde el primer momento, que se desalinean en cuanto un cambio en el código omite actualizar la documentación. Al mismo tiempo, como los agentes de programación tratan el contexto del repositorio como autoritativo e imitan los patrones existentes, la prosa desactualizada o inexacta los induce directamente a error. Eliminar toda documentación y comentarios evita esa deriva, pero descarta el contexto que el código no puede expresar y hace que se repitan los mismos errores.
+
+**IDD resuelve esto dando a cada hecho un único lugar canónico** — el código posee el comportamiento actual, el contexto no derivable vive junto al código o en pocos documentos de propietario único, y ninguna especificación sombra, hoja de ruta estática ni `TODO` suelto contamina el repositorio.
+
+```diff
+@@ repo @@
+- specs/auth.md          # refleja el código; caduca en el siguiente cambio
+- ROADMAP.md             # planes futuros mezclados con la verdad actual
++ .ofidd/                # materiales de alineación en gitignore; retirados al verificar
+
+@@ code @@
+- // do not touch        # sin premisa falsable
+- // TODO: fix later     # huérfano, sin responsable
++ // @review-note CONCURRENCY [ref:#418]: flush before close; client drops trailing ACK on EOF.
++ // TODO(#142): replace sequential fetch once cursor endpoint lands.
+
+@@ commit @@
+- fix: socket bug
++ fix(socket): flush queue before close
++
++ Client drops trailing ACK on EOF when closed mid-flush.
++
++ Evidence: npm test -- socket.spec.ts (red -> green, 14 passed).
++ Refs: PR #423
+```
+
+| Tipo | Lugar canónico |
+| :--- | :--- |
+| **Comportamiento inferible del código** | Código fuente, tipos y configuraciones/esquemas autoritativos *(cero prosa)* |
+| **Contexto local no inferible** | Comentario en línea o `@review-note` |
+| **Invariantes transversales** | Documento Tier-3 puntual (`Owns` / `Excludes` / `Recheck when`) |
+| **Bugs y trabajo futuro** | Gestor de Issues (`Type × Status`, enlazado vía `TODO(#id)`) |
+| **Alineación pre-código** | Sin seguimiento en Git (externo o en gitignore, p. ej., `.ofidd/`), retirado tras verificarse |
+| **Prueba de verificación** | Cuerpo del PR y mensaje de commit Git |
+
+*Enrutamiento por defecto — consulta [Embudo de Información de Tres Niveles](../skills/ofidd/references/three-tier-funnel.md) para ver todas las reglas y exenciones (p. ej., comentarios en configs sin tipado, runbooks, `.env.example`, `.json` estricto).*
+
+## Uso
+
+Sin comandos especiales — pídeselo a tu agente en lenguaje natural:
+
+- **Configurar un repositorio** — prepara `AGENTS.md`, plantillas de Issue/PR y etiquetas opcionales sin sobrescribir archivos existentes.
+  ```text
+  Initialize ofidd in this repository.
+  ```
+- **Escribir cambios sin deriva** — mantiene alineados el código, los comentarios en línea, la documentación y los Issues mientras construyes.
+  ```text
+  Implement this change following ofidd rules.
+  ```
+- **Revisar un diff antes de hacer commit** — inspecciona cambios sin confirmar o el diff de un PR en busca de deriva, docs caducados y `TODO` sin dueño.
+  ```text
+  Check my current diff with ofidd before I commit.
+  ```
+- **Auditar todo un repositorio** — escanea el repositorio primero en solo lectura y luego ayuda a migrar docs obsoletos a Issues.
+  ```text
+  Run a read-only ofidd audit on this repository.
+  ```
+
+## Arquitectura
+
+<p align="center">
+  <img src="../assets/ofidd-architecture.png" alt="Arquitectura unidireccional de OFIDD — SKILL.md, playbooks, references y assets/templates" width="100%" />
+</p>
+
+OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` mediante un grafo de dependencias estrictamente unidireccional verificado por CI: las capas inferiores nunca referencian a las superiores y ninguna regla se duplica entre capas.
+
+- **Punto de entrada completo e índice de reglas:** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
+- **Reglas canónicas y plantillas concretas:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+
+## Alcance
+
+- **Cubre (`Owns`):** claridad del código, prevención de deriva, gobernanza de Issues y procedencia de evidencia — agnóstico respecto a lenguaje, framework de aplicación, test runner o stack de CI.
+- **Requisitos previos:** Git, GitHub Issues y Pull Requests (para el ciclo completo) y un agente de programación (sin CLI, runtime ni dependencias de paquetes).
+- **Aún no soportado:** plataformas distintas de GitHub, gestores de Issues externos o repositorios sin flujo de Pull Requests (el ciclo completo actualmente está orientado a GitHub Issues y Pull Requests).
+- **Fuera de alcance:** repositorios de especificaciones upstream (RFCs, estándares de protocolo) donde la prosa es el entregable principal.
+
+## Licencia
+
+[MIT](../LICENSE)

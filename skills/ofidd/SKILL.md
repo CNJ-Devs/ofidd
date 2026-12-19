@@ -1,0 +1,38 @@
+---
+name: ofidd
+description: >-
+  Invariant-Driven Development (IDD) skill for keeping codebases self-explanatory,
+  drift-free, and agent-ready without shadow spec directories. Enforces the
+  three-tier information funnel (What/How/Why clarity + Single-Owner docs), verifiable
+  @review-note and Issue-linked TODO(#id) code anchors, orthogonal Type × Status
+  issue governance with two-layer evidence, commit-locked PR and Git history
+  evidence trails, untracked pre-code alignment, pre-commit/PR drift-guard checks, and
+  repo-wide drift-audit cleanups. Use when bootstrapping a repo, writing
+  code/docs/issues, reviewing diffs or PRs, or auditing stale docs.
+---
+
+# OFIDD — Open Framework for Invariant-Driven Development (IDD)
+
+Every fact has **one canonical home (SSOT)**: code, inline comments, and rare standalone docs work together so agents can unambiguously determine every part's **What, How, and Why** — while prose never mirrors what code already expresses. Eliminate parallel shadow spec directories and static future-state docs (e.g., `specs/`, `ROADMAP.md`) without losing non-derivable context.
+
+## Core Principles & Rules
+
+1. [Three-Tier Information Funnel](references/three-tier-funnel.md) — Three-tier admission filter, Single-Owner rules, doc headers, and exemptions.
+2. [Live Code Anchors](references/code-anchors.md) — Verifiable `@review-note` assertions and `TODO(#id)` / `FIXME(#id)` Issue closed loops.
+3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
+4. [Evidence Trail](references/evidence-trail.md) — Commit-locked source anchors, objective PR proof, and default-branch Git commit messages.
+5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-verification retirement.
+6. [Drift Rules](references/drift-rules.md) — Shared reading prerequisite and drift-check criteria for diff and full-repo reviews.
+
+## Playbooks
+
+| Playbook | When to Use |
+| :--- | :--- |
+| **[`init`](playbooks/init.md)** | Bootstrap a repository for OFIDD (e.g., `AGENTS.md`, templates, and labels) |
+| **[`write`](playbooks/write.md)** | Write code, inline comments, docs, and Issues without creating drift |
+| **[`drift-guard`](playbooks/drift-guard.md)** | Guard uncommitted or PR diffs before commit/merge |
+| **[`drift-audit`](playbooks/drift-audit.md)** | Audit a full repository read-only first and migrate stale docs |
+
+## Execution Rule
+
+Select the matching playbook above, load it along with its referenced principles under `references/` and templates under `assets/templates/`, and apply them directly — `references/` owns core principles and lifecycle rules, and `assets/templates/` owns concrete artifact schemas and fields.
