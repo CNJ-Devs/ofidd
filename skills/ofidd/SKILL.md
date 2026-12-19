@@ -5,8 +5,9 @@ description: >-
   drift-free, and agent-ready without shadow spec directories. Enforces the
   three-tier information funnel (What/How/Why clarity + Single-Owner docs), verifiable
   @review-note and Issue-linked TODO(#id) code anchors, orthogonal Type × Status
-  issue governance with two-layer evidence, commit-locked PR and Git history
-  evidence trails, untracked pre-code alignment, pre-commit/PR drift-guard checks, and
+  issue governance with two-layer evidence, deterministic verification gates,
+  commit-locked PR and Git history evidence trails, untracked pre-code alignment,
+  pre-commit/PR drift-guard checks, and
   repo-wide drift-audit cleanups. Use when bootstrapping a repo, writing
   code/docs/issues, reviewing diffs or PRs, or auditing stale docs.
 ---
@@ -20,7 +21,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 1. [Three-Tier Information Funnel](references/three-tier-funnel.md) — Three-tier admission filter, Single-Owner rules, doc headers, and exemptions.
 2. [Live Code Anchors](references/code-anchors.md) — Verifiable `@review-note` assertions and `TODO(#id)` / `FIXME(#id)` Issue closed loops.
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
-4. [Evidence Trail](references/evidence-trail.md) — Commit-locked source anchors, objective PR proof, and default-branch Git commit messages.
+4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-verification retirement.
 6. [Drift Rules](references/drift-rules.md) — Shared reading prerequisite and drift-check criteria for diff and full-repo reviews.
 

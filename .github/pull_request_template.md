@@ -12,7 +12,9 @@
 <!-- Keep plain bullets (not checkboxes) so post-deploy checks do not block merge gates. Remove if unused. -->
 -
 
-## Drift Check
+## Pre-Review Checks
+<!-- Check each box only when verified on final HEAD. If no deterministic verification gate applies, replace the first checkbox with `- N/A — <brief reason>` instead of ticking it blindly. -->
+- [ ] Passed applicable deterministic verification gates (recorded in `## Verification Evidence`)
 - [ ] Passed the OFIDD drift checks
 
 ## Linked Issues
