@@ -22,6 +22,6 @@ Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Info
    - Keep unrequested fixes and future-state backlog notes out of the active PR and Git-tracked files.
 
 6. **Prepare Verification Evidence & Retire Temporary Files**
-   - Run the relevant checks on final `HEAD` and capture the applicable proof per [Evidence Trail](../references/evidence-trail.md) and [`pull_request_template.md`](../assets/templates/pull_request_template.md).
+   - Run applicable deterministic verification gates on final `HEAD` (or record `N/A` when none apply), capture objective proof per [Evidence Trail](../references/evidence-trail.md) and [`pull_request_template.md`](../assets/templates/pull_request_template.md), and confirm the diff passes [`drift-guard`](drift-guard.md) before review.
    - Draft the PR using [`pull_request_template.md`](../assets/templates/pull_request_template.md) and prepare the Git commit message from [`commit-message.md`](../assets/templates/commit-message.md) for commits landing on the default branch (per [Evidence Trail](../references/evidence-trail.md)).
    - Keep disposable verification artifacts out of Git tracking. Once the derived verification gates pass and proof lands in the PR and Git history, remove expired temporary alignment copies from any local gitignored directory.
