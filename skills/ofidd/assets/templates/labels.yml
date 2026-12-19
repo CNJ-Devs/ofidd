@@ -1,0 +1,32 @@
+# Orthogonal Issue labels (Type × Status): one type:* and one status:* per Issue.
+# Descriptions stay within GitHub's 100-character limit.
+
+# Type labels (mutually exclusive)
+- name: type:bug
+  color: "D73A4A"
+  description: "Broken, incorrect, crashing, or regressed behavior relative to expected contract."
+
+- name: type:improvement
+  color: "006B75"
+  description: "Refactor, optimization, hardening, DX enhancement, or cleanup of working behavior."
+
+- name: type:feature
+  color: "5319E7"
+  description: "New capability or requirement not yet supported."
+
+# Status labels (evidence maturity, mutually exclusive)
+- name: status:unconfirmed
+  color: "E99695"
+  description: "Symptom observed before root-cause localization or reliable reproduction steps exist."
+
+- name: status:triage
+  color: "FBCA04"
+  description: "Actively under investigation or awaiting scope confirmation."
+
+- name: status:ready
+  color: "0E8A16"
+  description: "All required readiness fields are consolidated in the Issue body; ready to implement."
+
+- name: status:parked
+  color: "CFD3D7"
+  description: "Intentionally deferred due to external dependency or priority (rationale in comments)."

@@ -1,0 +1,115 @@
+<p align="center">
+  <img src="assets/ofidd-banner.png" alt="OFIDD — Open Framework for Invariant-Driven Development" width="100%" />
+</p>
+
+<h1 align="center">OFIDD</h1>
+
+<p align="center">
+  <strong>Specs will drift. Trust what you ship.</strong><br />
+  An open framework for Invariant-Driven Development (IDD) — keep your codebase self-explanatory, drift-free, and agent-ready without shadow spec folders.
+</p>
+
+<p align="center">
+  <a href=".github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=flat-square&label=Verify&labelColor=18181B" alt="Verify" /></a>
+  <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-E5B84B?style=flat-square&labelColor=18181B" alt="Agent Skills: compatible" /></a>
+  <a href="skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-E5B84B?style=flat-square&labelColor=18181B" alt="Runtime: zero deps" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-E5B84B?style=flat-square&labelColor=18181B" alt="License: MIT" /></a>
+</p>
+
+<p align="center">
+  English · <a href="i18n/README.ja.md">日本語</a> · <a href="i18n/README.ko.md">한국어</a> · <a href="i18n/README.es.md">Español</a> · <a href="i18n/README.de.md">Deutsch</a> · <a href="i18n/README.zh-CN.md">简体中文</a>
+</p>
+
+---
+
+## Quick Start
+
+Paste into your coding agent (e.g., Codex, Claude Code, Cursor, Antigravity, Copilot, Windsurf):
+
+```text
+Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
+```
+
+Or run `npx skills add CNJ-Devs/ofidd` directly, or copy `skills/ofidd/` to `~/.agents/skills/ofidd` (global) / `.agents/skills/ofidd` (project) — follows [Agent Skills](https://agentskills.io).
+
+## Why IDD?
+
+Keeping persistent prose specs alongside code (a pattern widely promoted under **Spec-Driven Development, SDD**) creates two sources of truth from the start, which drift apart the moment a code change misses a doc update. Meanwhile, because coding agents treat repository context as authoritative and imitate existing patterns, stale or inaccurate prose actively misleads them. Stripping all documentation and comments avoids that drift, but discards context code cannot express — causing the same mistakes to repeat.
+
+**IDD solves this by giving every fact one canonical home** — code owns present behavior, non-derivable context lives beside the code or in rare single-owner docs, and no shadow specs, static roadmaps, or bare `TODO`s pollute the repo.
+
+```diff
+@@ repo @@
+- specs/auth.md          # mirrors code; goes stale on next change
+- ROADMAP.md             # future plans mixed with live truth
++ .ofidd/                # gitignored alignment materials; retired once verified
+
+@@ code @@
+- // do not touch        # no falsifiable premise
+- // TODO: fix later     # orphaned, no owner
++ // @review-note CONCURRENCY [ref:#418]: flush before close; client drops trailing ACK on EOF.
++ // TODO(#142): replace sequential fetch once cursor endpoint lands.
+
+@@ commit @@
+- fix: socket bug
++ fix(socket): flush queue before close
++
++ Client drops trailing ACK on EOF when closed mid-flush.
++
++ Evidence: npm test -- socket.spec.ts (red -> green, 14 passed).
++ Refs: PR #423
+```
+
+| Kind | Canonical Home |
+| :--- | :--- |
+| **Code-inferable behavior** | Source code, types, and authoritative configs/schemas *(zero prose)* |
+| **Non-inferable local context** | Inline comment or `@review-note` |
+| **Cross-cutting invariants** | Rare Tier-3 doc (`Owns` / `Excludes` / `Recheck when`) |
+| **Bugs & future work** | Issue tracker (`Type × Status`, linked via `TODO(#id)`) |
+| **Pre-code alignment** | Untracked (external or gitignored, e.g., `.ofidd/`), retired once verified |
+| **Verification proof** | PR body & Git commit message |
+
+*Default routing — see [Three-Tier Information Funnel](skills/ofidd/references/three-tier-funnel.md) for full rules and exemptions (e.g., typeless config comments, runbooks, `.env.example`, strict `.json`).*
+
+## Usage
+
+No commands needed — just ask your agent in plain language:
+
+- **Set up a repository** — configures `AGENTS.md`, Issue/PR templates, and optional labels without overwriting existing files.
+  ```text
+  Initialize ofidd in this repository.
+  ```
+- **Write changes drift-free** — keeps code, inline comments, docs, and Issues aligned as you build.
+  ```text
+  Implement this change following ofidd rules.
+  ```
+- **Check a diff before committing** — inspects uncommitted changes or a PR diff for drift, stale docs, and bare `TODO`s.
+  ```text
+  Check my current diff with ofidd before I commit.
+  ```
+- **Audit an entire repository** — scans the repo read-only first, then helps migrate stale docs to Issues.
+  ```text
+  Run a read-only ofidd audit on this repository.
+  ```
+
+## Architecture
+
+<p align="center">
+  <img src="assets/ofidd-architecture.png" alt="OFIDD One-Way Architecture — SKILL.md, playbooks, references, and assets/templates" width="100%" />
+</p>
+
+OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-way dependency graph verified by CI: lower layers never reference upper layers, and no rule is duplicated across layers.
+
+- **Full entrypoint & rule index:** [`skills/ofidd/SKILL.md`](skills/ofidd/SKILL.md)
+- **Canonical rules & concrete templates:** [`skills/ofidd/references/`](skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](skills/ofidd/assets/templates/)
+
+## Scope
+
+- **Owns:** codebase clarity, drift prevention, issue governance, and evidence provenance — agnostic to language, application framework, test runner, or CI stack.
+- **Prerequisites:** Git, GitHub Issues & Pull Requests (for the full loop), and a coding agent (no CLI, runtime, or package dependencies).
+- **Not yet supported:** non-GitHub hosts, external Issue trackers, or repos without a Pull Request workflow (the full loop currently targets GitHub Issues and Pull Requests).
+- **Out of scope:** upstream specification repos (RFCs, protocol standards) where prose is the primary deliverable.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,39 @@
+# `init` — Bootstrap `ofidd` in a Repository
+
+Load [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Issue Governance](../references/issue-governance.md), and [Pre-Code Alignment](../references/pre-code-alignment.md).
+
+## Workflow
+
+1. **Inspect Existing Setup (Do Not Clobber)**
+   - Check for existing agent instruction files (e.g., `AGENTS.md`, `CLAUDE.md`) and PR/Issue templates under `.github/`.
+   - Check for existing CI or doc-sync tests that lock documentation text (`TEST-LOCKED` anchors).
+
+2. **Establish One Canonical Agent Entrypoint (Default `AGENTS.md`)**
+   - Pick **one** canonical instruction file for shared agent rules (default `AGENTS.md`).
+   - Create the file if absent, or update it in place without duplicating existing commands or rules. Keep only active repository red lines, verification commands, and — if not already present — a brief OFIDD pointer (do **not** copy rules from `references/` into `AGENTS.md`):
+
+   ```markdown
+   ## Documentation & Drift Rules (`ofidd`)
+
+   This repository follows [OFIDD](https://github.com/CNJ-Devs/ofidd). When writing changes, updating docs, comments, or code anchors, managing Issues, preparing PR evidence, or checking for drift, load and follow the `ofidd` skill as the sole authoritative rule source. If it is not installed locally, install it (e.g., `npx skills add CNJ-Devs/ofidd`) or read the canonical specification under `skills/ofidd/` at the link above.
+   ```
+   - **Multiple existing instruction files (e.g., `CLAUDE.md` alongside `AGENTS.md`)**: Merge active non-Tier-1 invariants into the canonical entrypoint, then delete the secondary file — or replace its body with a single-line pointer (e.g., `@AGENTS.md`) or symlink if host tooling requires that filename.
+
+3. **Install PR & Issue Templates**
+   - Copy the templates into `.github/` without overwriting existing templates (confirm before merging or replacing any existing file):
+     - [`assets/templates/pull_request_template.md`](../assets/templates/pull_request_template.md) → `.github/pull_request_template.md`
+     - [`assets/templates/ISSUE_TEMPLATE/bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml) → `.github/ISSUE_TEMPLATE/bug.yml`
+     - [`assets/templates/ISSUE_TEMPLATE/improvement.yml`](../assets/templates/ISSUE_TEMPLATE/improvement.yml) → `.github/ISSUE_TEMPLATE/improvement.yml`
+     - [`assets/templates/ISSUE_TEMPLATE/feature.yml`](../assets/templates/ISSUE_TEMPLATE/feature.yml) → `.github/ISSUE_TEMPLATE/feature.yml`
+
+4. **Create Orthogonal Issue Labels (Optional)**
+   - If authorized to configure repository labels on GitHub, ensure the labels defined in [`assets/templates/labels.yml`](../assets/templates/labels.yml) exist.
+
+5. **Avoid Placeholder Docs & Ignore a Local Workspace**
+   - Do **not** create empty placeholder docs, future-state backlog docs, or blank stubs (e.g., empty files under `docs/` or a `ROADMAP.md`).
+   - Only create a standalone Tier-3 spec doc (e.g., under `docs/` or `references/`) when active cross-cutting invariants exist, starting with the header template in [`assets/templates/doc-header.md`](../assets/templates/doc-header.md).
+   - Add `.ofidd/` (or your chosen ignored folder) to `.gitignore` if not already present, for ephemeral pre-code alignment inputs and scratch verification artifacts (do **not** pre-create an empty directory).
+
+6. **Verify**
+   - Run relative link checks and validate the syntax of any installed YAML templates.
+   - If bootstrapping a brownfield repo with legacy docs, offer to run [`drift-audit`](drift-audit.md) next.

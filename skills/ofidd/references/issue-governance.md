@@ -1,0 +1,49 @@
+Owns: Present-truth repo boundary, orthogonal Type × Status principle, two-layer Issue evidence, status:ready gate, filing bars, and pre-issue admission gates.
+Excludes: Concrete label definitions (see ../assets/templates/labels.yml), Issue form fields (see ../assets/templates/ISSUE_TEMPLATE/), code anchor syntax (see code-anchors.md), and PR/Git commit evidence (see evidence-trail.md).
+Recheck when: Changing Issue taxonomy rules, readiness gate rules, transition evidence rules, filing bars, or pre-issue admission gates — edit only if invariants are invalidated; never manufacture a text diff.
+
+# Issue Governance
+
+## Present-Truth Repository Boundary
+
+Git-tracked repository files store **present truth only** — working code, active configuration, and active Tier-2/Tier-3 invariants.
+
+All defects, partial regressions, tech debt, optimizations, and future capabilities live in **Issues**, never in tracked future-state docs or in-doc backlog sections — classified by nature rather than format or filename (e.g., roadmaps such as `ROADMAP.md`, or known-issue lists). Moving future-state lists outside the repo eliminates dual-source drift without suppressing backlog capture.
+
+## Orthogonal Taxonomy (`Type × Status`)
+
+Never mix *what kind of item it is* with *how complete its evidence is*. Every tracked Issue carries one mutually exclusive `type:*` label and one mutually exclusive `status:*` label; exact label names and definitions live in [`labels.yml`](../assets/templates/labels.yml).
+
+Each `type:*` maps to a template defining its fields and per-field requirements: [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml), [`improvement.yml`](../assets/templates/ISSUE_TEMPLATE/improvement.yml), and [`feature.yml`](../assets/templates/ISSUE_TEMPLATE/feature.yml).
+
+> **Anti-misclassification rule**: Never file an unconfirmed, hard-to-reproduce, or intermittent failure under `type:improvement` just because the root cause is not yet localized. Keep its identity as `type:bug` and express uncertainty through `status:unconfirmed`.
+
+## Two-Layer Issue Evidence Model
+
+An Issue serves two audiences: **auditors** tracing why state changed over time, and **implementers** (humans or agents) picking up ready work without digging through twenty triage replies. IDD separates those concerns cleanly:
+
+| Layer | Carrier | Responsibility | Rule |
+| :--- | :--- | :--- | :--- |
+| **Transition Trail** | **Timeline Comments** (append-only) | Prove *why* each lifecycle step happened | Every transition (`unconfirmed → triage`, `→ ready`, `→ parked`, `reopen`, `close`) appends a concise comment with supporting evidence (e.g., intermittent logs, ruled-out paths, reopen repro, or closing PR link). |
+| **Canonical Readiness Snapshot** | **Issue Body** (single-owner, updated on `status:ready`) | One-stop execution brief with zero comment archaeology | Promoting an Issue to `status:ready` requires consolidating the finalized evidence into the Issue body (not leaving it scattered across timeline comments). Anyone implementing a `status:ready` Issue can read the Issue body without digging through comment history. |
+
+### `status:ready` Consolidation Bar
+
+- **Hard gate**: Never apply the `status:ready` label until every `status:ready` field required by that type's template is consolidated into the Issue body.
+- **Reopen loop**: Reopening a closed Issue adds transition evidence in a comment; returning it to `status:ready` refreshes the Issue body with updated evidence (including a current commit-locked source anchor when applicable).
+
+## Human Quick Capture vs. Agent Filing Bar
+
+- **Human Quick Capture** (`status:unconfirmed`): Humans who spot a transient UI or runtime problem mid-flow should capture it immediately instead of dropping it, filling only the required initial fields in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml).
+- **Agent-Filed Bug Reports**: Agents must satisfy the agent-filed confirmed-bug field requirements in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml) up front, or explicitly mark `status:unconfirmed` when reporting an unlocalized external or intermittent observation.
+
+## Pre-Issue Admission Gates
+
+Before creating any Issue (especially during automated or agent-assisted workflows):
+1. **Reality Check**: Verify the issue actually exists on the default branch (not already fixed or caused by stale local state).
+2. **Deduplication Search**: Search open and recently closed Issues first; update or reopen a matching Issue instead of creating duplicates.
+3. **Scope Isolation**: Unrelated bugs discovered mid-task must be filed as separate Issues — never smuggle unrelated fixes into an active PR, and never leave silent bugs unfiled.
+
+## Closing Issues
+
+When a PR resolves an Issue, close it under the PR's **Linked Issues** section (see [Evidence Trail](evidence-trail.md)) and clean up any associated `TODO(#id)` / `FIXME(#id)` anchors.

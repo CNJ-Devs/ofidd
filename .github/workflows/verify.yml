@@ -1,0 +1,152 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check template byte parity
+        run: |
+          diff -ru .github/pull_request_template.md skills/ofidd/assets/templates/pull_request_template.md
+          diff -ru .github/ISSUE_TEMPLATE skills/ofidd/assets/templates/ISSUE_TEMPLATE
+
+      - name: Validate YAML files and SKILL frontmatter
+        run: |
+          ruby -ryaml -e '
+            ymls = (Dir.glob("{.github,skills/ofidd/assets/templates}/ISSUE_TEMPLATE/*.yml") + Dir.glob("skills/ofidd/assets/templates/*.yml") + Dir.glob(".github/workflows/*.yml")).uniq.sort
+            abort("No YAML files matched") if ymls.empty?
+            ymls.each { |f| YAML.safe_load(File.read(f)) }
+
+            fm = YAML.safe_load(File.read("skills/ofidd/SKILL.md").split(/^---\s*$/)[1])
+            abort("Invalid SKILL.md frontmatter") unless fm.is_a?(Hash)
+            abort("Unexpected skill name: #{fm["name"]}") unless fm["name"] == "ofidd"
+            desc = fm["description"]
+            abort("Missing SKILL.md description") unless desc.is_a?(String) && !desc.strip.empty?
+            abort("SKILL.md description exceeds 1024 chars (#{desc.length})") if desc.length > 1024
+
+            labels = YAML.safe_load(File.read("skills/ofidd/assets/templates/labels.yml"))
+            abort("labels.yml must be a non-empty list") unless labels.is_a?(Array) && !labels.empty?
+            seen = {}
+            labels.each do |l|
+              abort("Invalid label entry: #{l.inspect}") unless l.is_a?(Hash)
+              name, color, ldesc = l["name"], l["color"], l["description"]
+              abort("Invalid label name: #{name.inspect}") unless name.is_a?(String) && name.match?(/\A(type|status):[a-z]+\z/)
+              abort("Duplicate label name: #{name}") if seen[name]
+              seen[name] = true
+              abort("Invalid label color for #{name}: #{color.inspect}") unless color.is_a?(String) && color.match?(/\A[0-9A-Fa-f]{6}\z/)
+              abort("Invalid label description for #{name}") unless ldesc.is_a?(String) && !ldesc.strip.empty? && ldesc.length <= 100
+            end
+
+            issue_templates = Dir.glob("skills/ofidd/assets/templates/ISSUE_TEMPLATE/*.yml").sort
+            abort("No issue templates matched") if issue_templates.empty?
+            issue_templates.each do |f|
+              doc = YAML.safe_load(File.read(f))
+              abort("#{f}: root must be a mapping") unless doc.is_a?(Hash)
+              abort("#{f}: missing name") unless doc["name"].is_a?(String) && !doc["name"].strip.empty?
+              abort("#{f}: missing description") unless doc["description"].is_a?(String) && !doc["description"].strip.empty?
+              abort("#{f}: missing body list") unless doc["body"].is_a?(Array) && !doc["body"].empty?
+              tlabels = doc["labels"]
+              abort("#{f}: labels must be a list") unless tlabels.is_a?(Array)
+              tlabels.each { |tl| abort("#{f}: unknown label #{tl.inspect}") unless seen[tl] }
+              abort("#{f}: must declare exactly 1 type:* and 1 status:* label") unless tlabels.count { |tl| tl.start_with?("type:") } == 1 && tlabels.count { |tl| tl.start_with?("status:") } == 1
+            end
+
+            puts "yaml_files=#{ymls.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skill_desc_len=#{desc.length}"
+          '
+
+      - name: Validate SVG XML and Markdown invariants
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, sys, xml.etree.ElementTree as ET
+
+          root = pathlib.Path(".").resolve()
+          svgs = sorted((root / "assets").glob("*.svg"))
+          for s in svgs:
+              ET.parse(s)
+
+          raw_mds = subprocess.check_output(
+              ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+              cwd=root,
+          )
+          mds = sorted(
+              p for p in (root / rel for rel in raw_mds.decode("utf-8").split("\0") if rel)
+              if p.is_file()
+          )
+          fence_line_re = re.compile(r"^[ \t]*`{3,}", re.M)
+          fence_block_re = re.compile(r"^[ \t]*(`{3,})[^\n]*\n(?:.*?\n)?[ \t]*\1[ \t]*$", re.M | re.S)
+          md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+          html_ref_re = re.compile(r"""(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')""")
+
+          skill_root = root / "skills/ofidd"
+          tpl_dir = skill_root / "assets/templates"
+          ref_dir = skill_root / "references"
+          pb_dir = skill_root / "playbooks"
+
+          broken = []
+          unbalanced = []
+          dag_violations = []
+          for md in mds:
+              txt = md.read_text(encoding="utf-8")
+              if len(fence_line_re.findall(txt)) % 2 != 0:
+                  unbalanced.append(str(md.relative_to(root)))
+              prose = fence_block_re.sub("", txt)
+              candidates = [m.group(1).split()[0].strip("<>") for m in md_link_re.finditer(prose) if m.group(1).strip()]
+              for m in html_ref_re.finditer(prose):
+                  val = (m.group(1) or m.group(2) or "").strip()
+                  if val:
+                      candidates.append(val)
+              for raw in candidates:
+                  target = raw.split("#", 1)[0].split("?", 1)[0].strip()
+                  if not target or target.startswith(("http://", "https://", "mailto:", "data:")):
+                      continue
+                  resolved = (md.parent / target).resolve()
+                  if not (resolved.is_relative_to(root) and resolved.exists()):
+                      broken.append((str(md.relative_to(root)), raw))
+                  elif md.is_relative_to(tpl_dir):
+                      dag_violations.append((str(md.relative_to(root)), raw))
+                  elif md.is_relative_to(ref_dir) and not (resolved.is_relative_to(ref_dir) or resolved.is_relative_to(tpl_dir)):
+                      dag_violations.append((str(md.relative_to(root)), raw))
+                  elif md.is_relative_to(pb_dir) and not (resolved.is_relative_to(pb_dir) or resolved.is_relative_to(ref_dir) or resolved.is_relative_to(tpl_dir)):
+                      dag_violations.append((str(md.relative_to(root)), raw))
+                  elif md == skill_root / "SKILL.md" and not resolved.is_relative_to(skill_root):
+                      dag_violations.append((str(md.relative_to(root)), raw))
+
+          header_tpl = tpl_dir / "doc-header.md"
+          header_prefixes = [
+              line.split(":", 1)[0] + ": "
+              for line in header_tpl.read_text(encoding="utf-8").splitlines()
+              if line.strip() and not line.lstrip().startswith("<!--") and ":" in line
+          ]
+          if not header_prefixes:
+              sys.exit("No header fields found in doc-header.md")
+
+          refs = sorted(ref_dir.glob("*.md"))
+          bad_headers = []
+          for r in refs:
+              lines = r.read_text(encoding="utf-8").splitlines()
+              if len(lines) < len(header_prefixes) or any(
+                  not lines[i].startswith(prefix) for i, prefix in enumerate(header_prefixes)
+              ):
+                  bad_headers.append(r.name)
+
+          print(f"svgs={len(svgs)} md_files={len(mds)} broken_refs={len(broken)} unbalanced_fences={len(unbalanced)} ref_files={len(refs)} bad_headers={len(bad_headers)} dag_violations={len(dag_violations)}")
+          if not svgs or not mds or not refs or broken or unbalanced or bad_headers or dag_violations:
+              for b in broken:
+                  print("BROKEN:", b)
+              for u in unbalanced:
+                  print("UNBALANCED:", u)
+              for h in bad_headers:
+                  print("BAD_HEADER:", h)
+              for d in dag_violations:
+                  print("DAG_VIOLATION:", d)
+              sys.exit(1)
+          PY
