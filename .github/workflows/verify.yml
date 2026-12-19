@@ -26,12 +26,20 @@ jobs:
             abort("No YAML files matched") if ymls.empty?
             ymls.each { |f| YAML.safe_load(File.read(f)) }
 
-            fm = YAML.safe_load(File.read("skills/ofidd/SKILL.md").split(/^---\s*$/)[1])
-            abort("Invalid SKILL.md frontmatter") unless fm.is_a?(Hash)
-            abort("Unexpected skill name: #{fm["name"]}") unless fm["name"] == "ofidd"
-            desc = fm["description"]
-            abort("Missing SKILL.md description") unless desc.is_a?(String) && !desc.strip.empty?
-            abort("SKILL.md description exceeds 1024 chars (#{desc.length})") if desc.length > 1024
+            skill_files = Dir.glob("skills/*/SKILL.md").sort
+            abort("No SKILL.md files matched") if skill_files.empty?
+            abort("Missing core skills/ofidd/SKILL.md") unless skill_files.include?("skills/ofidd/SKILL.md")
+            desc_lens = skill_files.map do |sf|
+              dir_name = File.basename(File.dirname(sf))
+              abort("#{sf}: invalid skill directory name #{dir_name.inspect}") unless dir_name == "ofidd" || dir_name.match?(/\Aofidd-[a-z0-9-]+\z/)
+              fm = YAML.safe_load(File.read(sf).split(/^---\s*$/)[1])
+              abort("#{sf}: invalid frontmatter") unless fm.is_a?(Hash)
+              abort("#{sf}: name #{fm["name"].inspect} != dir #{dir_name.inspect}") unless fm["name"] == dir_name
+              desc = fm["description"]
+              abort("#{sf}: missing description") unless desc.is_a?(String) && !desc.strip.empty?
+              abort("#{sf}: description exceeds 1024 chars (#{desc.length})") if desc.length > 1024
+              "#{dir_name}=#{desc.length}"
+            end
 
             labels = YAML.safe_load(File.read("skills/ofidd/assets/templates/labels.yml"))
             abort("labels.yml must be a non-empty list") unless labels.is_a?(Array) && !labels.empty?
@@ -60,7 +68,7 @@ jobs:
               abort("#{f}: must declare exactly 1 type:* and 1 status:* label") unless tlabels.count { |tl| tl.start_with?("type:") } == 1 && tlabels.count { |tl| tl.start_with?("status:") } == 1
             end
 
-            puts "yaml_files=#{ymls.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skill_desc_len=#{desc.length}"
+            puts "yaml_files=#{ymls.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skills=#{skill_files.length} desc_lens=#{desc_lens.join(",")}"
           '
 
       - name: Validate SVG XML and Markdown invariants
@@ -86,10 +94,8 @@ jobs:
           md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
           html_ref_re = re.compile(r"""(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')""")
 
-          skill_root = root / "skills/ofidd"
-          tpl_dir = skill_root / "assets/templates"
-          ref_dir = skill_root / "references"
-          pb_dir = skill_root / "playbooks"
+          skills_dir = root / "skills"
+          core_tpl_dir = skills_dir / "ofidd/assets/templates"
 
           broken = []
           unbalanced = []
@@ -111,16 +117,21 @@ jobs:
                   resolved = (md.parent / target).resolve()
                   if not (resolved.is_relative_to(root) and resolved.exists()):
                       broken.append((str(md.relative_to(root)), raw))
-                  elif md.is_relative_to(tpl_dir):
-                      dag_violations.append((str(md.relative_to(root)), raw))
-                  elif md.is_relative_to(ref_dir) and not (resolved.is_relative_to(ref_dir) or resolved.is_relative_to(tpl_dir)):
-                      dag_violations.append((str(md.relative_to(root)), raw))
-                  elif md.is_relative_to(pb_dir) and not (resolved.is_relative_to(pb_dir) or resolved.is_relative_to(ref_dir) or resolved.is_relative_to(tpl_dir)):
-                      dag_violations.append((str(md.relative_to(root)), raw))
-                  elif md == skill_root / "SKILL.md" and not resolved.is_relative_to(skill_root):
-                      dag_violations.append((str(md.relative_to(root)), raw))
+                  elif md.is_relative_to(skills_dir):
+                      own_skill = skills_dir / md.relative_to(skills_dir).parts[0]
+                      own_tpl = own_skill / "assets/templates"
+                      own_ref = own_skill / "references"
+                      own_pb = own_skill / "playbooks"
+                      if not resolved.is_relative_to(own_skill):
+                          dag_violations.append((str(md.relative_to(root)), raw))
+                      elif md.is_relative_to(own_tpl):
+                          dag_violations.append((str(md.relative_to(root)), raw))
+                      elif md.is_relative_to(own_ref) and not (resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl)):
+                          dag_violations.append((str(md.relative_to(root)), raw))
+                      elif md.is_relative_to(own_pb) and not (resolved.is_relative_to(own_pb) or resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl)):
+                          dag_violations.append((str(md.relative_to(root)), raw))
 
-          header_tpl = tpl_dir / "doc-header.md"
+          header_tpl = core_tpl_dir / "doc-header.md"
           header_prefixes = [
               line.split(":", 1)[0] + ": "
               for line in header_tpl.read_text(encoding="utf-8").splitlines()
@@ -129,7 +140,7 @@ jobs:
           if not header_prefixes:
               sys.exit("No header fields found in doc-header.md")
 
-          refs = sorted(ref_dir.glob("*.md"))
+          refs = sorted(skills_dir.glob("*/references/*.md"))
           bad_headers = []
           for r in refs:
               lines = r.read_text(encoding="utf-8").splitlines()
