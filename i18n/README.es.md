@@ -12,7 +12,7 @@
 <p align="center">
   <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -77,7 +77,7 @@ Mantener especificaciones persistentes en prosa en paralelo al código (un patr�
 
 Sin comandos especiales — pídeselo a tu agente en lenguaje natural:
 
-- **Configurar un repositorio** — prepara `AGENTS.md`, plantillas de Issue/PR y etiquetas opcionales sin sobrescribir archivos existentes.
+- **Configurar un repositorio** — prepara `AGENTS.md`, `ofidd.json`, plantillas de Issue/PR y etiquetas opcionales sin sobrescribir archivos existentes.
   ```text
   Initialize ofidd in this repository.
   ```
@@ -122,7 +122,7 @@ OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` med
 ## Alcance
 
 - **Cubre (`Owns`):** claridad del código, prevención de deriva, gobernanza de Issues y procedencia de evidencia — agnóstico respecto a lenguaje, framework de aplicación, test runner o stack de CI.
-- **Requisitos previos:** Git, GitHub Issues y Pull Requests (para el ciclo completo) y un agente de programación (sin CLI, runtime ni dependencias de paquetes).
+- **Requisitos previos:** Git, Node.js >= 20 (para el renderizado determinista de plantillas; cero paquetes de terceros), GitHub Issues y Pull Requests (para el ciclo completo) y un agente de programación.
 - **Aún no soportado:** plataformas distintas de GitHub, gestores de Issues externos o repositorios sin flujo de Pull Requests (el ciclo completo actualmente está orientado a GitHub Issues y Pull Requests).
 - **Fuera de alcance:** repositorios de especificaciones upstream (RFCs, estándares de protocolo) donde la prosa es el entregable principal.
 

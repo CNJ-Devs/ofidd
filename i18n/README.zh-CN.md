@@ -12,7 +12,7 @@
 <p align="center">
   <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 无需输入命令，直接用自然语言告诉你的 Agent：
 
-- **初始化仓库**——配置 `AGENTS.md`、Issue/PR 模板与可选标签，不覆盖已有文件。
+- **初始化仓库**——配置 `AGENTS.md`、`ofidd.json`、Issue/PR 模板与可选标签，不覆盖已有文件。
   ```text
   Initialize ofidd in this repository.
   ```
@@ -122,7 +122,7 @@ OFIDD 在 `skills/ofidd/` 内部以自身单所有权规则自举，并由 CI �
 ## 适用边界
 
 - **负责：** 代码可解释性、防漂移、Issue 治理与证据溯源——不绑定编程语言、应用框架、测试运行器或 CI 技术栈。
-- **前置依赖：** Git、GitHub Issues 与 Pull Requests（用于完整闭环）以及编程助手（无 CLI、运行时或包依赖）。
+- **前置条件：** Git、Node.js >= 20（用于确定性模板渲染，零第三方包）、GitHub Issues 与 Pull Requests（用于完整闭环）以及编程助手。
 - **暂不支持：** 非 GitHub 托管平台、外部 Issue 追踪器，或不使用 Pull Request 工作流的仓库（完整闭环当前仅面向 GitHub Issues 与 Pull Requests）。
 - **不适用：** 以纯规范文本作为主要交付物的上游标准仓库（如 RFC、协议规范）。
 

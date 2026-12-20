@@ -1,0 +1,33 @@
+{
+  "id": "feature",
+  "name": "Feature Proposal",
+  "description": "Propose a new capability or requirement not yet supported.",
+  "titlePrefix": "[Feature]: ",
+  "labels": [
+    "type:feature",
+    "status:triage"
+  ],
+  "fields": [
+    {
+      "id": "problem",
+      "type": "textarea",
+      "label": "Problem & Value",
+      "description": "Who needs this capability and what workflow gap does it solve?",
+      "required": true
+    },
+    {
+      "id": "scope",
+      "type": "textarea",
+      "label": "Scope Boundary",
+      "description": "Expected behavior and explicit non-goals for this iteration.",
+      "required": true
+    },
+    {
+      "id": "acceptance",
+      "type": "textarea",
+      "label": "Acceptance Check (status:ready)",
+      "description": "How an implementer and reviewer verify the feature works end-to-end.",
+      "required": false
+    }
+  ]
+}

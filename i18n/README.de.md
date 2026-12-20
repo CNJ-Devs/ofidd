@@ -12,7 +12,7 @@
 <p align="center">
   <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -77,7 +77,7 @@ Wer dauerhafte Prosa-Spezifikationen parallel zum Code pflegt (ein Muster, das u
 
 Keine Befehle nötig — sprich deinen Agenten einfach in natürlicher Sprache an:
 
-- **Repository einrichten** — richtet `AGENTS.md`, Issue-/PR-Templates und optionale Labels ein, ohne bestehende Dateien zu überschreiben.
+- **Repository einrichten** — richtet `AGENTS.md`, `ofidd.json`, Issue-/PR-Templates und optionale Labels ein, ohne bestehende Dateien zu überschreiben.
   ```text
   Initialize ofidd in this repository.
   ```
@@ -122,7 +122,7 @@ OFIDD erzwingt seine eigene Single-Owner-Regel innerhalb von `skills/ofidd/` als
 ## Geltungsbereich
 
 - **Regelt (`Owns`):** Codebase-Verständlichkeit, Drift-Vermeidung, Issue-Governance und Evidenz-Herkunft — unabhängig von Programmiersprache, Anwendungs-Framework, Test-Runner oder CI-Stack.
-- **Voraussetzungen:** Git, GitHub Issues & Pull Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent (keine CLI-, Runtime- oder Paketabhängigkeiten).
+- **Voraussetzungen:** Git, Node.js >= 20 (für deterministisches Template-Rendering; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
 - **Derzeit nicht unterstützt:** andere Hoster als GitHub, externe Issue-Tracker oder Repositories ohne Pull-Request-Workflow (der vollständige Kreislauf richtet sich aktuell an GitHub Issues und Pull Requests).
 - **Nicht anwendbar:** Upstream-Spezifikations-Repositories (RFCs, Protokollstandards), bei denen Prosa das primäre Lieferobjekt ist.
 

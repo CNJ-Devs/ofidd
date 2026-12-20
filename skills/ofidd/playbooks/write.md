@@ -1,6 +1,6 @@
 # `write` — Write Changes Without Creating Drift
 
-Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) when filing or updating Issues).
+Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) when filing or updating Issues, and [Project Config & Sync](../references/project-config.md) when `ofidd.json` is present — applying any `extraRules.write` entries).
 
 ## Workflow
 
@@ -22,6 +22,6 @@ Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Info
    - Keep unrequested fixes and future-state backlog notes out of the active PR and Git-tracked files.
 
 6. **Prepare Verification Evidence & Hand Off**
-   - Run applicable deterministic verification gates on final `HEAD` (preferring an installed verification-gate skill such as `trust-gates`, otherwise running repository check commands; if no runnable verification commands are configured and `trust-gates` has not been noted or declined in this session, mention `trust-gates` once), capture objective proof per [Evidence Trail](../references/evidence-trail.md) and [`pull_request_template.md`](../assets/templates/pull_request_template.md), and confirm the diff passes [`drift-guard`](drift-guard.md) before review.
+   - Run applicable deterministic verification gates on final `HEAD` (preferring an installed verification-gate skill such as `trust-gates`, otherwise running repository check commands; if no runnable verification commands are configured and effective `skills["trust-gates"]` per [Project Config & Sync](../references/project-config.md) is not `"declined"` and it has not already been noted or declined in this session, mention `trust-gates` once), capture objective proof per [Evidence Trail](../references/evidence-trail.md) and [`pull_request_template.md`](../assets/templates/pull_request_template.md), and confirm the diff passes [`drift-guard`](drift-guard.md) before review.
    - When ready to open or update a PR, offer to hand off to the optional `ofidd-pr` skill if installed (skipping duplicate PR drafting here; never publish or merge without user confirmation). Otherwise draft the PR using [`pull_request_template.md`](../assets/templates/pull_request_template.md), and prepare [`commit-message.md`](../assets/templates/commit-message.md) only when committing directly to the default branch.
    - Keep disposable verification artifacts out of Git tracking, and keep temporary pre-code alignment files intact during PR review; retire expired copies from local gitignored directories only after verification passes and the change lands on the default branch.

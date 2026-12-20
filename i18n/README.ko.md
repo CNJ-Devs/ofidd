@@ -12,7 +12,7 @@
 <p align="center">
   <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 별도의 명령어 없이 일상 언어로 에이전트에게 요청하세요:
 
-- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, Issue/PR 템플릿, 선택적 라벨을 구성합니다.
+- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, `ofidd.json`, Issue/PR 템플릿, 선택적 라벨을 구성합니다.
   ```text
   Initialize ofidd in this repository.
   ```
@@ -122,7 +122,7 @@ OFIDD는 `skills/ofidd/` 내부에서도 자체 단일 소유자 규칙을 CI로
 ## 적용 범위
 
 - **담당(Owns):** 코드베이스 명확성, 드리프트 방지, Issue 거버넌스, 증적 계보 — 언어, 애플리케이션 프레임워크, 테스트 러너, CI 스택과 무관합니다.
-- **사전 요구 사항:** Git, GitHub Issues 및 Pull Requests(전체 루프 기준), 그리고 코딩 에이전트(CLI·런타임·패키지 의존성 없음).
+- **사전 요구 사항:** Git, Node.js >= 20(결정론적 템플릿 렌더링용, 서드파티 패키지 없음), GitHub Issues 및 Pull Requests(전체 루프 기준), 그리고 코딩 에이전트.
 - **현재 미지원:** GitHub 외의 호스팅 플랫폼, 외부 Issue 트래커, 또는 Pull Request 워크플로가 없는 저장소(전체 루프는 현재 GitHub Issues와 Pull Requests를 대상으로 합니다).
 - **적용 제외:** 산문 문서 자체가 주 산출물인 상위 명세 저장소(RFC, 프로토콜 표준 등).
 

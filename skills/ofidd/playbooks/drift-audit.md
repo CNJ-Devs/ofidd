@@ -1,6 +1,6 @@
 # `drift-audit` — Whole-Repository Hygiene & Drift Audit
 
-Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions.
+Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions (plus [Project Config & Sync](../references/project-config.md) when `ofidd.json` is present — applying any `extraRules.driftAudit` entries).
 
 **Default behavior: Read-only audit first.** Do not delete files or create or update Issues until the user confirms the triage table, unless cleanup execution was explicitly requested.
 

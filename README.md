@@ -12,7 +12,7 @@
 <p align="center">
   <a href=".github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -75,7 +75,7 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 
 No commands needed — just ask your agent in plain language:
 
-- **Set up a repository** — configures `AGENTS.md`, Issue/PR templates, and optional labels without overwriting existing files.
+- **Set up a repository** — configures `AGENTS.md`, `ofidd.json`, Issue/PR templates, and optional labels without overwriting existing files.
   ```text
   Initialize ofidd in this repository.
   ```
@@ -120,7 +120,7 @@ OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-
 ## Scope
 
 - **Owns:** codebase clarity, drift prevention, issue governance, and evidence provenance — agnostic to language, application framework, test runner, or CI stack.
-- **Prerequisites:** Git, GitHub Issues & Pull Requests (for the full loop), and a coding agent (no CLI, runtime, or package dependencies).
+- **Prerequisites:** Git, Node.js >= 20 (for deterministic template rendering; zero third-party packages), GitHub Issues & Pull Requests (for the full loop), and a coding agent.
 - **Not yet supported:** non-GitHub hosts, external Issue trackers, or repos without a Pull Request workflow (the full loop currently targets GitHub Issues and Pull Requests).
 - **Out of scope:** upstream specification repos (RFCs, protocol standards) where prose is the primary deliverable.
 
