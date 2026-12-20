@@ -122,8 +122,8 @@ OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` med
 ## Alcance
 
 - **Cubre (`Owns`):** claridad del código, prevención de deriva, gobernanza de Issues y procedencia de evidencia — agnóstico respecto a lenguaje, framework de aplicación, test runner o stack de CI.
-- **Requisitos previos:** Git, Node.js >= 20 (para el renderizado determinista de plantillas; cero paquetes de terceros), GitHub Issues y Pull Requests (para el ciclo completo) y un agente de programación.
-- **Aún no soportado:** plataformas distintas de GitHub, gestores de Issues externos o repositorios sin flujo de Pull Requests (el ciclo completo actualmente está orientado a GitHub Issues y Pull Requests).
+- **Requisitos previos:** Git, Node.js >= 20 (para el renderizado determinista de plantillas; cero paquetes de terceros), GitHub Issues y Pull Requests o GitLab Issues y Merge Requests (para el ciclo completo) y un agente de programación.
+- **Aún no soportado:** plataformas distintas de GitHub y GitLab, gestores de Issues externos o repositorios sin un flujo de trabajo de PR/MR.
 - **Fuera de alcance:** repositorios de especificaciones upstream (RFCs, estándares de protocolo) donde la prosa es el entregable principal.
 
 ## Licencia

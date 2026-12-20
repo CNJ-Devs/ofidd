@@ -1,10 +1,10 @@
-Owns: Verification gate criteria, PR verification and content-restraint principles, default-branch Git commit message and restraint principles, commit-locked source anchor syntax, and evidence boundaries (Git-tracking and immutability).
-Excludes: PR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
-Recheck when: Changing verification gate criteria, PR proof or content-restraint principles, Git commit message rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated; never manufacture a text diff.
+Owns: Verification gate criteria, PR/MR verification and content-restraint principles, default-branch Git commit message and restraint principles, commit-locked source anchor syntax, and evidence boundaries (Git-tracking and immutability).
+Excludes: PR/MR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
+Recheck when: Changing verification gate criteria, PR/MR proof or content-restraint principles, Git commit message rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Evidence Trail
 
-IDD records verification evidence in **Git commit messages, PR bodies, and Issue timelines** rather than in tracked repository files. Artifacts such as logs, scratch reports, and screenshots only capture a single run — committing them pollutes the codebase, while discarding them leaves nothing to trace later.
+IDD records verification evidence in **Git commit messages, PR/MR bodies, and Issue timelines** rather than in tracked repository files. Artifacts such as logs, scratch reports, and screenshots only capture a single run — committing them pollutes the codebase, while discarding them leaves nothing to trace later.
 
 *(For Issue timeline evidence, see [Issue Governance](issue-governance.md).)*
 
@@ -19,27 +19,27 @@ Trivial edits (e.g., typo or formatting fixes, or purely mechanical edits covere
 Passing bar (tool- and runner-agnostic):
 - **Fresh on final `HEAD`**: Run applicable gates after the final edit; results from an earlier commit or dirty pre-edit state do not count.
 - **Fail-closed (no fake green)**: Skipped or bypassed checks, zero-check no-op runs, and unapproved weakening of existing tests or gates never count as passing (intentional weakening or gate policy changes require explicit human approval).
-- **Objective proof recorded**: Record the exact command(s) or gate runner invocation and observed outcome in the PR body and default-branch commit `Evidence:`. Keep raw logs, receipts, and screenshots out of Git tracking (see Boundaries below).
+- **Objective proof recorded**: Record the exact command(s) or gate runner invocation and observed outcome in the PR/MR body and default-branch commit `Evidence:`. Keep raw logs, receipts, and screenshots out of Git tracking (see Boundaries below).
 - **Explicit applicability**: Use `N/A` with a brief reason only when no verification gate applies.
 
 Verification gates are orthogonal to [Drift Rules](drift-rules.md): verification gates establish that the change satisfies its acceptance and safety criteria, while drift checks verify documentation, code-anchor, and tracking hygiene. Both are checked independently before review.
 
-## 2. PR Description & Verification Proof
+## 2. PR/MR Description & Verification Proof
 
-Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Drift Rules](drift-rules.md)), and link or close related Issues in the PR body.
+Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Drift Rules](drift-rules.md)), and link or close related Issues in the PR/MR body.
 
-- **Content restraint (decision & proof only)**: Keep PR descriptions strictly focused on decision rationale, scope boundaries, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
+- **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
 
 ## 3. Git Commit Message
 
-Pull Request threads live on the Git hosting platform; **Git commit messages travel with the repository offline forever**. Follow the commit message format in [`commit-message.md`](../assets/templates/commit-message.md) on commits landing on the default branch so `git blame` and `git log` stay self-contained.
+Pull Request and Merge Request threads live on the Git hosting platform. **Git commit messages travel with the repository offline forever**. Follow the commit message format in [`commit-message.md`](../assets/templates/commit-message.md) on commits landing on the default branch so `git blame` and `git log` stay self-contained.
 
-- **Content restraint (compact offline record)**: Never copy the full PR body into the commit message, repeat linked Issue closures already tracked on the PR, or enumerate changed files or intermediate commit chatter.
-- **`Refs:`**: Links the commit to the PR that introduced it. Because linked Issues are already recorded in the PR body, pointing here completes the `Commit → PR → Issue` chain without repeating them. Use `None` when no PR exists (e.g., initial repository setup).
+- **Content restraint (compact offline record)**: Never copy the full PR/MR body into the commit message, repeat linked Issue closures already tracked on the PR/MR, or enumerate changed files or intermediate commit chatter.
+- **`Refs:`**: Link the commit to the PR/MR that introduced it (`PR #<n>` or `MR !<n>`). The PR/MR body already links the Issues, completing the `Commit → PR/MR → Issue` chain. Use `None` when no PR/MR exists (e.g., initial repository setup).
 
 ## 4. Commit-Locked Source Anchors
 
-Raw line numbers drift on the next unrelated commit. When citing code (e.g., in an Issue, PR description, or audit report), lock the anchor to a commit on the default branch using a single format (wrap it in inline backticks when embedding in prose):
+Raw line numbers drift on the next unrelated commit. When citing code (e.g., in an Issue, PR/MR description, or audit report), lock the anchor to a commit on the default branch using a single format (wrap it in inline backticks when embedding in prose):
 
 ```text
 <short-or-full-commit-sha>:path/to/file.ext#<target>
@@ -60,4 +60,4 @@ Examples:
 
 - **One-off artifacts stay out of Git tracking**: Do not commit disposable verification outputs as tracked files (e.g., verification logs, gate receipts, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots).
 - **Real test fixtures stay tracked**: Automated test fixtures intentionally exercised by the test suite are source code, not scratch evidence.
-- **Landed history stays immutable**: Never rewrite already-landed commits or edit merged PRs and closed Issues; address missing historical evidence forward-only (e.g., via a comment or follow-up Issue when risk remains), updating only active open PRs and Issues.
+- **Landed history stays immutable**: Never rewrite already-landed commits or edit merged PRs/MRs and closed Issues. Address missing historical evidence forward-only (e.g., via a comment or follow-up Issue when risk remains), updating only active open PRs/MRs and Issues.

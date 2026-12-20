@@ -56,6 +56,8 @@ When inspecting a `TODO(#id)` / `FIXME(#id)` during a diff check or repository a
 | **Not Planned / Won't Fix** (`CLOSED`) | Team intentionally chose not to change behavior | If the code comment marks a permanent intentional boundary, **convert** it to `@review-note <SEMANTIC-TAG> [ref:#id]: <verifiable premise>`; otherwise **delete** it. |
 | **Ghost / Missing ID** | Issue does not exist or cannot be resolved | Block during diff checks; in repository audits, either file and link a real Issue or delete the marker. |
 
+If the host provides no closure `stateReason` (e.g., when GitLab Free shows only `opened` or `closed`), inspect closing comments, labels (e.g., `status:parked`), or linked merged PRs/MRs to distinguish **Completed** from **Not Planned / Won't Fix**. Never infer the reason from `closed` alone.
+
 ### Offline / No-API Degradation
 
 When the remote Issue tracker is unreachable or no API credentials are available, still run all static/syntax checks (bare `TODO`/`FIXME`, platitude `@review-note`, local symbol `ref:`), and explicitly report remote Issue liveness checks as `UNVERIFIED (offline)` — never silently pass them.

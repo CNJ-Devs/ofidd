@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-export const VALID_HOSTS = Object.freeze(['github']);
+export const VALID_HOSTS = Object.freeze(['github', 'gitlab']);
 
 const TEMPLATE_KEYS = new Set(['id', 'name', 'description', 'titlePrefix', 'labels', 'fields']);
 const FIELD_KEYS = new Set(['id', 'type', 'label', 'description', 'placeholder', 'required']);
@@ -37,7 +37,7 @@ function assertAllowedKeys(obj, allowed, context) {
   }
 }
 
-function assertNonEmptyString(value, context, { singleLine = false, noCommentClose = false } = {}) {
+function assertNonEmptyString(value, context, { singleLine = false, noCommentClose = false, noCommentOpen = false } = {}) {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new Error(`${context}: must be a non-empty string`);
   }
@@ -47,8 +47,11 @@ function assertNonEmptyString(value, context, { singleLine = false, noCommentClo
   if (singleLine && /[\r\n\u0085\u2028\u2029]/.test(value)) {
     throw new Error(`${context}: must be a single-line string`);
   }
-  if (noCommentClose && value.includes('-->')) {
-    throw new Error(`${context}: must not contain HTML comment terminator "-->"`);
+  if (noCommentClose && (value.includes('-->') || value.includes('--!>'))) {
+    throw new Error(`${context}: must not contain HTML comment terminator "-->" or "--!>"`);
+  }
+  if (noCommentOpen && value.includes('<!--')) {
+    throw new Error(`${context}: must not contain HTML comment opener "<!--"`);
   }
 }
 
@@ -110,7 +113,7 @@ function validateIssueTemplate(raw, fileStem, sourcePath) {
     if (typeof field.type !== 'string' || !FIELD_TYPES.has(field.type)) {
       throw new Error(`${ctx}.type: must be "input" or "textarea"`);
     }
-    assertNonEmptyString(field.label, `${ctx}.label`, { singleLine: true, noCommentClose: true });
+    assertNonEmptyString(field.label, `${ctx}.label`, { singleLine: true, noCommentClose: true, noCommentOpen: true });
     assertNonEmptyString(field.description, `${ctx}.description`, { singleLine: true, noCommentClose: true });
     if (Object.hasOwn(field, 'placeholder')) {
       assertNonEmptyString(field.placeholder, `${ctx}.placeholder`, { singleLine: true, noCommentClose: true });
@@ -230,15 +233,45 @@ function renderGitHubIssueTemplate(tpl) {
   return `${lines.join('\n')}\n`;
 }
 
+function capitalize(str) {
+  return str[0].toUpperCase() + str.slice(1);
+}
+
+function renderGitLabIssueTemplate(tpl) {
+  const lines = [
+    `<!-- ${tpl.name} — ${tpl.description} -->`,
+    `<!-- Suggested title prefix: ${tpl.titlePrefix} -->`,
+    '',
+  ];
+  for (const field of tpl.fields) {
+    const placeholder = field.placeholder ? field.placeholder.trim() : '';
+    const example = placeholder
+      ? ` (${/^e\.g\./i.test(placeholder) ? placeholder : `e.g., ${placeholder}`})`
+      : '';
+    lines.push(`### ${field.label}${field.required ? ' *(required)*' : ''}`);
+    lines.push(`<!-- ${field.description}${example} -->`);
+    lines.push('');
+  }
+  lines.push(`/label ${tpl.labels.map(label => `~"${label}"`).join(' ')}`);
+  return normalizeTemplateText(lines.join('\n'));
+}
+
 export function renderTemplates(host, templatesDir = DEFAULT_TEMPLATES_DIR) {
   if (!VALID_HOSTS.includes(host)) {
     throw new Error(`Unsupported host ${JSON.stringify(host)} (expected: ${VALID_HOSTS.join(' | ')})`);
   }
   const { issueTemplates, prTemplate } = loadCanonicalTemplates(templatesDir);
   const files = {};
-  files['.github/pull_request_template.md'] = prTemplate;
-  for (const tpl of issueTemplates) {
-    files[`.github/ISSUE_TEMPLATE/${tpl.id}.yml`] = renderGitHubIssueTemplate(tpl);
+  if (host === 'gitlab') {
+    files['.gitlab/merge_request_templates/Default.md'] = prTemplate;
+    for (const tpl of issueTemplates) {
+      files[`.gitlab/issue_templates/${capitalize(tpl.id)}.md`] = renderGitLabIssueTemplate(tpl);
+    }
+  } else {
+    files['.github/pull_request_template.md'] = prTemplate;
+    for (const tpl of issueTemplates) {
+      files[`.github/ISSUE_TEMPLATE/${tpl.id}.yml`] = renderGitHubIssueTemplate(tpl);
+    }
   }
 
   const sorted = {};
@@ -257,8 +290,14 @@ export function buildManifest(host, templatesDir = DEFAULT_TEMPLATES_DIR) {
   return { host, templates };
 }
 
-function getManagedIssueDir() {
-  return { relDir: '.github/ISSUE_TEMPLATE', extRe: /\.ya?ml$/i };
+function getManagedDirs(host) {
+  if (host === 'gitlab') {
+    return [
+      { relDir: '.gitlab/issue_templates', extRe: /\.md$/i },
+      { relDir: '.gitlab/merge_request_templates', extRe: /\.md$/i },
+    ];
+  }
+  return [{ relDir: '.github/ISSUE_TEMPLATE', extRe: /\.ya?ml$/i }];
 }
 
 function assertValidOutDir(outDir) {
@@ -497,40 +536,42 @@ export function checkTemplates(host, targetDir, { templatesDir = DEFAULT_TEMPLAT
   }
 
   // Inspect every ancestor of managed.relDir before readdirSync to avoid traversing symlink parents.
-  const managed = getManagedIssueDir();
-  const dirInspected = inspectDirPath(realRoot, managed.relDir);
-  if (dirInspected.state === 'symlink') {
-    symlinks.add(dirInspected.symlinkPath);
-  } else if (dirInspected.state === 'not_dir') {
-    drifted.add(dirInspected.path);
-  } else if (dirInspected.state === 'dir') {
-    const expectedSet = new Set(checked);
-    const expectedLower = new Map(checked.map(p => [p.toLowerCase(), p]));
-    const actualEntries = fs.readdirSync(dirInspected.absTarget).sort();
-    const actualSet = new Set(actualEntries.map(e => `${managed.relDir}/${e}`));
-    for (const relPath of checked) {
-      if (relPath.startsWith(`${managed.relDir}/`) && !missing.includes(relPath) && !symlinks.has(relPath) && !actualSet.has(relPath)) {
-        drifted.add(relPath);
-      }
-    }
-    for (const entry of actualEntries) {
-      if (!managed.extRe.test(entry)) continue;
-      const relEntry = `${managed.relDir}/${entry}`;
-      if (expectedSet.has(relEntry)) continue;
-      if (CASE_FOLD && expectedLower.has(relEntry.toLowerCase())) {
-        const canonicalPath = expectedLower.get(relEntry.toLowerCase());
-        if (!symlinks.has(relEntry) && !symlinks.has(canonicalPath)) {
-          drifted.add(canonicalPath);
+  for (const managed of getManagedDirs(host)) {
+    const dirInspected = inspectDirPath(realRoot, managed.relDir);
+    if (dirInspected.state === 'symlink') {
+      symlinks.add(dirInspected.symlinkPath);
+    } else if (dirInspected.state === 'not_dir') {
+      drifted.add(dirInspected.path);
+    } else if (dirInspected.state === 'dir') {
+      const expectedSet = new Set(checked);
+      const expectedLower = new Map(checked.map(p => [p.toLowerCase(), p]));
+      const actualEntries = fs.readdirSync(dirInspected.absTarget).sort();
+      const actualSet = new Set(actualEntries.map(e => `${managed.relDir}/${e}`));
+      for (const relPath of checked) {
+        if (relPath.startsWith(`${managed.relDir}/`) && !missing.includes(relPath) && !symlinks.has(relPath) && !actualSet.has(relPath)) {
+          drifted.add(relPath);
         }
-        continue;
       }
-      extra.push(relEntry);
+      for (const entry of actualEntries) {
+        if (!managed.extRe.test(entry)) continue;
+        const relEntry = `${managed.relDir}/${entry}`;
+        if (expectedSet.has(relEntry)) continue;
+        if (CASE_FOLD && expectedLower.has(relEntry.toLowerCase())) {
+          const canonicalPath = expectedLower.get(relEntry.toLowerCase());
+          if (!symlinks.has(relEntry) && !symlinks.has(canonicalPath)) {
+            drifted.add(canonicalPath);
+          }
+          continue;
+        }
+        extra.push(relEntry);
+      }
     }
   }
 
   const driftedList = [...drifted].sort();
   const symlinkList = [...symlinks].sort();
-  const ok = missing.length === 0 && driftedList.length === 0 && symlinkList.length === 0 && extra.length === 0;
+  const extraList = extra.sort();
+  const ok = missing.length === 0 && driftedList.length === 0 && symlinkList.length === 0 && extraList.length === 0;
   return {
     host,
     status: ok ? 'ok' : 'failed',
@@ -538,7 +579,7 @@ export function checkTemplates(host, targetDir, { templatesDir = DEFAULT_TEMPLAT
     missing,
     drifted: driftedList,
     symlinks: symlinkList,
-    extra,
+    extra: extraList,
   };
 }
 
@@ -551,7 +592,7 @@ export function isMainScript(metaUrl) {
   }
 }
 
-const USAGE = `Usage: render-templates.mjs --host <github> (--manifest | --out <dir> [--overwrite] | --check <dir>) [--templates-dir <dir>]`;
+const USAGE = `Usage: render-templates.mjs --host <github|gitlab> (--manifest | --out <dir> [--overwrite] | --check <dir>) [--templates-dir <dir>]`;
 
 function main() {
   let values;
