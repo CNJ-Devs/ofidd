@@ -50,6 +50,8 @@ Examples:
 - `9f8e7d6:infra/Caddyfile#handle_api_proxy`
 - `3c4d5e6:scripts/deploy.sh#L18-L25`
 
+- **Optional clickable permalink**: Teams using a Git hosting web UI may optionally wrap the anchor as a clickable permalink pointing to the exact **full default-branch commit SHA** and verified line span (e.g., `[a1b2c3d:src/auth/session.ts#refreshAccessToken](https://<host>/<owner>/<repo>/blob/<full-commit-sha>/src/auth/session.ts#L42-L58)`), keeping the anchor syntax as the link label and verifying line numbers against that immutable commit rather than a dirty working tree.
+
 ## 5. Boundaries
 
 - **One-off artifacts stay out of Git tracking**: Do not commit disposable verification outputs as tracked files (e.g., verification logs, gate receipts, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots).

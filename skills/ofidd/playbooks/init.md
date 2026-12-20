@@ -20,7 +20,7 @@ Load [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Issue
    - **Multiple existing instruction files (e.g., `CLAUDE.md` alongside `AGENTS.md`)**: Merge active non-Tier-1 invariants into the canonical entrypoint, then delete the secondary file — or replace its body with a single-line pointer (e.g., `@AGENTS.md`) or symlink if host tooling requires that filename.
 
 3. **Install PR & Issue Templates**
-   - Copy the templates into `.github/` without overwriting existing templates (confirm before merging or replacing any existing file):
+   - Copy the PR and Issue templates into `.github/` without overwriting existing templates (confirm before merging or replacing any existing file); keep `assets/templates/commit-message.md` inside the skill rather than copying `.gitmessage` into the repo (Git does not auto-load `.gitmessage`, non-interactive CLI commits and host squash UIs ignore it, and copying creates a duplicate to drift):
      - [`assets/templates/pull_request_template.md`](../assets/templates/pull_request_template.md) → `.github/pull_request_template.md`
      - [`assets/templates/ISSUE_TEMPLATE/bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml) → `.github/ISSUE_TEMPLATE/bug.yml`
      - [`assets/templates/ISSUE_TEMPLATE/improvement.yml`](../assets/templates/ISSUE_TEMPLATE/improvement.yml) → `.github/ISSUE_TEMPLATE/improvement.yml`
