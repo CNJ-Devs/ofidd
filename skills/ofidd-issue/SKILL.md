@@ -28,7 +28,7 @@ description: >-
 - **Before closing or reconciling code anchors**: search the repository for `TODO(#id)` and `FIXME(#id)` markers referencing the Issue and handle them per `ofidd`'s `references/code-anchors.md` four-state liveness matrix. If remote Issue state cannot be queried, report `UNVERIFIED (offline)` explicitly; on hosts without a distinct closure reason, inspect closing comments or linked PRs/MRs rather than guessing.
 
 ### 3. Draft, Preview & Confirm
-- **Keep Issues outcome-first and restrained**: across all types (Bug, Improvement, Feature), focus on the concrete problem or gap, the desired outcome, explicit scope boundaries (including non-goals), observed evidence, and observable acceptance criteria. Avoid bloating Issues with speculative implementation blueprints or internal code designs unless a technical constraint is itself part of the required outcome (e.g., an explicit migration target) or requested by the user.
+- Apply `ofidd`'s outcome-first content restraint (`references/issue-governance.md`) across all Issue types.
 - Prepare the exact mutation proposal: target repository, operation (and Issue `#` when updating), title matching the repository's template prefix, exact mutually exclusive `type:*` + `status:*` label pair (removing any superseded label in the same dimension on transitions), and complete Markdown payload:
   - **Create**: body matching the active template (distinguishing human quick capture from the agent filing bar per `ofidd`'s `references/issue-governance.md`).
   - **State transition**: concise append-only transition comment with supporting evidence, plus the updated canonical Issue body whenever promoting or returning an Issue to `status:ready`.

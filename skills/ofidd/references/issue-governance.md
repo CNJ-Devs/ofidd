@@ -1,6 +1,6 @@
-Owns: Present-truth repo boundary, orthogonal Type × Status principle, two-layer Issue evidence, status:ready gate, filing bars, and pre-issue admission gates.
+Owns: Present-truth repo boundary, orthogonal Type × Status principle, outcome-first Issue content restraint, two-layer Issue evidence, status:ready gate, filing bars, and pre-issue admission gates.
 Excludes: Concrete label definitions (see ../assets/templates/labels.yml), Issue form fields (see ../assets/templates/ISSUE_TEMPLATE/), code anchor syntax (see code-anchors.md), and PR/Git commit evidence (see evidence-trail.md).
-Recheck when: Changing Issue taxonomy rules, readiness gate rules, transition evidence rules, filing bars, or pre-issue admission gates — edit only if invariants are invalidated; never manufacture a text diff.
+Recheck when: Changing Issue taxonomy rules, content-restraint rules, readiness gate rules, transition evidence rules, filing bars, or pre-issue admission gates — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Issue Governance
 
@@ -17,6 +17,10 @@ Never mix *what kind of item it is* with *how complete its evidence is*. Every t
 Each `type:*` maps to a template defining its fields and per-field requirements: [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml), [`improvement.yml`](../assets/templates/ISSUE_TEMPLATE/improvement.yml), and [`feature.yml`](../assets/templates/ISSUE_TEMPLATE/feature.yml).
 
 > **Anti-misclassification rule**: Never file an unconfirmed, hard-to-reproduce, or intermittent failure under `type:improvement` just because the root cause is not yet localized. Keep its identity as `type:bug` and express uncertainty through `status:unconfirmed`.
+
+## Outcome-First Content Restraint
+
+Across all Issue types (`type:*`), keep Issues focused on **what must be true when done**, not how to code it: state the concrete problem or gap, the desired outcome, explicit scope boundaries (including non-goals), observed evidence, and observable acceptance criteria. Avoid bloating Issues with speculative implementation blueprints or internal code designs unless a technical constraint is itself part of the required outcome (e.g., a mandated migration target) or explicitly requested.
 
 ## Two-Layer Issue Evidence Model
 
