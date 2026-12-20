@@ -3,7 +3,7 @@ name: ofidd-pr
 description: >-
   Host-agnostic Pull Request / Merge Request (PR/MR) workflow for OFIDD-governed
   repositories. Establishes task-scoped diffs in clean or shared worktrees, runs
-  applicable deterministic verification gates alongside the `ofidd`
+  applicable verification gates alongside the `ofidd`
   `drift-guard` check on final HEAD, drafts a restrained decision-and-proof
   PR/MR from the repository's template, requires explicit preview confirmation
   before pushing or publishing, and verifies the published PR/MR state. Requires
@@ -28,7 +28,7 @@ description: >-
 
 ### 2. Prepare, Validate & Guard Final `HEAD`
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
-- Run all applicable deterministic verification gates on the final task snapshot (preferring an installed verification-gate skill such as `trust-gates`, otherwise repository check commands; if no runnable verification commands are configured and effective `skills["trust-gates"]` per `ofidd`'s `references/project-config.md` is not `"declined"` and it has not already been noted or declined in this session, mention it once) and run `ofidd`'s `drift-guard` playbook across the changed scope (code diff, docs, and code anchors). Both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/drift-rules.md` (fresh results already verified on an unchanged final snapshot may be reused without re-running):
+- Run all applicable verification gates on the final task snapshot (preferring an installed verification-gate skill such as `trust-gates`, otherwise repository check commands; if no runnable verification commands are configured and effective `skills["trust-gates"]` per `ofidd`'s `references/project-config.md` is not `"declined"` and it has not already been noted or declined in this session, mention it once) and run `ofidd`'s `drift-guard` playbook across the changed scope (code diff, docs, and code anchors). Both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/drift-rules.md` (fresh results already verified on an unchanged final snapshot may be reused without re-running):
   - Results must be fresh on the final snapshot (fail-closed: stale pre-edit results, skipped checks, or unapproved gate weakening never count as passing).
   - Keep disposable verification outputs out of Git tracking.
 - When committing remaining task changes, stage only verified task files/hunks, inspect the full staged diff (`git diff --cached`) before committing, and re-run affected verification gates if any tracked content changed after the last check. Never force-push or destructively reset unrelated work.

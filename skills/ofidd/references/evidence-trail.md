@@ -12,11 +12,15 @@ IDD records verification evidence in **Git commit messages, PR bodies, and Issue
 
 A **verification gate** is any objective, repeatable check verifying that a change meets its behavioral, contract, or safety bar — covering both repository-configured deterministic checks (e.g., build, lint, typecheck, automated tests, CI or diff/ratchet gates, or an external verification-gate workflow) and any change-specific acceptance gates derived from [Pre-Code Alignment](pre-code-alignment.md).
 
+For non-code behavioral changes without a compiler or conventional unit test suite (e.g., Agent Skills, workflow rules, or prompt policies), use a **repeatable zero-context blind evaluation matrix** as the equivalent verification gate. Evaluate cases in a fresh, zero-context session with only the target artifact(s) and case inputs (without implementation history or expected answers), revealing the [pre-locked expected verdicts](pre-code-alignment.md#alignment-discipline) only when scoring the outputs. Investigate every failing case—fix defects and hard-invariant failures and re-run, and never accept a sub-100% result silently even when a pre-locked threshold allows minor residual misses (explain any accepted miss explicitly). Report concise quantitative results against the locked threshold in PR/MR verification evidence while keeping the detailed matrix out of Git tracking (see [§5](#5-boundaries)).
+
+Trivial edits (e.g., typo or formatting fixes, or purely mechanical edits covered by deterministic static checks) require no evaluation matrix.
+
 Passing bar (tool- and runner-agnostic):
 - **Fresh on final `HEAD`**: Run applicable gates after the final edit; results from an earlier commit or dirty pre-edit state do not count.
 - **Fail-closed (no fake green)**: Skipped or bypassed checks, zero-check no-op runs, and unapproved weakening of existing tests or gates never count as passing (intentional weakening or gate policy changes require explicit human approval).
 - **Objective proof recorded**: Record the exact command(s) or gate runner invocation and observed outcome in the PR body and default-branch commit `Evidence:`. Keep raw logs, receipts, and screenshots out of Git tracking (see Boundaries below).
-- **Explicit applicability**: When no deterministic verification gate exists or applies to a change, state `N/A` with a brief reason instead of blindly checking a verification-gate box.
+- **Explicit applicability**: Use `N/A` with a brief reason only when no verification gate applies.
 
 Verification gates are orthogonal to [Drift Rules](drift-rules.md): verification gates establish that the change satisfies its acceptance and safety criteria, while drift checks verify documentation, code-anchor, and tracking hygiene. Both are checked independently before review.
 

@@ -5,7 +5,7 @@ description: >-
   drift-free, and agent-ready without shadow spec directories. Enforces the
   three-tier information funnel (What/How/Why clarity + Single-Owner docs), verifiable
   @review-note and Issue-linked TODO(#id) code anchors, orthogonal Type × Status
-  issue governance with two-layer evidence, deterministic verification gates,
+  issue governance with two-layer evidence, verification gates,
   commit-locked PR and Git history evidence trails, untracked pre-code alignment,
   project config and baseline template digests (`ofidd.json`),
   pre-commit/PR drift-guard checks, and

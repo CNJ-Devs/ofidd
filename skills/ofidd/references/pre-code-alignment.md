@@ -17,6 +17,7 @@ The following three dimensions are a suggested way to organize pre-code alignmen
 
 - **Raw sources beat summaries**: Read primary source documents directly; never treat an AI summary as authoritative over its underlying source.
 - **Separate locked vs. open**: Explicitly distinguish locked product/architecture rules, implementation freedom, and deferred items (route deferred work to Issues via [Issue Governance](issue-governance.md)).
+- **Lock cases before execution**: When deriving test or evaluation cases before implementation, record the detailed case matrix in untracked alignment materials. Lock each expected verdict and any passing thresholds before the first run. Never set or relax expectations after seeing the output.
 - **Consistency & authority boundary**: Minimize unnecessary overlap across materials and check for contradictions before coding. When materials conflict or a required product/architecture rule is missing, do not guess, pick a side, or invent rules — stop and escalate to the human owner.
 
 ## Boundary — Keep Out of Git Tracking
@@ -25,5 +26,5 @@ Alignment materials represent **Truth for That Moment**, not durable tracked rep
 
 - Keep pre-code alignment files **out of Git tracking** so they never turn into a parallel shadow spec directory or a dual source of truth.
 - If an agent needs local read access during active work, place temporary inputs in a gitignored directory (default: `.ofidd/`, or any ignored folder) — ephemeral inputs only, never durable shared invariants.
-- Once implementation passes the derived verification gates and proof lands in the PR and Git commit history ([Evidence Trail](evidence-trail.md)), temporary alignment artifacts retire; remove expired copies from the local ignored directory so later sessions do not read stale drafts.
+- Once the change passes verification and lands with proof in the PR and Git commit history ([Evidence Trail](evidence-trail.md)), retire temporary alignment artifacts, including case matrices. Remove expired local copies so later sessions do not read stale drafts.
 - If specifications are maintained long-term outside the repository, running code remains authoritative for present state whenever conflicts arise.

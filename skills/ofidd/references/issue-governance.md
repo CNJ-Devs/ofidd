@@ -22,6 +22,8 @@ Each `type:*` maps to a template defining its fields and per-field requirements:
 
 Across all Issue types (`type:*`), keep Issues focused on **what must be true when done**, not how to code it: state the concrete problem or gap, the desired outcome, explicit scope boundaries (including non-goals), observed evidence, and observable acceptance criteria. Avoid bloating Issues with speculative implementation blueprints or internal code designs unless a technical constraint is itself part of the required outcome (e.g., a mandated migration target) or explicitly requested.
 
+For non-trivial Issues, make acceptance criteria falsifiable. Cover **positive** behavior (what must succeed), **negative** behavior (what must be rejected or left untouched), and **boundary** behavior (what happens at relevant limits or transitions) where applicable. State concrete, measurable passing thresholds in the Issue body and leave individual cases to the [pre-code alignment matrix](pre-code-alignment.md#alignment-discipline).
+
 ## Two-Layer Issue Evidence Model
 
 An Issue serves two audiences: **auditors** tracing why state changed over time, and **implementers** (humans or agents) picking up ready work without digging through twenty triage replies. IDD separates those concerns cleanly:
