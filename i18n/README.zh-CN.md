@@ -32,7 +32,7 @@
 Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
 ```
 
-也可直接运行 `npx skills add CNJ-Devs/ofidd`，或将 `skills/ofidd/` 手动复制到 `~/.agents/skills/ofidd`（全局）/ `.agents/skills/ofidd`（项目级），遵循 [Agent Skills](https://agentskills.io) 标准。
+也可直接运行 `npx skills add CNJ-Devs/ofidd`，或将 `skills/ofidd/`（及可选的 `skills/ofidd-*/` 目录）手动复制到 `~/.agents/skills/`（全局）/ `.agents/skills/`（项目级），遵循 [Agent Skills](https://agentskills.io) 标准。
 
 ## 为什么是 IDD？
 
@@ -93,6 +93,20 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
   ```text
   Run a read-only ofidd audit on this repository.
   ```
+
+## Skills 套件
+
+安装本仓库（`npx skills add CNJ-Devs/ofidd`）即提供 1 个核心 Skill 与 3 个可选、宿主无关的操作型 Skills；搭配配套推荐的 `trust-gates` Skill 可补齐确定性验证闭环：
+
+| Skill | 职责 |
+| :--- | :--- |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *（核心）* | 权威 IDD 原则、Playbooks（`init`、`write`、`drift-guard`、`drift-audit`）与模板 |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（可选）* | 建单前准入、正交标签、双层证据、锚点核验与预览确认后的 Issue 变更 |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（可选）* | 任务级 diff、最终 `HEAD` 验证门禁 + `drift-guard`，以及预览确认后的 PR/MR 发布 |
+| **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（可选）* | fail-closed 就绪检查、默认 Squash（含受限回退策略）与安全的合并后清理 |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（配套推荐）* | 推荐的确定性验证与 diff 棘轮门禁——独立仓库（`npx skills add CNJ-Devs/trust-gates`） |
+
+*OFIDD 可单独搭配任意检查运行器使用；与 `trust-gates` 配合（`init` 时会主动提示安装）可发挥完整的端到端验证闭环能力。*
 
 ## 架构
 
