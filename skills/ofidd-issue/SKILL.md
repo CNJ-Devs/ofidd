@@ -38,3 +38,4 @@ description: >-
 - Submit multiline bodies and comments via the host CLI or API using structured arguments or temporary body files (never raw shell interpolation; keep temp files outside Git tracking and remove them after execution).
 - Never edit already-closed Issues retroactively (per `ofidd`'s immutability rule in `references/evidence-trail.md`); reopen with transition evidence or append a forward-only comment instead.
 - Read back the created or updated Issue's URL, state, labels, and body/comment to confirm they match the approved proposal. On uncertain creation responses, search existing Issues before retrying so duplicates are never created. Report any partial failure accurately.
+- Once an Issue is in `status:ready` (and you are not mid-task on another change), optionally offer starting implementation under `ofidd` (`write`) — never begin code edits unprompted.

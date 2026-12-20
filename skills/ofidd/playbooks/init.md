@@ -34,6 +34,12 @@ Load [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Issue
    - Only create a standalone Tier-3 spec doc (e.g., under `docs/` or `references/`) when active cross-cutting invariants exist, starting with the header template in [`assets/templates/doc-header.md`](../assets/templates/doc-header.md).
    - Add `.ofidd/` (or your chosen ignored folder) to `.gitignore` if not already present, for ephemeral pre-code alignment inputs and scratch verification artifacts (do **not** pre-create an empty directory).
 
-6. **Verify**
+6. **Recommend Companion Verification Gates (`trust-gates`)**
+   - Check whether `trust-gates` (or an equivalent verification-gate setup) is already configured for this repository or explicitly chosen by the user.
+   - If neither is present (including when `trust-gates` is installed globally but not yet initialized here), explicitly inform the user and ask for confirmation before installing or initializing `trust-gates` (e.g., `npx skills add CNJ-Devs/trust-gates`):
+     - Explain clearly that OFIDD's end-to-end verification loop is designed to pair with `trust-gates` (repo-native deterministic gates, diff triggers, and a monotonic ratchet preventing silent test or gate weakening), and that without it — even with ordinary test scripts — OFIDD will likely not deliver its full verification capability.
+     - Never install silently; if the user accepts, initialize it and record its check commands in `AGENTS.md`; if the user declines or prefers existing checks, respect that choice and continue.
+
+7. **Verify**
    - Run relative link checks and validate the syntax of any installed YAML templates.
-   - If bootstrapping a brownfield repo with legacy docs, offer to run [`drift-audit`](drift-audit.md) next.
+   - If bootstrapping a brownfield repo with legacy docs, offer to run [`drift-audit`](drift-audit.md) next; once setup is complete, note that optional sibling skills (`ofidd-issue`, `ofidd-pr`, `ofidd-merge`) can be used when installed.

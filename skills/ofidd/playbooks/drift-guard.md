@@ -22,3 +22,4 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
    | :--- | :--- | :--- | :--- | :--- |
    | <check> | block / warn | `<sha>:path#<target>` (or `path#<target>` for uncommitted local diff) | What drifted or violated IDD | Exact edit or Issue action |
    ```
+   - When running `drift-guard` standalone and the verdict is `PASS` with changes ready to publish, offer the optional `ofidd-pr` skill (if installed) as the next step — never push or open a PR unprompted.
