@@ -28,4 +28,4 @@ body:
     id: repro
     attributes:
       label: Minimal Repro & Expected vs. Actual (status:ready)
-      description: "Consolidated minimal steps, expected behavior, actual behavior, and logs/screenshots (when UI/runtime applies). Agent-filed confirmed bugs also require observed error/log proof."
+      description: Consolidated minimal steps, expected behavior, actual behavior, and logs/screenshots (when UI/runtime applies). Agent-filed confirmed bugs also require observed error/log proof.

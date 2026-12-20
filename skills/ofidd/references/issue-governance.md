@@ -1,5 +1,5 @@
 Owns: Present-truth repo boundary, orthogonal Type × Status principle, outcome-first Issue content restraint, two-layer Issue evidence, status:ready gate, filing bars, and pre-issue admission gates.
-Excludes: Concrete label definitions (see ../assets/templates/labels.yml), Issue form fields (see ../assets/templates/ISSUE_TEMPLATE/), code anchor syntax (see code-anchors.md), and PR/Git commit evidence (see evidence-trail.md).
+Excludes: Concrete label definitions (see ../assets/templates/labels.yml), Issue form fields (see ../assets/templates/issue-templates/), code anchor syntax (see code-anchors.md), and PR/Git commit evidence (see evidence-trail.md).
 Recheck when: Changing Issue taxonomy rules, content-restraint rules, readiness gate rules, transition evidence rules, filing bars, or pre-issue admission gates — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Issue Governance
@@ -14,7 +14,7 @@ All defects, partial regressions, tech debt, optimizations, and future capabilit
 
 Never mix *what kind of item it is* with *how complete its evidence is*. Every tracked Issue carries one mutually exclusive `type:*` label and one mutually exclusive `status:*` label; exact label names and definitions live in [`labels.yml`](../assets/templates/labels.yml).
 
-Each `type:*` maps to a template defining its fields and per-field requirements: [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml), [`improvement.yml`](../assets/templates/ISSUE_TEMPLATE/improvement.yml), and [`feature.yml`](../assets/templates/ISSUE_TEMPLATE/feature.yml).
+Each `type:*` maps to a template defining its fields and per-field requirements: [`bug.json`](../assets/templates/issue-templates/bug.json), [`improvement.json`](../assets/templates/issue-templates/improvement.json), and [`feature.json`](../assets/templates/issue-templates/feature.json).
 
 > **Anti-misclassification rule**: Never file an unconfirmed, hard-to-reproduce, or intermittent failure under `type:improvement` just because the root cause is not yet localized. Keep its identity as `type:bug` and express uncertainty through `status:unconfirmed`.
 
@@ -38,8 +38,8 @@ An Issue serves two audiences: **auditors** tracing why state changed over time,
 
 ## Human Quick Capture vs. Agent Filing Bar
 
-- **Human Quick Capture** (`status:unconfirmed`): Humans who spot a transient UI or runtime problem mid-flow should capture it immediately instead of dropping it, filling only the required initial fields in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml).
-- **Agent-Filed Bug Reports**: Agents must satisfy the agent-filed confirmed-bug field requirements in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml) up front, or explicitly mark `status:unconfirmed` when reporting an unlocalized external or intermittent observation.
+- **Human Quick Capture** (`status:unconfirmed`): Humans who spot a transient UI or runtime problem mid-flow should capture it immediately instead of dropping it, filling only the required initial fields in [`bug.json`](../assets/templates/issue-templates/bug.json).
+- **Agent-Filed Bug Reports**: Agents must satisfy the agent-filed confirmed-bug field requirements in [`bug.json`](../assets/templates/issue-templates/bug.json) up front, or explicitly mark `status:unconfirmed` when reporting an unlocalized external or intermittent observation.
 - **Handling `status:unconfirmed` Bugs**: Never feed an unconfirmed bug straight into speculative root-cause fixes (manual or automated). When an intermittent failure cannot yet be reproduced reliably, a narrowly scoped diagnostic-only patch (e.g., targeted logging or instrumentation without altering business behavior) is acceptable to capture live evidence before promoting the Issue to `status:ready`.
 
 ## Pre-Issue Admission Gates

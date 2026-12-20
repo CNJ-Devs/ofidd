@@ -12,7 +12,7 @@
 <p align="center">
   <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Stack-agnostic-6E7781?style=plastic&labelColor=444D56" alt="Stack: agnostic" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 コマンド入力は不要です。自然な言葉でエージェントに指示してください：
 
-- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、Issue/PR テンプレート、任意のラベルを構成します。
+- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、`ofidd.json`、Issue/PR テンプレート、任意のラベルを構成します。
   ```text
   Initialize ofidd in this repository.
   ```
@@ -122,7 +122,7 @@ OFIDD は `skills/ofidd/` 内部にも自身の単一所有者ルールを適用
 ## 適用範囲
 
 - **対象（Owns）：** コードベースの明瞭性、ドリフト防止、Issue ガバナンス、証跡の来歴管理 — プログラミング言語、アプリケーションフレームワーク、テストランナー、CI スタックに依存しません。
-- **前提条件：** Git、GitHub Issues / Pull Requests（完全な閉ループ向け）、およびコーディングエージェント（CLI・ランタイム・パッケージ依存なし）。
+- **前提条件：** Git、Node.js >= 20（決定論的テンプレート描画向け・サードパーティパッケージ不要）、GitHub Issues / Pull Requests（完全な閉ループ向け）、およびコーディングエージェント。
 - **現時点で未対応：** GitHub 以外のホスティング先、外部 Issue トラッカー、または Pull Request ワークフローを持たないリポジトリ（完全な閉ループは現状 GitHub Issues と Pull Requests を対象としています）。
 - **対象外：** 散文ドキュメントそのものが主成果物となる上流仕様リポジトリ（RFC やプロトコル標準など）。
 
