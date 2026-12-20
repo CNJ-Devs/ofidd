@@ -21,6 +21,12 @@ Apply this filter in strict order before writing any text in any repository file
 
 Write **nothing** in any repository doc, comment, or docstring (e.g., `README.md`, the canonical agent entrypoint, standalone spec docs, ADRs) that can be derived directly by reading code, types, routes, or config schemas.
 
+**Make contract structure verifiable.** When introducing or refactoring a standalone contract (e.g., a configuration format or event payload) with no typed representation, express mechanically checkable structure in an artifact native to the repository's stack (e.g., code types or a schema). Enforce it through tooling or CI. Never mirror it in a prose field table.
+
+Never add a parallel schema when strongly typed code already owns the structure. Keep typeless declarative infrastructure and gateway configs under Tier 2. Do not force a schema where none fits the stack or before an exploratory contract stabilizes.
+
+Beside each non-obvious field, use native comments or annotations (e.g., `description`) to explain only the *What* and invariants that names and types leave unclear. Skip self-explanatory fields and constraints already enforced. Only if the format supports neither comments nor annotations should the owning doc briefly supply the missing field meaning without repeating the structure. Reserve Tier-3 contract docs for cross-file, semantic, or behavioral invariants the artifact cannot enforce.
+
 Banned Tier-1 content:
 - Directory trees, file rosters, and module/symbol inventories.
 - **SSOT duplicates**: digests, version numbers, default values, port tables, or env var lists mirrored outside their authoritative config or schema.
