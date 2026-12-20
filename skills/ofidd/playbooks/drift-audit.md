@@ -19,7 +19,7 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
      - `MIGRATE [Tier 2]` — Implementation-coupled details inside standalone docs; move beside the relevant code or config line as a Tier-2 inline comment.
      - `ADD / TIGHTEN` — Missing or drifted Tier-2 comments, Tier-3 docs, or doc headers.
      - `RESOLVE` — `@review-note` and `TODO(#id)` / `FIXME(#id)` markers resolved per [Live Code Anchors](../references/code-anchors.md) (including the Four-State Liveness Resolution Matrix).
-     - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue, then remove the tracked item from Git tracking (or delete the marker).
+     - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue (using or offering the optional `ofidd-issue` skill if installed), then remove the tracked item from Git tracking or delete the marker.
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
 
 3. **Output Triage Table & Confirm**
@@ -35,3 +35,4 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
 
 4. **Post-Cleanup Verification**
    - After applying approved cleanups, re-check the shared checks from [Drift Rules](../references/drift-rules.md) (including relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
+   - Once cleanup checks pass and changes are ready to publish, offer the optional `ofidd-pr` skill (if installed) as the next step — never push or open a PR unprompted.

@@ -28,7 +28,7 @@ description: >-
 
 ### 2. Prepare, Validate & Guard Final `HEAD`
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
-- Run all applicable deterministic verification gates on the final task snapshot (or establish an explicit `N/A` reason when none apply) and run `ofidd`'s `drift-guard` playbook across the changed scope (code diff, docs, and code anchors). Both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/drift-rules.md`:
+- Run all applicable deterministic verification gates on the final task snapshot (preferring an installed verification-gate skill such as `trust-gates`, otherwise repository check commands; if no runnable verification commands are configured and `trust-gates` has not been noted or declined in this session, mention it once) and run `ofidd`'s `drift-guard` playbook across the changed scope (code diff, docs, and code anchors). Both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/drift-rules.md` (fresh results already verified on an unchanged final snapshot may be reused without re-running):
   - Results must be fresh on the final snapshot (fail-closed: stale pre-edit results, skipped checks, or unapproved gate weakening never count as passing).
   - Keep disposable verification outputs out of Git tracking.
 - When committing remaining task changes, stage only verified task files/hunks, inspect the full staged diff (`git diff --cached`) before committing, and re-run affected verification gates if any tracked content changed after the last check. Never force-push or destructively reset unrelated work.
@@ -45,4 +45,4 @@ description: >-
 - Create or update the PR/MR via the host CLI or API using structured arguments or a temporary body file for multiline content (never raw shell interpolation; delete temporary files outside Git tracking).
 - Read back the published PR/MR's URL, title, body, base, head SHA, and remote CI status to confirm they match the approved publication. On uncertain create responses, query for a matching OPEN PR/MR before retrying to avoid duplicates. Report partial failures accurately (never leave an updated PR/MR description claiming changes whose push failed).
 - Keep temporary pre-code alignment files intact during review; retire expired copies from local gitignored directories only once verification passes and proof lands in the PR/MR and Git history (per `ofidd`'s `references/pre-code-alignment.md`).
-- Publishing or updating a PR/MR never grants merge permission — stop after reporting the verified URL, pushed SHA, and check results.
+- Publishing or updating a PR/MR never grants merge permission — stop after reporting the verified URL, pushed SHA, and check results, and note that once reviews and required checks are ready, the optional `ofidd-merge` skill (if installed) can handle the merge.
