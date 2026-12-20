@@ -30,7 +30,7 @@ Tracked files must conform to the present-truth and Git-tracking boundaries in [
 
 ### 5. Evidence
 
-When the scope includes PR descriptions, Issues, or commits landing on the default branch, verify they meet [Evidence Trail](evidence-trail.md) and the Issue evidence rules in [Issue Governance](issue-governance.md). Check that PR and Issue evidence is complete, source anchors follow the commit-locked format, default-branch commits follow the commit message format, and scratch artifacts stay out of Git tracking.
+When the scope includes PR descriptions, Issues, or commits landing on the default branch, verify they meet [Evidence Trail](evidence-trail.md) and the content-restraint and evidence rules in [Issue Governance](issue-governance.md). Check that Issue, PR, and default-branch commit content stays restrained and evidence is complete, source anchors follow the commit-locked format, default-branch commits follow the commit message format, and scratch artifacts stay out of Git tracking.
 
 ### 6. Single-Owner & Doc Headers
 

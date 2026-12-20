@@ -1,6 +1,6 @@
-Owns: Verification gate criteria, PR verification principles, default-branch Git commit message principle, commit-locked source anchor syntax, and evidence boundaries (Git-tracking and immutability).
+Owns: Verification gate criteria, PR verification and content-restraint principles, default-branch Git commit message and restraint principles, commit-locked source anchor syntax, and evidence boundaries (Git-tracking and immutability).
 Excludes: PR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
-Recheck when: Changing verification gate criteria, PR proof principles, Git commit message rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated; never manufacture a text diff.
+Recheck when: Changing verification gate criteria, PR proof or content-restraint principles, Git commit message rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Evidence Trail
 
@@ -24,10 +24,13 @@ Verification gates are orthogonal to [Drift Rules](drift-rules.md): verification
 
 Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Drift Rules](drift-rules.md)), and link or close related Issues in the PR body.
 
+- **Content restraint (decision & proof only)**: Keep PR descriptions strictly focused on decision rationale, scope boundaries, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
+
 ## 3. Git Commit Message
 
 Pull Request threads live on the Git hosting platform; **Git commit messages travel with the repository offline forever**. Follow the commit message format in [`commit-message.md`](../assets/templates/commit-message.md) on commits landing on the default branch so `git blame` and `git log` stay self-contained.
 
+- **Content restraint (compact offline record)**: Never copy the full PR body into the commit message, repeat linked Issue closures already tracked on the PR, or enumerate changed files or intermediate commit chatter.
 - **`Refs:`**: Links the commit to the PR that introduced it. Because linked Issues are already recorded in the PR body, pointing here completes the `Commit → PR → Issue` chain without repeating them. Use `None` when no PR exists (e.g., initial repository setup).
 
 ## 4. Commit-Locked Source Anchors
