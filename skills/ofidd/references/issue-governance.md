@@ -40,11 +40,12 @@ An Issue serves two audiences: **auditors** tracing why state changed over time,
 
 - **Human Quick Capture** (`status:unconfirmed`): Humans who spot a transient UI or runtime problem mid-flow should capture it immediately instead of dropping it, filling only the required initial fields in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml).
 - **Agent-Filed Bug Reports**: Agents must satisfy the agent-filed confirmed-bug field requirements in [`bug.yml`](../assets/templates/ISSUE_TEMPLATE/bug.yml) up front, or explicitly mark `status:unconfirmed` when reporting an unlocalized external or intermittent observation.
+- **Handling `status:unconfirmed` Bugs**: Never feed an unconfirmed bug straight into speculative root-cause fixes (manual or automated). When an intermittent failure cannot yet be reproduced reliably, a narrowly scoped diagnostic-only patch (e.g., targeted logging or instrumentation without altering business behavior) is acceptable to capture live evidence before promoting the Issue to `status:ready`.
 
 ## Pre-Issue Admission Gates
 
 Before creating any Issue (especially during automated or agent-assisted workflows):
-1. **Reality Check**: Verify the issue actually exists on the default branch (not already fixed or caused by stale local state).
+1. **Reality Check**: Verify the issue actually exists on the default branch (not already fixed or caused by stale local state), except for `status:unconfirmed` quick-capture reports of transient or intermittent observations that cannot yet be reproduced locally.
 2. **Deduplication Search**: Search open and recently closed Issues first; update or reopen a matching Issue instead of creating duplicates.
 3. **Scope Isolation**: Unrelated bugs discovered mid-task must be filed as separate Issues — never smuggle unrelated fixes into an active PR, and never leave silent bugs unfiled.
 

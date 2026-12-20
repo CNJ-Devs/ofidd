@@ -77,6 +77,7 @@ jobs:
           import pathlib, re, subprocess, sys, xml.etree.ElementTree as ET
 
           root = pathlib.Path(".").resolve()
+          # Standalone brand mark/avatar SVGs in assets/ are intentionally unreferenced in README (kept for site, marketplace, and external use).
           svgs = sorted((root / "assets").glob("*.svg"))
           for s in svgs:
               ET.parse(s)

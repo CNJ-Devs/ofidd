@@ -11,7 +11,7 @@ Unstructured comments rot silently because nobody knows whether a workaround is 
 Use `@review-note` to defend non-obvious invariants or intentional boundaries that must survive future edits:
 
 ```text
-@review-note <SEMANTIC-TAG> [ref:<symbol|issue|url>]: <verifiable premise>
+@review-note <SEMANTIC-TAG> [ref:<symbol|issue|url>] [until:<pkg@ver>]: <verifiable premise>
 ```
 
 Any self-explanatory uppercase hyphenated semantic tag is valid (e.g., `CONCURRENCY`, `COMPAT`, `SECURITY`, `PERF`, `WORKAROUND`, `PORTABILITY`).
@@ -20,12 +20,12 @@ Any self-explanatory uppercase hyphenated semantic tag is valid (e.g., `CONCURRE
 
 ```ts
 // @review-note CONCURRENCY [ref:#418]: Must flush queue before closing socket; client drops trailing ACK on EOF.
-// @review-note COMPAT [ref:RFC-9110#section-9.3]: Keep legacy header casing for upstream proxy v2 compatibility.
+// @review-note COMPAT [ref:RFC-9110#section-9.3] [until:upstream-proxy@3.0]: Keep legacy header casing for upstream proxy v2 compatibility.
 ```
 
 ### Rules
 
-- **Anti-platitude**: Reject bare defensive comments (e.g., `// intentional`, `// do not touch`, `// legacy workaround`) with no falsifiable premise. Every `@review-note` must state *what breaks if changed* and include a literal `[ref:...]` citation when applicable (omit it when no reference applies).
+- **Anti-platitude**: Reject bare defensive comments (e.g., `// intentional`, `// do not touch`, `// legacy workaround`) with no falsifiable premise. Every `@review-note` must state *what breaks if changed* and include a literal `[ref:...]` citation or `[until:<pkg@ver>]` expiry condition when applicable (omit either when it does not apply).
 - **Premise verification before writing**: Verify third-party API, runtime, or upstream premises against authoritative docs or a minimal test before writing a `@review-note` or workaround.
 - **Anchor liveness & safe expiration**: If the referenced symbol, issue constraint, upstream version, or call path expires or disappears, update or delete the stale `@review-note` and **independently reassess the implementation** — never mechanically delete code merely because an old comment expired.
 - **Reviewer challengeable**: A reviewer may challenge any `@review-note` whose premise no longer holds under current code; it is a falsifiable claim, not an immunity badge.
