@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=flat-square&label=Verify&labelColor=18181B" alt="Verify" /></a>
-  <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-E5B84B?style=flat-square&labelColor=18181B" alt="Agent Skills: compatible" /></a>
-  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-E5B84B?style=flat-square&labelColor=18181B" alt="Runtime: zero deps" /></a>
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-E5B84B?style=flat-square&labelColor=18181B" alt="License: MIT" /></a>
+  <a href="../.github/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/CNJ-Devs/ofidd/verify.yml?style=plastic&label=Verify&labelColor=444D56" alt="Verify" /></a>
+  <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent_Skills-compatible-9A6700?style=plastic&labelColor=444D56" alt="Agent Skills: compatible" /></a>
+  <a href="../skills/ofidd/SKILL.md"><img src="https://img.shields.io/badge/Runtime-zero_deps-6E7781?style=plastic&labelColor=444D56" alt="Runtime: zero deps" /></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/github/license/CNJ-Devs/ofidd?style=plastic&label=License&labelColor=444D56&color=0969DA" alt="License: MIT" /></a>
 </p>
 
 <p align="center">
