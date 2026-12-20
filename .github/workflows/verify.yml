@@ -22,6 +22,16 @@ jobs:
         run: |
           node --check skills/ofidd/scripts/render-templates.mjs
           node skills/ofidd/scripts/render-templates.mjs --host github --check .
+          tmp_gl="$(mktemp -d)"
+          trap 'rm -rf "$tmp_gl"' EXIT
+          node skills/ofidd/scripts/render-templates.mjs --host gitlab --out "$tmp_gl"
+          node skills/ofidd/scripts/render-templates.mjs --host gitlab --check "$tmp_gl"
+          test -f "$tmp_gl/.gitlab/merge_request_templates/Default.md"
+          for name in Bug Feature Improvement; do
+            issue="$tmp_gl/.gitlab/issue_templates/$name.md"
+            test -f "$issue"
+            grep -qE '^/label ~"type:[a-z]+" ~"status:[a-z]+"$' "$issue"
+          done
 
       - name: Validate JSON schemas and manifest contract
         run: |
@@ -45,17 +55,41 @@ jobs:
           const validateLocal = ajv.compile(localSchema);
 
           // End-to-end: real CLI --manifest output must satisfy ofidd.schema.json.
-          const manifestOut = execFileSync(
-            "node",
-            ["skills/ofidd/scripts/render-templates.mjs", "--host", "github", "--manifest"],
-            { encoding: "utf8" }
-          );
-          const manifest = JSON.parse(manifestOut);
-          assert.deepEqual(Object.keys(manifest).sort(), ["host", "templates"]);
-          assert.equal(manifest.host, "github");
-          assert.equal(Object.keys(manifest.templates).length, 4);
+          const EXPECTED_PATHS = {
+            github: [
+              ".github/ISSUE_TEMPLATE/bug.yml",
+              ".github/ISSUE_TEMPLATE/feature.yml",
+              ".github/ISSUE_TEMPLATE/improvement.yml",
+              ".github/pull_request_template.md",
+            ],
+            gitlab: [
+              ".gitlab/issue_templates/Bug.md",
+              ".gitlab/issue_templates/Feature.md",
+              ".gitlab/issue_templates/Improvement.md",
+              ".gitlab/merge_request_templates/Default.md",
+            ],
+          };
+          function readManifest(host) {
+            const manifest = JSON.parse(execFileSync(
+              "node",
+              ["skills/ofidd/scripts/render-templates.mjs", "--host", host, "--manifest"],
+              { encoding: "utf8" }
+            ));
+            assert.deepEqual(Object.keys(manifest).sort(), ["host", "templates"]);
+            assert.equal(manifest.host, host);
+            assert.deepEqual(Object.keys(manifest.templates).sort(), EXPECTED_PATHS[host]);
+            return manifest;
+          }
+
+          const manifest = readManifest("github");
           const liveConfig = { version: 1, ref: "v0.1.0", host: manifest.host, templates: manifest.templates };
           assert.equal(validateMain(liveConfig), true, `live manifest config failed schema: ${ajv.errorsText(validateMain.errors)}`);
+          const gitlabManifest = readManifest("gitlab");
+          assert.equal(
+            validateMain({ version: 1, ref: "v0.1.0", host: "gitlab", templates: gitlabManifest.templates }),
+            true,
+            `GitLab manifest config failed schema: ${ajv.errorsText(validateMain.errors)}`
+          );
 
           // Main schema fixtures
           assert.equal(

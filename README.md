@@ -120,8 +120,8 @@ OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-
 ## Scope
 
 - **Owns:** codebase clarity, drift prevention, issue governance, and evidence provenance — agnostic to language, application framework, test runner, or CI stack.
-- **Prerequisites:** Git, Node.js >= 20 (for deterministic template rendering; zero third-party packages), GitHub Issues & Pull Requests (for the full loop), and a coding agent.
-- **Not yet supported:** non-GitHub hosts, external Issue trackers, or repos without a Pull Request workflow (the full loop currently targets GitHub Issues and Pull Requests).
+- **Prerequisites:** Git, Node.js >= 20 (for deterministic template rendering; zero third-party packages), GitHub Issues & Pull Requests or GitLab Issues & Merge Requests (for the full loop), and a coding agent.
+- **Not yet supported:** hosts other than GitHub and GitLab, external Issue trackers, or repos without a PR/MR workflow.
 - **Out of scope:** upstream specification repos (RFCs, protocol standards) where prose is the primary deliverable.
 
 ## License

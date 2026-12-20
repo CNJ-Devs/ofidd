@@ -122,8 +122,8 @@ OFIDD는 `skills/ofidd/` 내부에서도 자체 단일 소유자 규칙을 CI로
 ## 적용 범위
 
 - **담당(Owns):** 코드베이스 명확성, 드리프트 방지, Issue 거버넌스, 증적 계보 — 언어, 애플리케이션 프레임워크, 테스트 러너, CI 스택과 무관합니다.
-- **사전 요구 사항:** Git, Node.js >= 20(결정론적 템플릿 렌더링용, 서드파티 패키지 없음), GitHub Issues 및 Pull Requests(전체 루프 기준), 그리고 코딩 에이전트.
-- **현재 미지원:** GitHub 외의 호스팅 플랫폼, 외부 Issue 트래커, 또는 Pull Request 워크플로가 없는 저장소(전체 루프는 현재 GitHub Issues와 Pull Requests를 대상으로 합니다).
+- **사전 요구 사항:** Git, Node.js >= 20(결정론적 템플릿 렌더링용, 서드파티 패키지 없음), GitHub Issues 및 Pull Requests 또는 GitLab Issues 및 Merge Requests(전체 루프 기준), 그리고 코딩 에이전트.
+- **현재 미지원:** GitHub와 GitLab 이외의 호스팅 플랫폼, 외부 Issue 트래커 또는 PR/MR 워크플로가 없는 저장소.
 - **적용 제외:** 산문 문서 자체가 주 산출물인 상위 명세 저장소(RFC, 프로토콜 표준 등).
 
 ## 라이선스

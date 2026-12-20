@@ -38,8 +38,8 @@
     },
     "host": {
       "type": "string",
-      "description": "Git hosting platform where this repository's Issues and Pull Requests live.",
-      "enum": ["github"]
+      "description": "Git hosting platform where this repository's Issues and Pull/Merge Requests live.",
+      "enum": ["github", "gitlab"]
     },
     "workspaceDir": {
       "description": "Gitignored repo-relative directory for temporary pre-code alignment inputs and local tool artifacts.",

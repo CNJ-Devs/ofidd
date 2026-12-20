@@ -122,8 +122,8 @@ OFIDD 在 `skills/ofidd/` 内部以自身单所有权规则自举，并由 CI �
 ## 适用边界
 
 - **负责：** 代码可解释性、防漂移、Issue 治理与证据溯源——不绑定编程语言、应用框架、测试运行器或 CI 技术栈。
-- **前置条件：** Git、Node.js >= 20（用于确定性模板渲染，零第三方包）、GitHub Issues 与 Pull Requests（用于完整闭环）以及编程助手。
-- **暂不支持：** 非 GitHub 托管平台、外部 Issue 追踪器，或不使用 Pull Request 工作流的仓库（完整闭环当前仅面向 GitHub Issues 与 Pull Requests）。
+- **前置条件：** Git、Node.js >= 20（用于确定性模板渲染，零第三方包）、GitHub Issues 与 Pull Requests 或 GitLab Issues 与 Merge Requests（用于完整闭环）以及编程助手。
+- **暂不支持：** GitHub 和 GitLab 以外的托管平台、外部 Issue 追踪器，或不使用 PR/MR 工作流的仓库。
 - **不适用：** 以纯规范文本作为主要交付物的上游标准仓库（如 RFC、协议规范）。
 
 ## 许可

@@ -122,8 +122,8 @@ OFIDD erzwingt seine eigene Single-Owner-Regel innerhalb von `skills/ofidd/` als
 ## Geltungsbereich
 
 - **Regelt (`Owns`):** Codebase-Verständlichkeit, Drift-Vermeidung, Issue-Governance und Evidenz-Herkunft — unabhängig von Programmiersprache, Anwendungs-Framework, Test-Runner oder CI-Stack.
-- **Voraussetzungen:** Git, Node.js >= 20 (für deterministisches Template-Rendering; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
-- **Derzeit nicht unterstützt:** andere Hoster als GitHub, externe Issue-Tracker oder Repositories ohne Pull-Request-Workflow (der vollständige Kreislauf richtet sich aktuell an GitHub Issues und Pull Requests).
+- **Voraussetzungen:** Git, Node.js >= 20 (für deterministisches Template-Rendering; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests oder GitLab Issues & Merge Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
+- **Derzeit nicht unterstützt:** andere Hoster als GitHub und GitLab, externe Issue-Tracker oder Repositories ohne PR/MR-Workflow.
 - **Nicht anwendbar:** Upstream-Spezifikations-Repositories (RFCs, Protokollstandards), bei denen Prosa das primäre Lieferobjekt ist.
 
 ## Lizenz
