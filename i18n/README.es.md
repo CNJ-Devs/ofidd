@@ -32,7 +32,7 @@ Pégalo en tu agente de programación (p. ej., Codex, Claude Code, Cursor, Antig
 Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
 ```
 
-O ejecuta `npx skills add CNJ-Devs/ofidd` directamente, o copia `skills/ofidd/` a `~/.agents/skills/ofidd` (global) / `.agents/skills/ofidd` (proyecto) — sigue [Agent Skills](https://agentskills.io).
+O ejecuta `npx skills add CNJ-Devs/ofidd` directamente, o copia `skills/ofidd/` (y cualquier directorio opcional `skills/ofidd-*/`) a `~/.agents/skills/` (global) / `.agents/skills/` (proyecto) — sigue [Agent Skills](https://agentskills.io).
 
 ## ¿Por qué IDD?
 
@@ -93,6 +93,20 @@ Sin comandos especiales — pídeselo a tu agente en lenguaje natural:
   ```text
   Run a read-only ofidd audit on this repository.
   ```
+
+## Skills
+
+Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill principal y tres skills operativos opcionales e independientes de la plataforma; combinarlo con el skill complementario `trust-gates` completa el ciclo de verificación determinista:
+
+| Skill | Función |
+| :--- | :--- |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *(principal)* | Principios canónicos de IDD, playbooks (`init`, `write`, `drift-guard`, `drift-audit`) y plantillas |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(opcional)* | Admisión previa de Issues, etiquetas ortogonales, evidencia en dos capas, verificación de anclajes y mutaciones confirmadas |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(opcional)* | Diffs acotados a la tarea, gates de verificación + `drift-guard` en `HEAD` final y publicación PR/MR confirmada |
+| **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(opcional)* | Comprobación fail-closed, Squash por defecto con alternativas acotadas y limpieza segura tras el merge |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(complemento)* | Gates recomendados de verificación determinista y diff ratchet — repositorio separado (`npx skills add CNJ-Devs/trust-gates`) |
+
+*OFIDD funciona de forma independiente con cualquier ejecutor de checks y se combina con `trust-gates` (recomendado durante `init`) para ofrecer su ciclo completo de verificación de extremo a extremo.*
 
 ## Arquitectura
 

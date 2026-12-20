@@ -32,7 +32,7 @@
 Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
 ```
 
-直接 `npx skills add CNJ-Devs/ofidd` を実行するか、`skills/ofidd/` を `~/.agents/skills/ofidd`（グローバル）または `.agents/skills/ofidd`（プロジェクトローカル）にコピーして導入することもできます（[Agent Skills](https://agentskills.io) 標準準拠）。
+直接 `npx skills add CNJ-Devs/ofidd` を実行するか、`skills/ofidd/`（および任意の `skills/ofidd-*/` ディレクトリ）を `~/.agents/skills/`（グローバル）または `.agents/skills/`（プロジェクトローカル）にコピーして導入することもできます（[Agent Skills](https://agentskills.io) 標準準拠）。
 
 ## なぜ IDD なのか？
 
@@ -93,6 +93,20 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
   ```text
   Run a read-only ofidd audit on this repository.
   ```
+
+## Skills
+
+このリポジトリをインストール（`npx skills add CNJ-Devs/ofidd`）すると、1 つのコア Skill と 3 つの任意・ホスト非依存の操作 Skill が提供されます。コンパニオン推奨の `trust-gates` Skill と組み合わせることで、決定論的な検証ループが完成します：
+
+| Skill | 役割 |
+| :--- | :--- |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *（コア）* | IDD の正規原則、Playbooks（`init`、`write`、`drift-guard`、`drift-audit`）、テンプレート |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、プレビュー確認付き変更 |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `drift-guard`、プレビュー確認付き PR/MR 公開 |
+| **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（任意）* | fail-closed の準備確認、Squash 優先（制限付きフォールバックあり）、安全なマージ後クリーンアップ |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（コンパニオン推奨）* | 推奨の決定論的検証・差分ラチェットゲート — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
+
+*OFIDD は任意のチェックランナーと単独でも動作し、`trust-gates`（`init` 時に導入を案内）と組み合わせることで完全なエンドツーエンド検証ループを発揮します。*
 
 ## アーキテクチャ
 

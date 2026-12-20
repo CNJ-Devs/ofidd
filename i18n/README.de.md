@@ -32,7 +32,7 @@ In deinen Coding-Agenten einfügen (z. B. Codex, Claude Code, Cursor, Antigravit
 Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this repository.
 ```
 
-Oder direkt `npx skills add CNJ-Devs/ofidd` ausführen bzw. `skills/ofidd/` nach `~/.agents/skills/ofidd` (global) oder `.agents/skills/ofidd` (Projekt) kopieren — folgt dem [Agent Skills](https://agentskills.io)-Standard.
+Oder direkt `npx skills add CNJ-Devs/ofidd` ausführen bzw. `skills/ofidd/` (sowie optionale `skills/ofidd-*/`-Verzeichnisse) nach `~/.agents/skills/` (global) oder `.agents/skills/` (Projekt) kopieren — folgt dem [Agent Skills](https://agentskills.io)-Standard.
 
 ## Warum IDD?
 
@@ -93,6 +93,20 @@ Keine Befehle nötig — sprich deinen Agenten einfach in natürlicher Sprache a
   ```text
   Run a read-only ofidd audit on this repository.
   ```
+
+## Skills
+
+Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt einen Kern-Skill und drei optionale, plattformunabhängige Betriebs-Skills bereit; die Kombination mit dem Begleit-Skill `trust-gates` vervollständigt den deterministischen Verifikationskreislauf:
+
+| Skill | Aufgabe |
+| :--- | :--- |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *(Kern)* | Kanonische IDD-Prinzipien, Playbooks (`init`, `write`, `drift-guard`, `drift-audit`) und Vorlagen |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und bestätigte Issue-Änderungen |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `drift-guard` auf dem finalen `HEAD` und bestätigte PR/MR-Veröffentlichung |
+| **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed-Bereitschaftsprüfung, Squash als Standard mit begrenzten Alternativen und sicheres Cleanup nach dem Merge |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Begleiter)* | Empfohlene deterministische Verifikations- & Diff-Ratchet-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
+
+*OFIDD funktioniert eigenständig mit jedem Check-Runner und spielt mit `trust-gates` (wird während `init` empfohlen) zusammen, um seinen vollständigen Ende-zu-Ende-Verifikationskreislauf auszuschöpfen.*
 
 ## Architektur
 
