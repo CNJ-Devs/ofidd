@@ -100,7 +100,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 | Skill | 役割 |
 | :--- | :--- |
-| **[`ofidd`](../skills/ofidd/SKILL.md)** *（コア）* | IDD の正規原則、Playbooks（`init`、`write`、`drift-guard`、`drift-audit`）、テンプレート |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *（コア）* | IDD の正規原則、Playbooks（`init`、`upgrade`、`repair`、`write`、`drift-guard`、`drift-audit`）、テンプレート |
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、プレビュー確認付き変更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `drift-guard`、プレビュー確認付き PR/MR 公開 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（任意）* | fail-closed の準備確認、Squash 優先（制限付きフォールバックあり）、安全なマージ後クリーンアップ |
@@ -122,7 +122,7 @@ OFIDD は `skills/ofidd/` 内部にも自身の単一所有者ルールを適用
 ## 適用範囲
 
 - **対象（Owns）：** コードベースの明瞭性、ドリフト防止、Issue ガバナンス、証跡の来歴管理 — プログラミング言語、アプリケーションフレームワーク、テストランナー、CI スタックに依存しません。
-- **前提条件：** Git、Node.js >= 20（決定論的テンプレート描画向け・サードパーティパッケージ不要）、GitHub Issues と Pull Requests または GitLab Issues と Merge Requests（完全な閉ループ向け）、およびコーディングエージェント。
+- **前提条件：** Git、Node.js >= 20（決定論的な補助スクリプト向け・サードパーティパッケージ不要）、GitHub Issues と Pull Requests または GitLab Issues と Merge Requests（完全な閉ループ向け）、およびコーディングエージェント。
 - **現時点で未対応：** GitHub と GitLab 以外のホスティング先、外部 Issue トラッカー、または PR/MR ワークフローを持たないリポジトリ。
 - **対象外：** 散文ドキュメントそのものが主成果物となる上流仕様リポジトリ（RFC やプロトコル標準など）。
 

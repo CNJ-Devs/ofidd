@@ -14,7 +14,7 @@ const ID_RE = /^[a-z][a-z0-9-]*$/;
 const FIELD_ID_RE = /^[a-z][a-z0-9_-]*$/;
 const LABEL_RE = /^(type|status):[a-z]+$/;
 const CASE_FOLD = process.platform === 'darwin' || process.platform === 'win32';
-const DEFAULT_TEMPLATES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets/templates');
+export const DEFAULT_TEMPLATES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets/templates');
 
 export function normalizeTemplateText(text) {
   return `${text.replace(/\r\n?/g, '\n').replace(/\n+$/, '')}\n`;
@@ -25,7 +25,7 @@ export function computeNormalizedSha256(text) {
   return `sha256:${crypto.createHash('sha256').update(normalized, 'utf8').digest('hex')}`;
 }
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -300,7 +300,7 @@ function getManagedDirs(host) {
   return [{ relDir: '.github/ISSUE_TEMPLATE', extRe: /\.ya?ml$/i }];
 }
 
-function assertValidOutDir(outDir) {
+export function assertValidOutDir(outDir) {
   let lstat;
   try {
     lstat = fs.lstatSync(outDir);
@@ -316,7 +316,7 @@ function assertValidOutDir(outDir) {
   return fs.realpathSync(outDir);
 }
 
-function assertSafeRelativeTarget(realRoot, relPath) {
+export function assertSafeRelativeTarget(realRoot, relPath) {
   if (path.isAbsolute(relPath) || relPath.includes('\0')) {
     throw new Error(`Unsafe target path "${relPath}"`);
   }
@@ -338,7 +338,7 @@ function assertSafeRelativeTarget(realRoot, relPath) {
   return { parts, absTarget };
 }
 
-function inspectExistingTarget(realRoot, relPath) {
+export function inspectExistingTarget(realRoot, relPath) {
   const { parts, absTarget } = assertSafeRelativeTarget(realRoot, relPath);
   let current = realRoot;
   for (let i = 0; i < parts.length; i += 1) {
@@ -390,8 +390,8 @@ function ensureSafeParentDirs(realRoot, relPath) {
   }
 }
 
-function readFileNoFollow(absTarget) {
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+export function readFileNoFollow(absTarget) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
   const fd = fs.openSync(absTarget, flags);
   try {
     if (!fs.fstatSync(fd).isFile()) {
