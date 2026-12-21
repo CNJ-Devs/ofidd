@@ -20,6 +20,9 @@ Tracked text across docs, comments, and docstrings must pass the [Three-Tier Fil
 
 When code, CLI flags, env contracts, schemas, or infra configs change, every affected Tier-2 inline comment and Tier-3 doc must be updated or removed to match, respecting the `TEST-LOCKED` exemption in [Three-Tier Information Funnel](three-tier-funnel.md).
 
+- **Manual prose sync as an SSOT signal**: When tracked prose artifacts (e.g., checklists, workflows, or guides) drift and appear to need manual synchronization with each other, treat that need-to-sync as a Single-Owner smell rather than automatically copying text to match; evaluate converging or extracting per [Three-Tier Information Funnel](three-tier-funnel.md).
+- **Non-exhaustive illustrations (lightweight guidance)**: When adding a sibling item, leave still-accurate representative examples (e.g., items introduced with `e.g.` or `such as`) untouched instead of expanding them into exhaustive inventories. Update or remove an example only when an illustrated item is deleted, renamed, or becomes stale or misleading; keep intentionally exhaustive lists, tables, indexes, and schema enums in sync. Treat unnecessary example expansion as non-blocking churn/noise guidance rather than a blocking failure, while respecting the `TEST-LOCKED` exemption.
+
 ### 3. Anchor Liveness
 
 Structured code markers (`@review-note`, `TODO`, and `FIXME`) must conform to [Live Code Anchors](code-anchors.md), including premise checks, Issue-linked resolution states, and explicit `UNVERIFIED (offline)` reporting when the remote Issue tracker is unreachable or lacks credentials.
@@ -34,4 +37,4 @@ When the scope includes PR descriptions, Issues, or commits landing on the defau
 
 ### 6. Single-Owner & Doc Headers
 
-Shared agent rules and Tier-3 invariants must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs, and a valid doc header on every standalone Tier-3 spec doc (excluding `README.md` and the canonical agent entrypoint).
+Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, and a valid doc header on every standalone Tier-3 spec doc (excluding `README.md` and the canonical agent entrypoint).
