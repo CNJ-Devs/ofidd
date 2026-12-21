@@ -108,9 +108,16 @@ jobs:
           assertSchemaParity(
             validateMain,
             mainSchema,
-            { ...liveConfig, $schema: "./ofidd.schema.json", workspaceDir: ".ofidd", skills: {}, extraRules: { init: ["r"], upgrade: ["r"], repair: ["r"] }, templates: { ".github/pull_request_template.md": null } },
+            { ...liveConfig, $schema: "./ofidd.schema.json", workspaceDir: ".ofidd", rulesFile: "ofidd.rules.md", skills: {}, templates: { ".github/pull_request_template.md": null } },
             true,
-            "valid main fixture"
+            "valid main fixture (root rulesFile)"
+          );
+          assertSchemaParity(
+            validateMain,
+            mainSchema,
+            { ...liveConfig, rulesFile: "docs/ofidd-rules.md" },
+            true,
+            "valid main fixture (nested rulesFile)"
           );
           assertSchemaParity(
             validateMain,
@@ -127,6 +134,7 @@ jobs:
             "C:/foo", "C:foo",
           ]) {
             assertSchemaParity(validateMain, mainSchema, { ...liveConfig, workspaceDir: badPath }, false, `main workspaceDir ${JSON.stringify(badPath)}`);
+            assertSchemaParity(validateMain, mainSchema, { ...liveConfig, rulesFile: badPath }, false, `main rulesFile ${JSON.stringify(badPath)}`);
             assertSchemaParity(validateMain, mainSchema, { ...liveConfig, templates: { [badPath]: null } }, false, `main templates key ${JSON.stringify(badPath)}`);
           }
           for (const bad of [
@@ -138,10 +146,8 @@ jobs:
             { ...liveConfig, templates: { ".github/pull_request_template.md": "sha256:bad" } },
             { ...liveConfig, extraKey: true },
             { ...liveConfig, skills: { "BadName": "enabled" } },
-            { ...liveConfig, extraRules: { unknown: ["x"] } },
-            { ...liveConfig, extraRules: { init: ["   "] } },
-            { ...liveConfig, extraRules: { upgrade: ["   "] } },
-            { ...liveConfig, extraRules: { repair: ["   "] } },
+            { ...liveConfig, rulesFile: null },
+            { ...liveConfig, extraRules: { write: ["x"] } },
           ]) {
             assertSchemaParity(validateMain, mainSchema, bad, false, `main schema reject ${JSON.stringify(bad)}`);
           }
@@ -176,7 +182,8 @@ jobs:
             { ref: "v0.1.0" },
             { host: "github" },
             { templates: { ".github/pull_request_template.md": null } },
-            { extraRules: { write: ["x"] } },
+            { rulesFile: "ofidd.rules.md" },
+            { rulesFile: null },
             { version: 2 },
             { unknownKey: 1 },
             { skills: { companion: "invalid" } },
@@ -185,7 +192,7 @@ jobs:
             assertSchemaParity(validateLocal, localSchema, bad, false, `local schema reject ${JSON.stringify(bad)}`);
           }
 
-          // Deterministic setup inspection tests (22 scenarios)
+          // Deterministic setup inspection tests (29 scenario groups)
           const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ofidd-inspect-"));
           try {
             const makeCase = name => {
@@ -209,7 +216,9 @@ jobs:
             };
 
             // 1. Empty repo -> uninitialized
-            assert.equal(inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" }).state, "uninitialized");
+            const r01 = inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" });
+            assert.equal(r01.state, "uninitialized");
+            assert.deepEqual(r01.rulesFile, { path: null, source: "none", status: "none" });
 
             // 2. Unrelated AGENTS.md + unrelated PR template -> uninitialized
             const s02 = makeCase("s02-unrelated");
@@ -217,12 +226,14 @@ jobs:
             writeText(s02, ".github/pull_request_template.md", "## Summary\nDescribe your change.\n");
             assert.equal(inspectSetup(s02, { targetRef: "v0.1.0" }).state, "uninitialized");
 
-            // 3. Intact GitHub repo -> up-to-date
+            // 3. Intact GitHub repo -> up-to-date (omitted rulesFile + absent root ofidd.rules.md)
             const s03 = seedIntact("s03-github-ok", "github");
             const r03 = inspectSetup(s03.dir, { targetRef: "v0.1.0" });
             assert.equal(r03.state, "up-to-date");
             assert.equal(r03.intact, true);
             assert.equal(r03.recordedManifestVerified, true);
+            assert.deepEqual(r03.rulesFile, { path: null, source: "none", status: "none" });
+            assert.equal(r03.effective.rulesFile, null);
 
             // 4. Intact GitLab repo -> up-to-date
             const s04 = seedIntact("s04-gitlab-ok", "gitlab");
@@ -363,6 +374,7 @@ jobs:
             assert.equal(r16a.state, "broken");
             assert.ok(r16a.reasons.includes("missing_ofidd_json"));
             assert.ok(r16a.priorEvidence.length > 0);
+            assert.deepEqual(r16a.rulesFile, { path: null, source: "none", status: "none" });
             const s16b = makeCase("s16-prior-tpl");
             writeTemplates("github", s16b);
             const r16b = inspectSetup(s16b, { targetRef: "v0.1.0" });
@@ -402,6 +414,243 @@ jobs:
             const cliUninit = JSON.parse(execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s02], { encoding: "utf8" }));
             assert.equal(cliUninit.state, "uninitialized");
             assert.throws(() => execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s03.dir, "--target-ref", "main"], { stdio: "pipe" }));
+
+            // 19. rulesFile omitted + root ofidd.rules.md present -> auto-discovered, up-to-date
+            const s19 = seedIntact("s19-rules-auto", "github");
+            writeText(s19.dir, "ofidd.rules.md", "# Rules\n");
+            const r19 = inspectSetup(s19.dir, { targetRef: "v0.1.0" });
+            assert.equal(r19.state, "up-to-date");
+            assert.deepEqual(r19.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "ok" });
+            assert.equal(r19.effective.rulesFile, "ofidd.rules.md");
+
+            // 20. Explicit configured rulesFile -> config, up-to-date
+            const s20 = seedIntact("s20-rules-config", "github", { extraConfig: { rulesFile: "docs/ofidd-rules.md" } });
+            writeText(s20.dir, "docs/ofidd-rules.md", "# Rules\n");
+            const r20 = inspectSetup(s20.dir, { targetRef: "v0.1.0" });
+            assert.equal(r20.state, "up-to-date");
+            assert.deepEqual(r20.rulesFile, { path: "docs/ofidd-rules.md", source: "config", status: "ok" });
+            assert.equal(r20.effective.rulesFile, "docs/ofidd-rules.md");
+
+            // 21. Explicit configured rulesFile overrides root ofidd.rules.md (including unsafe symlink at root)
+            const s21 = seedIntact("s21-rules-override", "github", { extraConfig: { rulesFile: "docs/ofidd-rules.md" } });
+            writeText(s21.dir, "docs/ofidd-rules.md", "# Custom rules\n");
+            writeText(s21.dir, "ofidd.rules.md", "# Root rules\n");
+            const r21a = inspectSetup(s21.dir, { targetRef: "v0.1.0" });
+            assert.equal(r21a.state, "up-to-date");
+            assert.deepEqual(r21a.rulesFile, { path: "docs/ofidd-rules.md", source: "config", status: "ok" });
+            assert.equal(r21a.effective.rulesFile, "docs/ofidd-rules.md");
+            fs.unlinkSync(path.join(s21.dir, "ofidd.rules.md"));
+            fs.symlinkSync(secretFile, path.join(s21.dir, "ofidd.rules.md"));
+            const r21b = inspectSetup(s21.dir, { targetRef: "v0.1.0" });
+            assert.equal(r21b.state, "up-to-date");
+            assert.deepEqual(r21b.rulesFile, { path: "docs/ofidd-rules.md", source: "config", status: "ok" });
+            assert.equal(r21b.effective.rulesFile, "docs/ofidd-rules.md");
+
+            // 22. Missing configured rulesFile (even when a valid regular root ofidd.rules.md exists) -> broken + missing_rules_file, no root fallback
+            const s22 = seedIntact("s22-rules-missing", "github", { extraConfig: { rulesFile: "docs/missing-rules.md" } });
+            const r22a = inspectSetup(s22.dir, { targetRef: "v0.1.0" });
+            assert.equal(r22a.state, "broken");
+            assert.deepEqual(r22a.rulesFile, { path: "docs/missing-rules.md", source: "config", status: "missing" });
+            assert.ok(r22a.reasons.includes("missing_rules_file"));
+            assert.equal(r22a.effective.rulesFile, null);
+            writeText(s22.dir, "ofidd.rules.md", "# Root rules\n");
+            const r22b = inspectSetup(s22.dir, { targetRef: "v0.1.0" });
+            assert.equal(r22b.state, "broken");
+            assert.deepEqual(r22b.rulesFile, { path: "docs/missing-rules.md", source: "config", status: "missing" });
+            assert.ok(r22b.reasons.includes("missing_rules_file"));
+            assert.equal(r22b.effective.rulesFile, null);
+
+            // 23. Symlink, directory, symlink-parent, and file-parent configured rulesFile -> broken + unsafe_rules_file
+            const s23a = seedIntact("s23-rules-sym", "github", { extraConfig: { rulesFile: "docs/rules.md" } });
+            fs.mkdirSync(path.join(s23a.dir, "docs"), { recursive: true });
+            fs.symlinkSync(secretFile, path.join(s23a.dir, "docs/rules.md"));
+            const r23a = inspectSetup(s23a.dir, { targetRef: "v0.1.0" });
+            assert.equal(r23a.state, "broken");
+            assert.deepEqual(r23a.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "symlink", symlinkPath: "docs/rules.md" });
+            assert.ok(r23a.reasons.includes("unsafe_rules_file"));
+            assert.equal(r23a.effective.rulesFile, null);
+            const s23b = seedIntact("s23-rules-dir", "github", { extraConfig: { rulesFile: "docs/rules.md" } });
+            fs.mkdirSync(path.join(s23b.dir, "docs/rules.md"), { recursive: true });
+            const r23b = inspectSetup(s23b.dir, { targetRef: "v0.1.0" });
+            assert.equal(r23b.state, "broken");
+            assert.deepEqual(r23b.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "not_file", symlinkPath: null });
+            assert.ok(r23b.reasons.includes("unsafe_rules_file"));
+            assert.equal(r23b.effective.rulesFile, null);
+            const s23c = seedIntact("s23-rules-sym-parent", "github", { extraConfig: { rulesFile: "docs/rules.md" } });
+            const realDocs = makeCase("real-docs");
+            writeText(realDocs, "rules.md", "# Rules\n");
+            fs.symlinkSync(realDocs, path.join(s23c.dir, "docs"));
+            const r23c = inspectSetup(s23c.dir, { targetRef: "v0.1.0" });
+            assert.equal(r23c.state, "broken");
+            assert.deepEqual(r23c.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "symlink", symlinkPath: "docs" });
+            assert.ok(r23c.reasons.includes("unsafe_rules_file"));
+            assert.equal(r23c.effective.rulesFile, null);
+            const s23d = seedIntact("s23-rules-file-parent", "github", { extraConfig: { rulesFile: "docs/rules.md" } });
+            writeText(s23d.dir, "docs", "not a directory\n");
+            const r23d = inspectSetup(s23d.dir, { targetRef: "v0.1.0" });
+            assert.equal(r23d.state, "broken");
+            assert.deepEqual(r23d.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "not_dir", symlinkPath: null });
+            assert.ok(r23d.reasons.includes("unsafe_rules_file"));
+            assert.equal(r23d.effective.rulesFile, null);
+
+            // 24. Symlink root ofidd.rules.md with ofidd.json -> broken + unsafe_rules_file
+            const s24 = seedIntact("s24-root-rules-sym-with-cfg", "github");
+            fs.symlinkSync(secretFile, path.join(s24.dir, "ofidd.rules.md"));
+            const r24 = inspectSetup(s24.dir, { targetRef: "v0.1.0" });
+            assert.equal(r24.state, "broken");
+            assert.deepEqual(r24.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "symlink", symlinkPath: "ofidd.rules.md" });
+            assert.ok(r24.reasons.includes("unsafe_rules_file"));
+            assert.equal(r24.effective.rulesFile, null);
+
+            // 25. Symlink root ofidd.rules.md without ofidd.json -> broken + unsafe_rules_file
+            const s25 = makeCase("s25-root-rules-sym-no-cfg");
+            fs.symlinkSync(secretFile, path.join(s25, "ofidd.rules.md"));
+            const r25 = inspectSetup(s25, { targetRef: "v0.1.0" });
+            assert.equal(r25.state, "broken");
+            assert.deepEqual(r25.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "symlink", symlinkPath: "ofidd.rules.md" });
+            assert.ok(r25.reasons.includes("unsafe_rules_file"));
+            assert.deepEqual(r25.priorEvidence, []);
+
+            // 26. Uninitialized repo with regular root ofidd.rules.md -> uninitialized, priorEvidence empty, rulesFile ok
+            const s26 = makeCase("s26-uninit-root-rules");
+            writeText(s26, "ofidd.rules.md", "# Repo governance rules\n");
+            const r26 = inspectSetup(s26, { targetRef: "v0.1.0" });
+            assert.equal(r26.state, "uninitialized");
+            assert.deepEqual(r26.priorEvidence, []);
+            assert.deepEqual(r26.reasons, []);
+            assert.equal(r26.effective, null);
+            assert.deepEqual(r26.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "ok" });
+
+            // 27. Setup-managed, local, targetDiff.added, and workspaceDir collisions -> broken + unsafe_rules_file (collision)
+            for (const [slug, collidePath] of [
+              ["pr-tpl", ".github/pull_request_template.md"],
+              ["main-cfg", "ofidd.json"],
+              ["local-cfg", "ofidd.local.json"],
+              ["gitignore", ".gitignore"],
+              ["entrypoint", "AGENTS.md"],
+              ["workspace", ".ofidd/local.md"],
+            ]) {
+              const sc = seedIntact(`s27-col-${slug}`, "github", { extraConfig: { rulesFile: collidePath } });
+              if (slug === "workspace") writeText(sc.dir, ".ofidd/local.md", "# Local\n");
+              const rc = inspectSetup(sc.dir, { targetRef: "v0.1.0" });
+              assert.equal(rc.state, "broken", `collision ${slug}`);
+              assert.deepEqual(rc.rulesFile, { path: collidePath, source: "config", status: "unsafe", targetState: "collision", symlinkPath: null }, `collision ${slug}`);
+              assert.ok(rc.reasons.includes("unsafe_rules_file"), `collision ${slug}`);
+              assert.equal(rc.effective.rulesFile, null, `collision ${slug}`);
+            }
+            const s27MissingTpl = seedIntact("s27-col-missing-tpl", "github", { extraConfig: { rulesFile: ".github/pull_request_template.md" } });
+            const cfg27 = JSON.parse(fs.readFileSync(path.join(s27MissingTpl.dir, "ofidd.json"), "utf8"));
+            cfg27.templates[".github/pull_request_template.md"] = null;
+            writeText(s27MissingTpl.dir, "ofidd.json", JSON.stringify(cfg27, null, 2));
+            fs.unlinkSync(path.join(s27MissingTpl.dir, ".github/pull_request_template.md"));
+            const r27MissingTpl = inspectSetup(s27MissingTpl.dir, { targetRef: "v0.1.0" });
+            assert.equal(r27MissingTpl.state, "broken");
+            assert.deepEqual(r27MissingTpl.rulesFile, { path: ".github/pull_request_template.md", source: "config", status: "unsafe", targetState: "collision", symlinkPath: null });
+            assert.ok(r27MissingTpl.reasons.includes("unsafe_rules_file"));
+            assert.equal(r27MissingTpl.effective.rulesFile, null);
+            const s27Added = seedIntact("s27-col-added-tpl", "github", { extraConfig: { rulesFile: ".github/ISSUE_TEMPLATE/release.yml" } });
+            writeText(s27Added.dir, ".github/ISSUE_TEMPLATE/release.yml", "# Rules\n");
+            const r27Added = inspectSetup(s27Added.dir, { targetRef: "v0.2.0", templatesDir: v2Tpl });
+            assert.equal(r27Added.state, "broken");
+            assert.deepEqual(r27Added.rulesFile, { path: ".github/ISSUE_TEMPLATE/release.yml", source: "config", status: "unsafe", targetState: "collision", symlinkPath: null });
+            assert.ok(r27Added.reasons.includes("unsafe_rules_file"));
+            assert.equal(r27Added.effective.rulesFile, null);
+            const s27Auto = seedIntact("s27-col-auto-entrypoint", "github", { entrypoint: "ofidd.rules.md" });
+            const r27Auto = inspectSetup(s27Auto.dir, { targetRef: "v0.1.0", entrypoint: "ofidd.rules.md" });
+            assert.equal(r27Auto.state, "broken");
+            assert.deepEqual(r27Auto.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "collision", symlinkPath: null });
+            assert.ok(r27Auto.reasons.includes("unsafe_rules_file"));
+            assert.equal(r27Auto.effective.rulesFile, null);
+            const s27EmptyAuto = makeCase("s27-col-empty-entrypoint");
+            const r27EmptyAuto = inspectSetup(s27EmptyAuto, { targetRef: "v0.1.0", entrypoint: "ofidd.rules.md" });
+            assert.equal(r27EmptyAuto.state, "broken");
+            assert.deepEqual(r27EmptyAuto.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "collision", symlinkPath: null });
+            assert.ok(r27EmptyAuto.reasons.includes("unsafe_rules_file"));
+
+            // 28. Gitignored configured rulesFile (root & nested .gitignore) and root ofidd.rules.md -> broken + unsafe_rules_file (ignored)
+            const s28a = seedIntact("s28-ignored-config", "github", {
+              extraConfig: { rulesFile: "local-rules.md" },
+              gitignore: ".ofidd/\nofidd.local.json\nlocal-rules.md\n",
+            });
+            writeText(s28a.dir, "local-rules.md", "# Ignored rules\n");
+            const r28a = inspectSetup(s28a.dir, { targetRef: "v0.1.0" });
+            assert.equal(r28a.state, "broken");
+            assert.deepEqual(r28a.rulesFile, { path: "local-rules.md", source: "config", status: "unsafe", targetState: "ignored", symlinkPath: null });
+            assert.ok(r28a.reasons.includes("unsafe_rules_file"));
+            assert.equal(r28a.effective.rulesFile, null);
+            const s28Nested = seedIntact("s28-ignored-nested", "github", {
+              extraConfig: { rulesFile: "docs/rules.md" },
+            });
+            writeText(s28Nested.dir, "docs/.gitignore", "rules.md\n");
+            writeText(s28Nested.dir, "docs/rules.md", "# Ignored nested rules\n");
+            const r28Nested = inspectSetup(s28Nested.dir, { targetRef: "v0.1.0" });
+            assert.equal(r28Nested.state, "broken");
+            assert.deepEqual(r28Nested.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "ignored", symlinkPath: null });
+            assert.ok(r28Nested.reasons.includes("unsafe_rules_file"));
+            assert.equal(r28Nested.effective.rulesFile, null);
+            const s28NestedSym = seedIntact("s28-ignored-nested-sym", "github", {
+              extraConfig: { rulesFile: "docs/rules.md" },
+            });
+            writeText(s28NestedSym.dir, "docs/rules.md", "# Rules\n");
+            fs.symlinkSync(secretFile, path.join(s28NestedSym.dir, "docs/.gitignore"));
+            const r28NestedSym = inspectSetup(s28NestedSym.dir, { targetRef: "v0.1.0" });
+            assert.equal(r28NestedSym.state, "broken");
+            assert.deepEqual(r28NestedSym.rulesFile, { path: "docs/rules.md", source: "config", status: "unsafe", targetState: "symlink", symlinkPath: "docs/.gitignore" });
+            assert.ok(r28NestedSym.reasons.includes("unsafe_rules_file"));
+            assert.equal(r28NestedSym.effective.rulesFile, null);
+            const s28GitExclude = seedIntact("s28-ignored-git-exclude", "github");
+            execFileSync("git", ["init", "-q"], { cwd: s28GitExclude.dir, stdio: "ignore" });
+            writeText(s28GitExclude.dir, ".git/info/exclude", "ofidd.rules.md\n");
+            writeText(s28GitExclude.dir, "ofidd.rules.md", "# Excluded root rules\n");
+            const r28GitExclude = inspectSetup(s28GitExclude.dir, { targetRef: "v0.1.0" });
+            assert.equal(r28GitExclude.state, "broken");
+            assert.deepEqual(r28GitExclude.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "ignored", symlinkPath: null });
+            assert.ok(r28GitExclude.reasons.includes("unsafe_rules_file"));
+            assert.equal(r28GitExclude.effective.rulesFile, null);
+            const s28b = seedIntact("s28-ignored-root", "github", {
+              gitignore: ".ofidd/\nofidd.local.json\nofidd.rules.md\n",
+            });
+            writeText(s28b.dir, "ofidd.rules.md", "# Ignored root rules\n");
+            const r28b = inspectSetup(s28b.dir, { targetRef: "v0.1.0" });
+            assert.equal(r28b.state, "broken");
+            assert.deepEqual(r28b.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "ignored", symlinkPath: null });
+            assert.ok(r28b.reasons.includes("unsafe_rules_file"));
+            assert.equal(r28b.effective.rulesFile, null);
+            const s28c = makeCase("s28-ignored-root-no-cfg");
+            writeText(s28c, ".gitignore", "ofidd.rules.md\n");
+            writeText(s28c, "ofidd.rules.md", "# Ignored root rules\n");
+            const r28c = inspectSetup(s28c, { targetRef: "v0.1.0" });
+            assert.equal(r28c.state, "broken");
+            assert.deepEqual(r28c.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "ignored", symlinkPath: null });
+            assert.ok(r28c.reasons.includes("unsafe_rules_file"));
+
+            // 29. Invalid JSON ofidd.json combined with absent, regular, and symlinked root ofidd.rules.md
+            const s29a = seedIntact("s29-badjson-none", "github");
+            writeText(s29a.dir, "ofidd.json", "{broken");
+            const r29a = inspectSetup(s29a.dir, { targetRef: "v0.1.0" });
+            assert.equal(r29a.state, "broken");
+            assert.ok(r29a.reasons.includes("invalid_main_json"));
+            assert.ok(!r29a.reasons.includes("unsafe_rules_file"));
+            assert.deepEqual(r29a.rulesFile, { path: null, source: "none", status: "none" });
+            assert.equal(r29a.effective, null);
+            const s29b = seedIntact("s29-badjson-regular", "github");
+            writeText(s29b.dir, "ofidd.json", "{broken");
+            writeText(s29b.dir, "ofidd.rules.md", "# Rules\n");
+            const r29b = inspectSetup(s29b.dir, { targetRef: "v0.1.0" });
+            assert.equal(r29b.state, "broken");
+            assert.ok(r29b.reasons.includes("invalid_main_json"));
+            assert.ok(!r29b.reasons.includes("unsafe_rules_file"));
+            assert.deepEqual(r29b.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "ok" });
+            assert.equal(r29b.effective, null);
+            const s29c = seedIntact("s29-badjson-symlink", "github");
+            writeText(s29c.dir, "ofidd.json", "{broken");
+            fs.symlinkSync(secretFile, path.join(s29c.dir, "ofidd.rules.md"));
+            const r29c = inspectSetup(s29c.dir, { targetRef: "v0.1.0" });
+            assert.equal(r29c.state, "broken");
+            assert.ok(r29c.reasons.includes("invalid_main_json"));
+            assert.ok(r29c.reasons.includes("unsafe_rules_file"));
+            assert.deepEqual(r29c.rulesFile, { path: "ofidd.rules.md", source: "auto", status: "unsafe", targetState: "symlink", symlinkPath: "ofidd.rules.md" });
+            assert.equal(r29c.effective, null);
           } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
           }
@@ -491,9 +740,20 @@ jobs:
               cwd=root,
           )
           mds = sorted(
-              p for p in (root / rel for rel in raw_mds.decode("utf-8").split("\0") if rel)
-              if p.is_file()
+              p.resolve()
+              for p in (root / rel for rel in raw_mds.decode("utf-8").split("\0") if rel)
+              if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root)
           )
+          raw_tracked = subprocess.check_output(
+              ["git", "ls-files", "-z", "--cached"],
+              cwd=root,
+          )
+          tracked_files = {
+              p.resolve()
+              for p in (root / rel for rel in raw_tracked.decode("utf-8").split("\0") if rel)
+              if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root) and ".git" not in p.relative_to(root).parts
+          }
+          rules_file = (root / "ofidd.rules.md").resolve()
           fence_line_re = re.compile(r"^[ \t]*`{3,}", re.M)
           fence_block_re = re.compile(r"^[ \t]*(`{3,})[^\n]*\n(?:.*?\n)?[ \t]*\1[ \t]*$", re.M | re.S)
           md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
@@ -520,7 +780,10 @@ jobs:
                   if not target or target.startswith(("http://", "https://", "mailto:", "data:")):
                       continue
                   resolved = (md.parent / target).resolve()
-                  if not (resolved.is_relative_to(root) and resolved.exists()):
+                  if md == rules_file:
+                      if resolved not in tracked_files:
+                          broken.append((str(md.relative_to(root)), raw))
+                  elif not (resolved.is_relative_to(root) and resolved.exists()):
                       broken.append((str(md.relative_to(root)), raw))
                   elif md.is_relative_to(skills_dir):
                       own_skill = skills_dir / md.relative_to(skills_dir).parts[0]
