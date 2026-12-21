@@ -36,6 +36,8 @@ jobs:
             const expected = ["*.local.*", "prep/", "runtime/"];
             if (JSON.stringify(rules) !== JSON.stringify(expected)) throw new Error(`unexpected ofidd.gitignore rules: ${JSON.stringify(rules)}`);
           '
+          test ! -L .ofidd && test -d .ofidd && test ! -L .ofidd/.gitignore && test -f .ofidd/.gitignore
+          cmp -s .ofidd/.gitignore skills/ofidd/assets/templates/ofidd.gitignore
           tmp_gl="$(mktemp -d)"
           trap 'rm -rf "$tmp_gl"' EXIT
           node skills/ofidd/scripts/render-templates.mjs --host gitlab --out "$tmp_gl"
