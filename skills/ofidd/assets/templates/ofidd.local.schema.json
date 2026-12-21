@@ -1,23 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OFIDD Local Override Configuration",
-  "description": "Gitignored local non-policy overrides merged over ofidd.json via RFC 7396.",
+  "description": "Gitignored local non-policy overrides merged over .ofidd/config.json via RFC 7396 (.ofidd/config.local.json).",
   "type": "object",
   "additionalProperties": false,
-  "$defs": {
-    "repoRelPath": {
-      "type": "string",
-      "pattern": "^[^/\\\\\\s\\u0000-\\u001f\\u007f\\u0085\\u2028\\u2029](?:[^\\\\\\u0000-\\u001f\\u007f\\u0085\\u2028\\u2029]*[^/\\\\\\s\\u0000-\\u001f\\u007f\\u0085\\u2028\\u2029])?$",
-      "not": {
-        "anyOf": [
-          { "pattern": "(?:^|/)\\.\\.?(?:/|$)" },
-          { "pattern": "(?:^|/)\\.[Gg][Ii][Tt]\\.*(?:/|$)" },
-          { "pattern": "^[A-Za-z]:" },
-          { "pattern": "//" }
-        ]
-      }
-    }
-  },
   "properties": {
     "$schema": {
       "type": "string",
@@ -26,13 +12,6 @@
     "version": {
       "type": "integer",
       "const": 1
-    },
-    "workspaceDir": {
-      "description": "Local override for workspaceDir; null clears any inherited value and falls back to the schema default.",
-      "anyOf": [
-        { "$ref": "#/$defs/repoRelPath" },
-        { "type": "null" }
-      ]
     },
     "skills": {
       "type": ["object", "null"],

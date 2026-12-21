@@ -7,7 +7,7 @@ description: >-
   @review-note and Issue-linked TODO(#id) code anchors, orthogonal Type × Status
   issue governance with two-layer evidence, verification gates,
   commit-locked PR and Git history evidence trails, untracked pre-code alignment,
-  project config and baseline digests (`ofidd.json`), atomic template upgrades
+  project config and baseline digests (`.ofidd/config.json`), atomic template upgrades
   and setup repair, pre-commit/PR drift-guard checks, and
   repo-wide drift-audit cleanups. Use when bootstrapping, upgrading, or repairing a repo's OFIDD setup, writing
   code/docs/issues, reviewing diffs or PRs, or auditing stale docs.
@@ -25,13 +25,13 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-verification retirement.
 6. [Drift Rules](references/drift-rules.md) — Shared reading prerequisite and drift-check criteria for diff and full-repo reviews.
-7. [Project Config & Sync](references/project-config.md) — Tracked project config (`ofidd.json`), local overrides, baseline digests, four-state setup lifecycle, and version upgrades.
+7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, baseline digests, four-state setup lifecycle, and version upgrades.
 
 ## Playbooks
 
 | Playbook | When to Use |
 | :--- | :--- |
-| **[`init`](playbooks/init.md)** | Bootstrap an `uninitialized` repository for OFIDD (e.g., `AGENTS.md`, `ofidd.json`, templates, and labels) |
+| **[`init`](playbooks/init.md)** | Bootstrap an `uninitialized` repository for OFIDD (e.g., `AGENTS.md`, `.ofidd/`, templates, and labels) |
 | **[`upgrade`](playbooks/upgrade.md)** | Upgrade or switch an intact (`outdated`) repository's pinned OFIDD `ref` and templates atomically |
 | **[`repair`](playbooks/repair.md)** | Restore a `broken` OFIDD setup non-destructively |
 | **[`write`](playbooks/write.md)** | Write code, inline comments, docs, and Issues without creating drift |

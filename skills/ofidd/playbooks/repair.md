@@ -5,7 +5,7 @@ Load [Project Config & Sync](../references/project-config.md). Limit repairs str
 ## Workflow
 
 1. **Diagnose Setup State (Read-Only First)**
-   - Run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 (omitting `--target-ref` when diagnosing strictly offline at an older recorded `ref` whose local templates differ from the installed skill) to classify state, compare offline digests, and apply any `extraRules.repair` from a valid `ofidd.json`.
+   - Run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 (omitting `--target-ref` when diagnosing strictly offline at an older recorded `ref` whose local templates differ from the installed skill) to classify state, compare offline digests, and apply any `extraRules.repair` from a valid `.ofidd/config.json`.
 
 2. **Route & Confirm Before Mutating**
    - **Non-`broken` states (zero edits)** — On `up-to-date`, exit; on `uninitialized`, inform the user and offer [`init`](init.md); on `outdated`, inform the user that setup is intact (`outdated`, not broken) and offer [`upgrade`](upgrade.md).
@@ -13,10 +13,10 @@ Load [Project Config & Sync](../references/project-config.md). Limit repairs str
 
 3. **Reconcile Non-Destructively**
    - Follow atomic writes, rollback, and backup cleanup per [Project Config & Sync](../references/project-config.md). **Render or write templates only when templates must be restored or upgraded** (using the confirmed target `ref`'s renderer — never mix a newer installed renderer into a non-template repair at the recorded `ref`):
-     - **Only unmodified or missing templates, valid `ofidd.json`, and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite` (omit `--overwrite` when none exist on disk).
-     - **Any customization, opt-out, or missing/invalid `ofidd.json` rebuild** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations per [Project Config & Sync](../references/project-config.md) before editing, copy only unmodified or missing templates, apply confirmed choices, leave opted-out and obsolete paths untouched, and remove `<tmp>` afterward.
+     - **Only unmodified or missing templates, valid `.ofidd/config.json`, and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite` (omit `--overwrite` when none exist on disk).
+     - **Any customization, opt-out, or missing/invalid `.ofidd/config.json` rebuild** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations per [Project Config & Sync](../references/project-config.md) before editing, copy only unmodified or missing templates, apply confirmed choices, leave opted-out and obsolete paths untouched, and remove `<tmp>` afterward.
      - **On a combined repair-and-upgrade** → Handle newly added paths and pre-existing conflicts on added paths per [`upgrade`](upgrade.md) step 3.
-   - Restore any missing OFIDD pointer in the canonical entrypoint (see [`init`](init.md)) and required `.gitignore` entries without clobbering user content. When `ofidd.json` is missing, invalid, or changed, atomically write or rebuild it per [Project Config & Sync](../references/project-config.md) (preserving valid settings such as `$schema`, `host`, `workspaceDir`, `skills`, and `extraRules`); never overwrite `ofidd.local.json`.
+   - Restore any missing OFIDD pointer in the canonical entrypoint (see [`init`](init.md)), restore tracked `.ofidd/.gitignore` from [`ofidd.gitignore`](../assets/templates/ofidd.gitignore) non-destructively (preserving extra user lines and removing any rule that ignores tracked `.ofidd/` files), and resolve any root `.gitignore` conflict ignoring `.ofidd/` without clobbering user content. When `.ofidd/config.json` is missing, invalid, or changed, atomically write or rebuild it per [Project Config & Sync](../references/project-config.md) (preserving valid settings such as `$schema`, `host`, `skills`, and `extraRules`); never overwrite `.ofidd/config.local.json`.
    - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../references/project-config.md).
 
 4. **Verify**
