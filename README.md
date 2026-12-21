@@ -42,7 +42,7 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 @@ repo @@
 - specs/auth.md          # mirrors code; goes stale on next change
 - ROADMAP.md             # future plans mixed with live truth
-+ .ofidd/                # gitignored alignment materials; retired once verified
++ .ofidd/prep/           # gitignored alignment materials; retired once verified
 
 @@ code @@
 - // do not touch        # no falsifiable premise
@@ -66,7 +66,7 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 | **Non-inferable local context** | Inline comment or `@review-note` |
 | **Cross-cutting invariants** | Rare Tier-3 doc (`Owns` / `Excludes` / `Recheck when`) |
 | **Bugs & future work** | Issue tracker (`Type × Status`, linked via `TODO(#id)`) |
-| **Pre-code alignment** | Untracked (external or gitignored, e.g., `.ofidd/`), retired once verified |
+| **Pre-code alignment** | Untracked (external or gitignored, e.g., `.ofidd/prep/`), retired once verified |
 | **Verification proof** | PR body & Git commit message |
 
 *Default routing — see [Three-Tier Information Funnel](skills/ofidd/references/three-tier-funnel.md) for full rules and exemptions (e.g., typeless config comments, runbooks, `.env.example`, strict `.json`).*
@@ -75,7 +75,7 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 
 No commands needed — just ask your agent in plain language:
 
-- **Set up a repository** — configures `AGENTS.md`, `ofidd.json`, Issue/PR templates, and optional labels without overwriting existing files.
+- **Set up a repository** — configures `AGENTS.md`, `.ofidd/`, Issue/PR templates, and optional labels without overwriting existing files.
   ```text
   Initialize ofidd in this repository.
   ```

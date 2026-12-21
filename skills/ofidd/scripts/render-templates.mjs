@@ -13,7 +13,7 @@ const FIELD_TYPES = new Set(['input', 'textarea']);
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 const FIELD_ID_RE = /^[a-z][a-z0-9_-]*$/;
 const LABEL_RE = /^(type|status):[a-z]+$/;
-const CASE_FOLD = process.platform === 'darwin' || process.platform === 'win32';
+export const CASE_FOLD = process.platform === 'darwin' || process.platform === 'win32';
 export const DEFAULT_TEMPLATES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets/templates');
 
 export function normalizeTemplateText(text) {
@@ -362,6 +362,9 @@ export function inspectExistingTarget(realRoot, relPath) {
     if (isLeaf && !st.isFile()) {
       return { state: 'not_file', path: relPath, absTarget };
     }
+    if (isLeaf) {
+      return { state: 'file', absTarget, lstat: st };
+    }
   }
   return { state: 'file', absTarget };
 }
@@ -396,6 +399,41 @@ export function readFileNoFollow(absTarget) {
   try {
     if (!fs.fstatSync(fd).isFile()) {
       throw new Error(`Target "${absTarget}" is not a regular file`);
+    }
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readFileNoFollowVerified(realRoot, relPath) {
+  const { parts, absTarget } = assertSafeRelativeTarget(realRoot, relPath);
+  const inspected = inspectExistingTarget(realRoot, relPath);
+  if (inspected.state !== 'file') {
+    throw new Error(`Unsafe target "${relPath}" (state: ${inspected.state})`);
+  }
+  const preLstat = inspected.lstat;
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fd = fs.openSync(absTarget, flags);
+  try {
+    const fdStat = fs.fstatSync(fd);
+    if (!fdStat.isFile()) {
+      throw new Error(`Target "${relPath}" is not a regular file`);
+    }
+    if (fdStat.dev !== preLstat.dev || fdStat.ino !== preLstat.ino) {
+      throw new Error(`Target "${relPath}" changed during open`);
+    }
+    // Re-lstat every parent and the leaf after opening to detect concurrent parent symlink swaps.
+    const recheck = inspectExistingTarget(realRoot, relPath);
+    if (recheck.state !== 'file' || recheck.lstat.dev !== fdStat.dev || recheck.lstat.ino !== fdStat.ino) {
+      throw new Error(`Target "${relPath}" parent or leaf changed during open`);
+    }
+    const resolved = fs.realpathSync(absTarget);
+    const expected = path.resolve(realRoot, ...parts);
+    const resolvedCmp = CASE_FOLD ? resolved.toLowerCase() : resolved;
+    const expectedCmp = CASE_FOLD ? expected.toLowerCase() : expected;
+    if (resolvedCmp !== expectedCmp) {
+      throw new Error(`Target "${relPath}" resolved outside expected path`);
     }
     return fs.readFileSync(fd, 'utf8');
   } finally {

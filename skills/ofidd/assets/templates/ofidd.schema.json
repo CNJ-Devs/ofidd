@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OFIDD Project Configuration",
-  "description": "Tracked project configuration for an OFIDD-governed repository (ofidd.json).",
+  "description": "Tracked project configuration for an OFIDD-governed repository (.ofidd/config.json).",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "ref", "host", "templates"],
@@ -40,11 +40,6 @@
       "type": "string",
       "description": "Git hosting platform where this repository's Issues and Pull/Merge Requests live.",
       "enum": ["github", "gitlab"]
-    },
-    "workspaceDir": {
-      "description": "Gitignored repo-relative directory for temporary pre-code alignment inputs and local tool artifacts.",
-      "$ref": "#/$defs/repoRelPath",
-      "default": ".ofidd"
     },
     "templates": {
       "type": "object",
