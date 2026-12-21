@@ -100,7 +100,7 @@ Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt ei
 
 | Skill | Aufgabe |
 | :--- | :--- |
-| **[`ofidd`](../skills/ofidd/SKILL.md)** *(Kern)* | Kanonische IDD-Prinzipien, Playbooks (`init`, `write`, `drift-guard`, `drift-audit`) und Vorlagen |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *(Kern)* | Kanonische IDD-Prinzipien, Playbooks (`init`, `upgrade`, `repair`, `write`, `drift-guard`, `drift-audit`) und Vorlagen |
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und bestätigte Issue-Änderungen |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `drift-guard` auf dem finalen `HEAD` und bestätigte PR/MR-Veröffentlichung |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed-Bereitschaftsprüfung, Squash als Standard mit begrenzten Alternativen und sicheres Cleanup nach dem Merge |
@@ -122,7 +122,7 @@ OFIDD erzwingt seine eigene Single-Owner-Regel innerhalb von `skills/ofidd/` als
 ## Geltungsbereich
 
 - **Regelt (`Owns`):** Codebase-Verständlichkeit, Drift-Vermeidung, Issue-Governance und Evidenz-Herkunft — unabhängig von Programmiersprache, Anwendungs-Framework, Test-Runner oder CI-Stack.
-- **Voraussetzungen:** Git, Node.js >= 20 (für deterministisches Template-Rendering; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests oder GitLab Issues & Merge Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
+- **Voraussetzungen:** Git, Node.js >= 20 (für deterministische Hilfsskripte; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests oder GitLab Issues & Merge Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
 - **Derzeit nicht unterstützt:** andere Hoster als GitHub und GitLab, externe Issue-Tracker oder Repositories ohne PR/MR-Workflow.
 - **Nicht anwendbar:** Upstream-Spezifikations-Repositories (RFCs, Protokollstandards), bei denen Prosa das primäre Lieferobjekt ist.
 

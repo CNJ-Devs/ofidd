@@ -1,0 +1,22 @@
+# `upgrade` — Upgrade a Repository's OFIDD Setup & Templates
+
+Load [Project Config & Sync](../references/project-config.md). Upgrades or switches this repository's pinned OFIDD `ref` and managed templates atomically (never modifies application code, project dependencies, or the globally installed skill).
+
+## Workflow
+
+1. **Diagnose Setup State (Read-Only First)**
+   - Resolve the target immutable `ref` per [Project Config & Sync](../references/project-config.md), then run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 with `--target-ref <target-ref>` to classify state, compare offline digests, inspect `targetDiff` (added, conflict, unsafe, and obsolete paths), and apply any `extraRules.upgrade` from a valid `ofidd.json`.
+
+2. **Route & Confirm Before Mutating**
+   - **Non-`outdated` states (zero edits)** — On `up-to-date`, exit; on `uninitialized`, inform the user and offer [`init`](init.md); on `broken`, do not upgrade directly — report the breakage and ask to run [`repair`](repair.md) first.
+   - **`outdated`** — Show the current and target `ref` plus each template's status (including any obsolete paths removed in the target `ref`, noting they will not be deleted silently), and wait for user confirmation.
+
+3. **Upgrade Atomically (Non-Destructive)**
+   - Follow atomic writes, rollback, and backup cleanup per [Project Config & Sync](../references/project-config.md). Using the target `ref`'s renderer:
+     - **Only unmodified or newly added (absent on disk) templates and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite`.
+     - **Any customization, pre-existing conflict or unsafe target on an added path, or opt-out** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations and conflicts per [Project Config & Sync](../references/project-config.md) before editing, copy only unmodified or absent newly added templates, apply confirmed choices, leave opted-out and obsolete paths untouched, and remove `<tmp>` afterward.
+   - Atomically update `ofidd.json` per [Project Config & Sync](../references/project-config.md) (preserving valid settings such as `$schema`, `host`, `workspaceDir`, `skills`, and `extraRules`, and dropping obsolete keys from `templates`); never overwrite `ofidd.local.json`.
+   - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../references/project-config.md).
+
+4. **Verify**
+   - Verify per [`init`](init.md) step 7 using the target `ref`'s renderer (confirming `state: "up-to-date"`; run `--check` only when no continuing managed template is customized or opted out, and ignore retained obsolete `extra` files alongside unrelated ones).

@@ -21,6 +21,7 @@ jobs:
       - name: Check template rendering and parity
         run: |
           node --check skills/ofidd/scripts/render-templates.mjs
+          node --check skills/ofidd/scripts/inspect-setup.mjs
           node skills/ofidd/scripts/render-templates.mjs --host github --check .
           tmp_gl="$(mktemp -d)"
           trap 'rm -rf "$tmp_gl"' EXIT
@@ -42,17 +43,27 @@ jobs:
           import assert from "node:assert/strict";
           import { execFileSync } from "node:child_process";
           import fs from "node:fs";
+          import os from "node:os";
           import path from "node:path";
           import { createRequire } from "node:module";
+          import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from "./skills/ofidd/scripts/inspect-setup.mjs";
+          import { writeTemplates } from "./skills/ofidd/scripts/render-templates.mjs";
 
           const require = createRequire(path.join(process.env.TMP_AJV, "index.js"));
           const Ajv2020 = require("ajv/dist/2020");
           const ajv = new Ajv2020({ allErrors: true, strict: true });
 
-          const mainSchema = JSON.parse(fs.readFileSync("skills/ofidd/assets/templates/ofidd.schema.json", "utf8"));
-          const localSchema = JSON.parse(fs.readFileSync("skills/ofidd/assets/templates/ofidd.local.schema.json", "utf8"));
+          const { mainSchema, localSchema } = loadProjectSchemas();
           const validateMain = ajv.compile(mainSchema);
           const validateLocal = ajv.compile(localSchema);
+
+          function assertSchemaParity(validator, schema, fixture, expected, label) {
+            const ajvOk = validator(fixture);
+            const builtIn = validateAgainstSchema(fixture, schema);
+            assert.equal(ajvOk, expected, `${label} (ajv): ${ajv.errorsText(validator.errors)}`);
+            assert.equal(builtIn.valid, expected, `${label} (inspect-setup): ${builtIn.errors.join("; ")}`);
+          }
+          assert.throws(() => validateAgainstSchema({}, { unknownKeyword: true }), /Unsupported JSON Schema keyword/);
 
           // End-to-end: real CLI --manifest output must satisfy ofidd.schema.json.
           const EXPECTED_PATHS = {
@@ -83,24 +94,30 @@ jobs:
 
           const manifest = readManifest("github");
           const liveConfig = { version: 1, ref: "v0.1.0", host: manifest.host, templates: manifest.templates };
-          assert.equal(validateMain(liveConfig), true, `live manifest config failed schema: ${ajv.errorsText(validateMain.errors)}`);
+          assertSchemaParity(validateMain, mainSchema, liveConfig, true, "live GitHub manifest config");
           const gitlabManifest = readManifest("gitlab");
-          assert.equal(
-            validateMain({ version: 1, ref: "v0.1.0", host: "gitlab", templates: gitlabManifest.templates }),
+          assertSchemaParity(
+            validateMain,
+            mainSchema,
+            { version: 1, ref: "v0.1.0", host: "gitlab", templates: gitlabManifest.templates },
             true,
-            `GitLab manifest config failed schema: ${ajv.errorsText(validateMain.errors)}`
+            "live GitLab manifest config"
           );
 
           // Main schema fixtures
-          assert.equal(
-            validateMain({ ...liveConfig, $schema: "./ofidd.schema.json", workspaceDir: ".ofidd", skills: {}, extraRules: { init: ["r"] }, templates: { ".github/pull_request_template.md": null } }),
+          assertSchemaParity(
+            validateMain,
+            mainSchema,
+            { ...liveConfig, $schema: "./ofidd.schema.json", workspaceDir: ".ofidd", skills: {}, extraRules: { init: ["r"], upgrade: ["r"], repair: ["r"] }, templates: { ".github/pull_request_template.md": null } },
             true,
-            `valid main fixture failed: ${ajv.errorsText(validateMain.errors)}`
+            "valid main fixture"
           );
-          assert.equal(
-            validateMain({ ...liveConfig, workspaceDir: "a", templates: { "a": null } }),
+          assertSchemaParity(
+            validateMain,
+            mainSchema,
+            { ...liveConfig, workspaceDir: "a", templates: { "a": null } },
             true,
-            `single-char path fixture failed: ${ajv.errorsText(validateMain.errors)}`
+            "single-char path fixture"
           );
           for (const badPath of [
             "/abs", "../outside", "a/../b", "a/..", ".", "a/.",
@@ -109,8 +126,8 @@ jobs:
             "a\u001fb", "a\u007fb", "a\u0085b", "a\u2028b", "a\u2029b",
             "C:/foo", "C:foo",
           ]) {
-            assert.equal(validateMain({ ...liveConfig, workspaceDir: badPath }), false, `main workspaceDir should reject ${JSON.stringify(badPath)}`);
-            assert.equal(validateMain({ ...liveConfig, templates: { [badPath]: null } }), false, `main templates key should reject ${JSON.stringify(badPath)}`);
+            assertSchemaParity(validateMain, mainSchema, { ...liveConfig, workspaceDir: badPath }, false, `main workspaceDir ${JSON.stringify(badPath)}`);
+            assertSchemaParity(validateMain, mainSchema, { ...liveConfig, templates: { [badPath]: null } }, false, `main templates key ${JSON.stringify(badPath)}`);
           }
           for (const bad of [
             { ...liveConfig, $schema: "  " },
@@ -123,21 +140,27 @@ jobs:
             { ...liveConfig, skills: { "BadName": "enabled" } },
             { ...liveConfig, extraRules: { unknown: ["x"] } },
             { ...liveConfig, extraRules: { init: ["   "] } },
+            { ...liveConfig, extraRules: { upgrade: ["   "] } },
+            { ...liveConfig, extraRules: { repair: ["   "] } },
           ]) {
-            assert.equal(validateMain(bad), false, `main schema should reject ${JSON.stringify(bad)}`);
+            assertSchemaParity(validateMain, mainSchema, bad, false, `main schema reject ${JSON.stringify(bad)}`);
           }
 
           // Local override schema fixtures
-          assert.equal(validateLocal({}), true, `empty local fixture failed: ${ajv.errorsText(validateLocal.errors)}`);
-          assert.equal(
-            validateLocal({ version: 1, workspaceDir: ".work", skills: { companion: "declined", other: null } }),
+          assertSchemaParity(validateLocal, localSchema, {}, true, "empty local fixture");
+          assertSchemaParity(
+            validateLocal,
+            localSchema,
+            { version: 1, workspaceDir: ".work", skills: { companion: "declined", other: null } },
             true,
-            `valid local fixture failed: ${ajv.errorsText(validateLocal.errors)}`
+            "valid local fixture"
           );
-          assert.equal(
-            validateLocal({ workspaceDir: null, skills: null }),
+          assertSchemaParity(
+            validateLocal,
+            localSchema,
+            { workspaceDir: null, skills: null },
             true,
-            `null local fixture failed: ${ajv.errorsText(validateLocal.errors)}`
+            "null local fixture"
           );
           for (const bad of [
             { $schema: "  " },
@@ -159,10 +182,231 @@ jobs:
             { skills: { companion: "invalid" } },
             { skills: { "BadName": "enabled" } },
           ]) {
-            assert.equal(validateLocal(bad), false, `local schema should reject ${JSON.stringify(bad)}`);
+            assertSchemaParity(validateLocal, localSchema, bad, false, `local schema reject ${JSON.stringify(bad)}`);
           }
 
-          console.log("schemas=2 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok");
+          // Deterministic setup inspection tests (22 scenarios)
+          const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ofidd-inspect-"));
+          try {
+            const makeCase = name => {
+              const dir = path.join(tmpRoot, name);
+              fs.mkdirSync(dir, { recursive: true });
+              return dir;
+            };
+            const writeText = (root, rel, text) => {
+              const abs = path.join(root, rel);
+              fs.mkdirSync(path.dirname(abs), { recursive: true });
+              fs.writeFileSync(abs, text, "utf8");
+            };
+            const seedIntact = (name, host = "github", { ref = "v0.1.0", entrypoint = "AGENTS.md", gitignore = ".ofidd/\nofidd.local.json\n", extraConfig = {} } = {}) => {
+              const dir = makeCase(name);
+              const rendered = writeTemplates(host, dir);
+              writeText(dir, entrypoint, "# Rules\nFollow OFIDD.\n");
+              if (gitignore !== null) writeText(dir, ".gitignore", gitignore);
+              const cfg = { version: 1, ref, host, templates: rendered.templates, ...extraConfig };
+              writeText(dir, "ofidd.json", JSON.stringify(cfg, null, 2));
+              return { dir, rendered, cfg };
+            };
+
+            // 1. Empty repo -> uninitialized
+            assert.equal(inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" }).state, "uninitialized");
+
+            // 2. Unrelated AGENTS.md + unrelated PR template -> uninitialized
+            const s02 = makeCase("s02-unrelated");
+            writeText(s02, "AGENTS.md", "# Project\nRun npm test.\n");
+            writeText(s02, ".github/pull_request_template.md", "## Summary\nDescribe your change.\n");
+            assert.equal(inspectSetup(s02, { targetRef: "v0.1.0" }).state, "uninitialized");
+
+            // 3. Intact GitHub repo -> up-to-date
+            const s03 = seedIntact("s03-github-ok", "github");
+            const r03 = inspectSetup(s03.dir, { targetRef: "v0.1.0" });
+            assert.equal(r03.state, "up-to-date");
+            assert.equal(r03.intact, true);
+            assert.equal(r03.recordedManifestVerified, true);
+
+            // 4. Intact GitLab repo -> up-to-date
+            const s04 = seedIntact("s04-gitlab-ok", "gitlab");
+            assert.equal(inspectSetup(s04.dir, { targetRef: "v0.1.0" }).state, "up-to-date");
+
+            // 5. Customization + null opt-out + RFC 7396 local override/clear
+            const s05 = seedIntact("s05-custom-local", "github", {
+              extraConfig: { workspaceDir: ".custom", skills: { alpha: "enabled", beta: "declined" } },
+              gitignore: ".custom/\n.ofidd/\nofidd.local.json\n",
+            });
+            writeText(s05.dir, ".github/pull_request_template.md", "## Custom PR\n");
+            const s05Cfg = JSON.parse(fs.readFileSync(path.join(s05.dir, "ofidd.json"), "utf8"));
+            s05Cfg.templates[".github/ISSUE_TEMPLATE/bug.yml"] = null;
+            writeText(s05.dir, "ofidd.json", JSON.stringify(s05Cfg, null, 2));
+            fs.unlinkSync(path.join(s05.dir, ".github/ISSUE_TEMPLATE/bug.yml"));
+            writeText(s05.dir, "ofidd.local.json", JSON.stringify({ workspaceDir: ".local-ws", skills: { alpha: null, gamma: "enabled" } }));
+            const s05MissingIg = inspectSetup(s05.dir, { targetRef: "v0.1.0" });
+            assert.equal(s05MissingIg.state, "broken");
+            assert.deepEqual(s05MissingIg.gitignore.missingEntries, [".local-ws/"]);
+            writeText(s05.dir, ".gitignore", ".local-ws/\nofidd.local.json\n");
+            const r05 = inspectSetup(s05.dir, { targetRef: "v0.1.0" });
+            assert.equal(r05.state, "up-to-date");
+            assert.equal(r05.templates[".github/pull_request_template.md"].status, "different");
+            assert.equal(r05.templates[".github/ISSUE_TEMPLATE/bug.yml"].status, "opted_out");
+            assert.deepEqual(r05.effective.skills, { beta: "declined", gamma: "enabled" });
+            assert.equal(r05.effective.workspaceDir, ".local-ws");
+            writeText(s05.dir, "ofidd.local.json", JSON.stringify({ workspaceDir: null, skills: null }));
+            writeText(s05.dir, ".gitignore", ".ofidd/\nofidd.local.json\n");
+            const r05Clear = inspectSetup(s05.dir, { targetRef: "v0.1.0" });
+            assert.equal(r05Clear.state, "up-to-date");
+            assert.equal(r05Clear.effective.workspaceDir, ".ofidd");
+            assert.deepEqual(r05Clear.effective.skills, {});
+
+            // 6. Intact at v0.1.0 with targetRef v0.2.0 -> outdated
+            const r06 = inspectSetup(s03.dir, { targetRef: "v0.2.0" });
+            assert.equal(r06.state, "outdated");
+            assert.equal(r06.recordedManifestVerified, false);
+            assert.notEqual(r06.targetDiff, null);
+            assert.equal(r06.targetDiff.added.length, 0);
+            assert.equal(r06.targetDiff.obsolete.length, 0);
+
+            // 7. Custom target templates dir with added (absent + conflict) and removed obsolete template -> still outdated
+            const v2Tpl = makeCase("tpl-v2");
+            fs.cpSync("skills/ofidd/assets/templates", v2Tpl, { recursive: true });
+            fs.unlinkSync(path.join(v2Tpl, "issue-templates/improvement.json"));
+            writeText(v2Tpl, "issue-templates/release.json", JSON.stringify({
+              id: "release",
+              name: "Release",
+              description: "Release tracking",
+              titlePrefix: "[Release]: ",
+              labels: ["type:feature", "status:triage"],
+              fields: [{ id: "summary", type: "textarea", label: "Summary", description: "Notes", required: true }],
+            }));
+            const r07Absent = inspectSetup(s03.dir, { targetRef: "v0.2.0", templatesDir: v2Tpl });
+            assert.equal(r07Absent.state, "outdated");
+            assert.equal(r07Absent.intact, true);
+            assert.deepEqual(r07Absent.targetDiff.added.map(a => [a.path, a.diskStatus]), [[".github/ISSUE_TEMPLATE/release.yml", "missing"]]);
+            assert.deepEqual(r07Absent.targetDiff.obsolete, [{ path: ".github/ISSUE_TEMPLATE/improvement.yml", diskStatus: "file" }]);
+            writeText(s03.dir, ".github/ISSUE_TEMPLATE/release.yml", "name: User custom release\n");
+            const r07Conflict = inspectSetup(s03.dir, { targetRef: "v0.2.0", templatesDir: v2Tpl });
+            assert.equal(r07Conflict.state, "outdated");
+            assert.deepEqual(r07Conflict.targetDiff.added.map(a => [a.path, a.diskStatus]), [[".github/ISSUE_TEMPLATE/release.yml", "conflict"]]);
+            fs.unlinkSync(path.join(s03.dir, ".github/ISSUE_TEMPLATE/release.yml"));
+
+            // 8. Intact repo without --target-ref -> intact: true, state: null, needsTargetRef: true
+            const r08 = inspectSetup(s03.dir);
+            assert.equal(r08.intact, true);
+            assert.equal(r08.state, null);
+            assert.equal(r08.needsTargetRef, true);
+
+            // 9. broken overrides outdated
+            const s09 = seedIntact("s09-broken-outdated", "github", { gitignore: "ofidd.local.json\n" });
+            const r09 = inspectSetup(s09.dir, { targetRef: "v0.2.0" });
+            assert.equal(r09.state, "broken");
+            assert.ok(r09.reasons.includes("missing_gitignore_entries"));
+
+            // 10. Missing AGENTS.md pointer -> broken; custom --entrypoint -> up-to-date
+            const s10 = seedIntact("s10-entrypoint", "github", { entrypoint: "CUSTOM_AGENTS.md" });
+            assert.equal(inspectSetup(s10.dir, { targetRef: "v0.1.0" }).state, "broken");
+            assert.equal(inspectSetup(s10.dir, { targetRef: "v0.1.0", entrypoint: "CUSTOM_AGENTS.md" }).state, "up-to-date");
+
+            // 11. .gitignore edge cases
+            const s11a = seedIntact("s11-negated", "github", { gitignore: ".ofidd/\n!.ofidd/\nofidd.local.json\n" });
+            assert.equal(inspectSetup(s11a.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s11b = seedIntact("s11-dironly", "github", { gitignore: ".ofidd/\nofidd.local.json/\n" });
+            assert.equal(inspectSetup(s11b.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s11c = seedIntact("s11-star", "github", { gitignore: ".ofidd/*\nofidd.local.json\n" });
+            assert.equal(inspectSetup(s11c.dir, { targetRef: "v0.1.0" }).state, "up-to-date");
+            const s11d = seedIntact("s11-subdir", "github", { extraConfig: { workspaceDir: "tools/work" }, gitignore: "tools/work/\nofidd.local.json\n" });
+            assert.equal(inspectSetup(s11d.dir, { targetRef: "v0.1.0" }).state, "up-to-date");
+
+            // 12. Corrupt JSON in ofidd.json & schema-invalid ofidd.local.json -> broken
+            const s12a = seedIntact("s12-corrupt-json", "github");
+            writeText(s12a.dir, "ofidd.json", "{broken");
+            assert.equal(inspectSetup(s12a.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s12b = seedIntact("s12-bad-local", "github");
+            writeText(s12b.dir, "ofidd.local.json", JSON.stringify({ ref: "v9.9.9" }));
+            assert.equal(inspectSetup(s12b.dir, { targetRef: "v0.1.0" }).state, "broken");
+
+            // 13. Missing non-null managed template -> broken
+            const s13 = seedIntact("s13-missing-tpl", "github");
+            fs.unlinkSync(path.join(s13.dir, ".github/pull_request_template.md"));
+            assert.equal(inspectSetup(s13.dir, { targetRef: "v0.1.0" }).state, "broken");
+
+            // 14. Symlink attacks fail closed as broken
+            const secretFile = path.join(tmpRoot, "secret.json");
+            fs.writeFileSync(secretFile, JSON.stringify(s03.cfg), "utf8");
+            const s14a = seedIntact("s14-sym-main", "github");
+            fs.unlinkSync(path.join(s14a.dir, "ofidd.json"));
+            fs.symlinkSync(secretFile, path.join(s14a.dir, "ofidd.json"));
+            assert.equal(inspectSetup(s14a.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s14b = seedIntact("s14-sym-local", "github");
+            fs.symlinkSync(secretFile, path.join(s14b.dir, "ofidd.local.json"));
+            assert.equal(inspectSetup(s14b.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s14c = seedIntact("s14-sym-tpl", "github");
+            fs.unlinkSync(path.join(s14c.dir, ".github/pull_request_template.md"));
+            fs.symlinkSync(secretFile, path.join(s14c.dir, ".github/pull_request_template.md"));
+            assert.equal(inspectSetup(s14c.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s14d = seedIntact("s14-sym-dir", "github");
+            const realGh = path.join(tmpRoot, "real-gh");
+            fs.renameSync(path.join(s14d.dir, ".github"), realGh);
+            fs.symlinkSync(realGh, path.join(s14d.dir, ".github"));
+            assert.equal(inspectSetup(s14d.dir, { targetRef: "v0.1.0" }).state, "broken");
+
+            // 15. Incomplete templates map when recordedRef === targetRef -> broken
+            const s15 = seedIntact("s15-incomplete-map", "github");
+            const cfg15 = JSON.parse(fs.readFileSync(path.join(s15.dir, "ofidd.json"), "utf8"));
+            delete cfg15.templates[".github/ISSUE_TEMPLATE/bug.yml"];
+            writeText(s15.dir, "ofidd.json", JSON.stringify(cfg15, null, 2));
+            const r15 = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15.state, "broken");
+            assert.ok(r15.reasons.includes("incomplete_templates_map"));
+
+            // 16. Prior OFIDD setup missing ofidd.json (pointer & PR template) -> broken + missing_ofidd_json
+            const s16a = makeCase("s16-prior-ptr");
+            writeText(s16a, "AGENTS.md", "Follow OFIDD rules.\n");
+            const r16a = inspectSetup(s16a, { targetRef: "v0.1.0" });
+            assert.equal(r16a.state, "broken");
+            assert.ok(r16a.reasons.includes("missing_ofidd_json"));
+            assert.ok(r16a.priorEvidence.length > 0);
+            const s16b = makeCase("s16-prior-tpl");
+            writeTemplates("github", s16b);
+            const r16b = inspectSetup(s16b, { targetRef: "v0.1.0" });
+            assert.equal(r16b.state, "broken");
+            assert.ok(r16b.reasons.includes("missing_ofidd_json"));
+            assert.ok(r16b.priorEvidence.length > 0);
+
+            // 17. Audit regression tests: __proto__ key, non-delimited **, negated char class /
+            const s17a = seedIntact("s17-proto", "github");
+            const cfg17 = JSON.parse(fs.readFileSync(path.join(s17a.dir, "ofidd.json"), "utf8"));
+            Object.defineProperty(cfg17.templates, "__proto__", { value: null, enumerable: true, configurable: true, writable: true });
+            writeText(s17a.dir, "ofidd.json", JSON.stringify(cfg17, null, 2));
+            const r17a = inspectSetup(s17a.dir, { targetRef: "v0.1.0" });
+            assert.equal(r17a.state, "up-to-date");
+            assert.equal(Object.hasOwn(r17a.templates, "__proto__"), true);
+            assert.equal(r17a.templates["__proto__"].status, "opted_out");
+            const s17b = seedIntact("s17-globstar", "github", { gitignore: ".ofidd**__ofidd_probe__\nofidd.local.json\n" });
+            assert.equal(inspectSetup(s17b.dir, { targetRef: "v0.1.0" }).state, "broken");
+            const s17c = seedIntact("s17-neg-class", "github", { gitignore: ".ofidd[!x]__ofidd_probe__\nofidd.local.json\n" });
+            assert.equal(inspectSetup(s17c.dir, { targetRef: "v0.1.0" }).state, "broken");
+            // Missing .gitignore file
+            const s17d = seedIntact("s17-no-gitignore", "github", { gitignore: null });
+            const r17d = inspectSetup(s17d.dir, { targetRef: "v0.1.0" });
+            assert.equal(r17d.state, "broken");
+            assert.ok(r17d.reasons.includes("missing_gitignore_file"));
+            // CRLF-normalized template still equals baseline
+            const s17e = seedIntact("s17-crlf", "github");
+            const prPath17 = path.join(s17e.dir, ".github/pull_request_template.md");
+            writeText(s17e.dir, ".github/pull_request_template.md", fs.readFileSync(prPath17, "utf8").replace(/\n/g, "\r\n"));
+            assert.equal(inspectSetup(s17e.dir, { targetRef: "v0.1.0" }).templates[".github/pull_request_template.md"].status, "equal");
+
+            // 18. CLI end-to-end execution
+            const cliOk = JSON.parse(execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s03.dir, "--target-ref", "v0.1.0"], { encoding: "utf8" }));
+            assert.equal(cliOk.state, "up-to-date");
+            const cliBroken = JSON.parse(execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s13.dir, "--target-ref", "v0.1.0"], { encoding: "utf8" }));
+            assert.equal(cliBroken.state, "broken");
+            const cliUninit = JSON.parse(execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s02], { encoding: "utf8" }));
+            assert.equal(cliUninit.state, "uninitialized");
+            assert.throws(() => execFileSync("node", ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s03.dir, "--target-ref", "main"], { stdio: "pipe" }));
+          } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+          }
+
+          console.log("schemas=2 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok");
           JS
 
       - name: Validate YAML, JSON, and SKILL frontmatter

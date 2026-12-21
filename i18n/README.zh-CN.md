@@ -100,7 +100,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 | Skill | 职责 |
 | :--- | :--- |
-| **[`ofidd`](../skills/ofidd/SKILL.md)** *（核心）* | 权威 IDD 原则、Playbooks（`init`、`write`、`drift-guard`、`drift-audit`）与模板 |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *（核心）* | 权威 IDD 原则、Playbooks（`init`、`upgrade`、`repair`、`write`、`drift-guard`、`drift-audit`）与模板 |
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（可选）* | 建单前准入、正交标签、双层证据、锚点核验与预览确认后的 Issue 变更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（可选）* | 任务级 diff、最终 `HEAD` 验证门禁 + `drift-guard`，以及预览确认后的 PR/MR 发布 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（可选）* | fail-closed 就绪检查、默认 Squash（含受限回退策略）与安全的合并后清理 |
@@ -122,7 +122,7 @@ OFIDD 在 `skills/ofidd/` 内部以自身单所有权规则自举，并由 CI �
 ## 适用边界
 
 - **负责：** 代码可解释性、防漂移、Issue 治理与证据溯源——不绑定编程语言、应用框架、测试运行器或 CI 技术栈。
-- **前置条件：** Git、Node.js >= 20（用于确定性模板渲染，零第三方包）、GitHub Issues 与 Pull Requests 或 GitLab Issues 与 Merge Requests（用于完整闭环）以及编程助手。
+- **前置条件：** Git、Node.js >= 20（用于确定性辅助脚本，零第三方包）、GitHub Issues 与 Pull Requests 或 GitLab Issues 与 Merge Requests（用于完整闭环）以及编程助手。
 - **暂不支持：** GitHub 和 GitLab 以外的托管平台、外部 Issue 追踪器，或不使用 PR/MR 工作流的仓库。
 - **不适用：** 以纯规范文本作为主要交付物的上游标准仓库（如 RFC、协议规范）。
 

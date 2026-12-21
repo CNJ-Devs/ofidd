@@ -100,7 +100,7 @@ Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill
 
 | Skill | Función |
 | :--- | :--- |
-| **[`ofidd`](../skills/ofidd/SKILL.md)** *(principal)* | Principios canónicos de IDD, playbooks (`init`, `write`, `drift-guard`, `drift-audit`) y plantillas |
+| **[`ofidd`](../skills/ofidd/SKILL.md)** *(principal)* | Principios canónicos de IDD, playbooks (`init`, `upgrade`, `repair`, `write`, `drift-guard`, `drift-audit`) y plantillas |
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(opcional)* | Admisión previa de Issues, etiquetas ortogonales, evidencia en dos capas, verificación de anclajes y mutaciones confirmadas |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(opcional)* | Diffs acotados a la tarea, gates de verificación + `drift-guard` en `HEAD` final y publicación PR/MR confirmada |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(opcional)* | Comprobación fail-closed, Squash por defecto con alternativas acotadas y limpieza segura tras el merge |
@@ -122,7 +122,7 @@ OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` med
 ## Alcance
 
 - **Cubre (`Owns`):** claridad del código, prevención de deriva, gobernanza de Issues y procedencia de evidencia — agnóstico respecto a lenguaje, framework de aplicación, test runner o stack de CI.
-- **Requisitos previos:** Git, Node.js >= 20 (para el renderizado determinista de plantillas; cero paquetes de terceros), GitHub Issues y Pull Requests o GitLab Issues y Merge Requests (para el ciclo completo) y un agente de programación.
+- **Requisitos previos:** Git, Node.js >= 20 (para scripts auxiliares deterministas; cero paquetes de terceros), GitHub Issues y Pull Requests o GitLab Issues y Merge Requests (para el ciclo completo) y un agente de programación.
 - **Aún no soportado:** plataformas distintas de GitHub y GitLab, gestores de Issues externos o repositorios sin un flujo de trabajo de PR/MR.
 - **Fuera de alcance:** repositorios de especificaciones upstream (RFCs, estándares de protocolo) donde la prosa es el entregable principal.
 

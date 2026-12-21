@@ -98,7 +98,7 @@ Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core s
 
 | Skill | Role |
 | :--- | :--- |
-| **[`ofidd`](skills/ofidd/SKILL.md)** *(core)* | Canonical IDD principles, playbooks (`init`, `write`, `drift-guard`, `drift-audit`), and templates |
+| **[`ofidd`](skills/ofidd/SKILL.md)** *(core)* | Canonical IDD principles, playbooks (`init`, `upgrade`, `repair`, `write`, `drift-guard`, `drift-audit`), and templates |
 | **[`ofidd-issue`](skills/ofidd-issue/SKILL.md)** *(optional)* | Pre-issue admission, orthogonal labels, two-layer evidence, anchor checks, and preview-confirmed Issue mutations |
 | **[`ofidd-pr`](skills/ofidd-pr/SKILL.md)** *(optional)* | Task-scoped diffs, final-`HEAD` verification gates + `drift-guard`, and preview-confirmed PR/MR publication |
 | **[`ofidd-merge`](skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed readiness checks, Squash-first merging with bounded fallbacks, and safe post-merge cleanup |
@@ -120,7 +120,7 @@ OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-
 ## Scope
 
 - **Owns:** codebase clarity, drift prevention, issue governance, and evidence provenance — agnostic to language, application framework, test runner, or CI stack.
-- **Prerequisites:** Git, Node.js >= 20 (for deterministic template rendering; zero third-party packages), GitHub Issues & Pull Requests or GitLab Issues & Merge Requests (for the full loop), and a coding agent.
+- **Prerequisites:** Git, Node.js >= 20 (for deterministic helper scripts; zero third-party packages), GitHub Issues & Pull Requests or GitLab Issues & Merge Requests (for the full loop), and a coding agent.
 - **Not yet supported:** hosts other than GitHub and GitLab, external Issue trackers, or repos without a PR/MR workflow.
 - **Out of scope:** upstream specification repos (RFCs, protocol standards) where prose is the primary deliverable.
 
