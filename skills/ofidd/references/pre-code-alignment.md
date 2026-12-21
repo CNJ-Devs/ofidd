@@ -25,6 +25,6 @@ The following three dimensions are a suggested way to organize pre-code alignmen
 Alignment materials represent **Truth for That Moment**, not durable tracked repository state.
 
 - Keep pre-code alignment files **out of Git tracking** so they never turn into a parallel shadow spec directory or a dual source of truth.
-- If an agent needs local read access during active work, place temporary inputs in a gitignored directory (default: `.ofidd/`, or any ignored folder) — ephemeral inputs only, never durable shared invariants.
+- If an agent needs local read access during active work, place temporary inputs in a gitignored directory (default: `.ofidd/prep/`, or any ignored folder) — ephemeral inputs only, never durable shared invariants.
 - Once the change passes verification and lands with proof in the PR and Git commit history ([Evidence Trail](evidence-trail.md)), retire temporary alignment artifacts, including case matrices. Remove expired local copies so later sessions do not read stale drafts.
 - If specifications are maintained long-term outside the repository, running code remains authoritative for present state whenever conflicts arise.

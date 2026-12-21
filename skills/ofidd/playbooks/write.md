@@ -1,6 +1,6 @@
 # `write` — Write Changes Without Creating Drift
 
-Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) when filing or updating Issues, and [Project Config & Sync](../references/project-config.md) when `ofidd.json` or an active repository governance rules file is present).
+Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) when filing or updating Issues, and [Project Config & Sync](../references/project-config.md) when `.ofidd/config.json` is present — applying any `extraRules.write` entries).
 
 ## Workflow
 

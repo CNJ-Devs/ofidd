@@ -1,6 +1,6 @@
 # `drift-guard` — Pre-Commit / PR Diff Protection
 
-Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions (including any active repository governance rules per [Project Config & Sync](../references/project-config.md)).
+Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions (plus [Project Config & Sync](../references/project-config.md) when `.ofidd/config.json` is present — applying any `extraRules.driftGuard` entries).
 
 ## Workflow
 

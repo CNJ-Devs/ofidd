@@ -29,7 +29,7 @@ Structured code markers (`@review-note`, `TODO`, and `FIXME`) must conform to [L
 
 ### 4. Git-Tracking Boundary
 
-Tracked files must conform to the present-truth and Git-tracking boundaries in [Issue Governance](issue-governance.md), [Pre-Code Alignment](pre-code-alignment.md), and [Project Config & Sync](project-config.md), judged by document nature. Future-state backlogs belong in Issues; pre-code alignment materials, local config overrides (e.g., `ofidd.local.json`), and temporary session or investigation artifacts stay out of Git tracking.
+Tracked files must conform to the present-truth and Git-tracking boundaries in [Issue Governance](issue-governance.md), [Pre-Code Alignment](pre-code-alignment.md), and [Project Config & Sync](project-config.md), judged by document nature. Future-state backlogs belong in Issues; pre-code alignment materials, local config overrides, and temporary session or investigation artifacts (e.g., `.ofidd/config.local.json`, `.ofidd/prep/`, `.ofidd/runtime/`) stay out of Git tracking.
 
 ### 5. Evidence
 

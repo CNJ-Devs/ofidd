@@ -44,7 +44,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 @@ repo @@
 - specs/auth.md          # コードのミラー；次の変更で陳腐化
 - ROADMAP.md             # 将来計画と現在の真実が混在
-+ .ofidd/                # gitignore 対象の整合資料；検証後に退役
++ .ofidd/prep/           # gitignore 対象の整合資料；検証後に退役
 
 @@ code @@
 - // do not touch        # 反証可能な前提がない
@@ -68,7 +68,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **コードから推論できない局所的文脈** | 近傍のインラインコメントまたは `@review-note` |
 | **モジュール横断の不変条件** | 少数の Tier-3 ドキュメント（`Owns` / `Excludes` / `Recheck when`） |
 | **不具合と今後の課題** | Issue トラッカー（`Type × Status`、`TODO(#id)` で紐づけ） |
-| **実装前アラインメント** | Git 追跡外（外部または gitignore、例：`.ofidd/`）、検証完了後に退役 |
+| **実装前アラインメント** | Git 追跡外（外部または gitignore、例：`.ofidd/prep/`）、検証完了後に退役 |
 | **検証エビデンス** | PR 本文および Git コミットメッセージ |
 
 *上記は既定の振り分けです。型のない設定コメント、運用ランブック、`.env.example`、厳密な `.json` などの例外を含む完全なルールは [3 層情報ファネル](../skills/ofidd/references/three-tier-funnel.md) を参照してください。*
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 コマンド入力は不要です。自然な言葉でエージェントに指示してください：
 
-- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、`ofidd.json`、Issue/PR テンプレート、任意のラベルを構成します。
+- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、`.ofidd/`、Issue/PR テンプレート、任意のラベルを構成します。
   ```text
   Initialize ofidd in this repository.
   ```
