@@ -20,7 +20,7 @@ Each `type:*` maps to a template defining its fields and per-field requirements:
 
 ## Outcome-First Content Restraint
 
-Across all Issue types (`type:*`), keep Issues focused on **what must be true when done**, not how to code it: state the concrete problem or gap, the desired outcome, explicit scope boundaries (including non-goals), observed evidence, and observable acceptance criteria. Avoid bloating Issues with speculative implementation blueprints or internal code designs unless a technical constraint is itself part of the required outcome (e.g., a mandated migration target) or explicitly requested.
+Across all Issue types (`type:*`), keep Issues focused on **what must be true when done**, not how to code it: state the concrete problem or gap, the desired outcome, explicit scope boundaries (including non-goals), observed evidence, and observable acceptance criteria. Avoid bloating Issues with implementation blueprints or internal code designs unless a technical constraint is itself part of the required outcome (e.g., a mandated migration target, compatibility contract, or required structural end-state) or explicitly requested.
 
 For non-trivial Issues, make acceptance criteria falsifiable. Cover **positive** behavior (what must succeed), **negative** behavior (what must be rejected or left untouched), and **boundary** behavior (what happens at relevant limits or transitions) where applicable. State concrete, measurable passing thresholds in the Issue body and leave individual cases to the [pre-code alignment matrix](pre-code-alignment.md#alignment-discipline).
 
@@ -30,8 +30,8 @@ An Issue serves two audiences: **auditors** tracing why state changed over time,
 
 | Layer | Carrier | Responsibility | Rule |
 | :--- | :--- | :--- | :--- |
-| **Transition Trail** | **Timeline Comments** (append-only) | Prove *why* each lifecycle step happened | Every transition (`unconfirmed → triage`, `→ ready`, `→ parked`, `reopen`, `close`) appends a concise comment with supporting evidence (e.g., intermittent logs, ruled-out paths, reopen repro, or closing PR link). |
-| **Canonical Readiness Snapshot** | **Issue Body** (single-owner, updated on `status:ready`) | One-stop execution brief with zero comment archaeology | Promoting an Issue to `status:ready` requires consolidating the finalized evidence into the Issue body (not leaving it scattered across timeline comments). Anyone implementing a `status:ready` Issue can read the Issue body without digging through comment history. |
+| **Transition Trail** | **Timeline Comments** (append-only) | Prove *why* each lifecycle step happened | Every manual transition (`unconfirmed → triage`, `→ ready`, `→ parked`, `reopen`, `close`) appends a concise comment with supporting evidence (e.g., intermittent logs, ruled-out paths, reopen repro, or manual-close rationale); PR/MR auto-closure via `Closes #<id>` already records the closing link on the timeline without needing a duplicate comment. |
+| **Canonical Readiness Snapshot** | **Issue Body** (single-owner, updated on `status:ready`) | Self-contained readiness snapshot with zero comment archaeology | Promoting an Issue to `status:ready` requires consolidating the readiness-required fields for that type (e.g., confirmed scope, observed/repro evidence, source anchor, and acceptance criteria — strictly following [Outcome-First Content Restraint](#outcome-first-content-restraint)) into the Issue body rather than leaving them scattered across timeline comments. Leave triage history and ruled-out paths in timeline comments, and keep non-required implementation designs (outside the [Outcome-First Content Restraint](#outcome-first-content-restraint) exception) and detailed case matrices out of the Issue body (see [Pre-Code Alignment](pre-code-alignment.md)). |
 
 ### `status:ready` Consolidation Bar
 

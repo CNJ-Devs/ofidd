@@ -625,6 +625,7 @@ export function inspectSetup(
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
+        missingTemplates: [],
         targetDiff: null,
       };
     }
@@ -645,6 +646,7 @@ export function inspectSetup(
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
+        missingTemplates: [],
         targetDiff: null,
       };
     }
@@ -664,6 +666,7 @@ export function inspectSetup(
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
+      missingTemplates: [],
       targetDiff: null,
     };
   }
@@ -687,6 +690,7 @@ export function inspectSetup(
   const templatesReport = Object.create(null);
   let recordedManifestVerified = false;
   const missingTemplateKeys = [];
+  const missingTemplates = [];
   let targetDiff = null;
 
   if (mainInfo.valid) {
@@ -729,6 +733,26 @@ export function inspectSetup(
       for (const expectedPath of Object.keys(recordedManifest.templates).sort()) {
         if (!Object.hasOwn(mainCfg.templates, expectedPath)) {
           missingTemplateKeys.push(expectedPath);
+          const baselineDigest = recordedManifest.templates[expectedPath];
+          const inspected = inspectExistingTarget(realRoot, expectedPath);
+          let diskStatus;
+          if (inspected.state === 'missing') {
+            diskStatus = 'missing';
+          } else if (inspected.state !== 'file') {
+            diskStatus = 'unsafe';
+            reasons.add('unsafe_managed_template');
+          } else {
+            const diskDigest = computeNormalizedSha256(readFileNoFollow(inspected.absTarget));
+            diskStatus = diskDigest === baselineDigest ? 'equal' : 'conflict';
+          }
+          missingTemplates.push({
+            path: expectedPath,
+            baselineDigest,
+            diskStatus,
+            ...(inspected.state !== 'missing' && inspected.state !== 'file'
+              ? { targetState: inspected.state, symlinkPath: inspected.symlinkPath ?? null }
+              : {}),
+          });
         }
       }
       if (missingTemplateKeys.length > 0) {
@@ -806,6 +830,7 @@ export function inspectSetup(
     templates: templatesReport,
     recordedManifestVerified,
     missingTemplateKeys,
+    missingTemplates,
     targetDiff,
   };
 }

@@ -44,7 +44,7 @@ Wer dauerhafte Prosa-Spezifikationen parallel zum Code pflegt (ein Muster, das u
 @@ repo @@
 - specs/auth.md          # spiegelt Code; veraltet bei der nächsten Änderung
 - ROADMAP.md             # Zukunftspläne vermischt mit aktuellem Stand
-+ .ofidd/                # gitignorierte Abstimmungsmaterialien; nach Verifizierung entfernt
++ .ofidd/                # gitignorierte Abstimmungsmaterialien; nach dem Merge entfernt
 
 @@ code @@
 - // do not touch        # keine falsifizierbare Prämisse
@@ -68,7 +68,7 @@ Wer dauerhafte Prosa-Spezifikationen parallel zum Code pflegt (ein Muster, das u
 | **Nicht ableitbarer lokaler Kontext** | Inline-Kommentar oder `@review-note` |
 | **Übergreifende Invarianten** | Seltene Tier-3-Docs (`Owns` / `Excludes` / `Recheck when`) |
 | **Bugs & zukünftige Arbeit** | Issue-Tracker (`Type × Status`, verknüpft via `TODO(#id)`) |
-| **Pre-Code-Abstimmung** | Nicht von Git getrackt (extern oder in `.gitignore`, z. B. `.ofidd/`), nach Verifizierung entfernt |
+| **Pre-Code-Abstimmung** | Nicht von Git getrackt (extern oder in `.gitignore`, z. B. `.ofidd/`), nach dem Merge entfernt |
 | **Verifikationsnachweis** | PR-Beschreibung & Git-Commit-Nachricht |
 
 *Standard-Routing — vollständige Regeln und Ausnahmen (z. B. Kommentare in untypisierten Configs, Runbooks, `.env.example`, striktes `.json`) siehe [Dreistufiger Informationstrichter](../skills/ofidd/references/three-tier-funnel.md).*

@@ -44,7 +44,7 @@ Mantener especificaciones persistentes en prosa en paralelo al código (un patr�
 @@ repo @@
 - specs/auth.md          # refleja el código; caduca en el siguiente cambio
 - ROADMAP.md             # planes futuros mezclados con la verdad actual
-+ .ofidd/                # materiales de alineación en gitignore; retirados al verificar
++ .ofidd/                # materiales de alineación en gitignore; retirados al integrarse
 
 @@ code @@
 - // do not touch        # sin premisa falsable
@@ -68,7 +68,7 @@ Mantener especificaciones persistentes en prosa en paralelo al código (un patr�
 | **Contexto local no inferible** | Comentario en línea o `@review-note` |
 | **Invariantes transversales** | Documento Tier-3 puntual (`Owns` / `Excludes` / `Recheck when`) |
 | **Bugs y trabajo futuro** | Gestor de Issues (`Type × Status`, enlazado vía `TODO(#id)`) |
-| **Alineación pre-código** | Sin seguimiento en Git (externo o en gitignore, p. ej., `.ofidd/`), retirado tras verificarse |
+| **Alineación pre-código** | Sin seguimiento en Git (externo o en gitignore, p. ej., `.ofidd/`), retirado tras integrarse |
 | **Prueba de verificación** | Cuerpo del PR y mensaje de commit Git |
 
 *Enrutamiento por defecto — consulta [Embudo de Información de Tres Niveles](../skills/ofidd/references/three-tier-funnel.md) para ver todas las reglas y exenciones (p. ej., comentarios en configs sin tipado, runbooks, `.env.example`, `.json` estricto).*

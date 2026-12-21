@@ -5,14 +5,14 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
 ## Workflow
 
 1. **Collect Scope & Read Context**
-   - Inspect the active diff (`git status`, `git diff`, or PR changeset), plus any file or doc referenced by changed symbols, flags, contracts, schemas, or configs. Include any PR description, Issue, or default-branch commit in scope.
-   - Apply **Context-First Reading** from [Drift Rules](../references/drift-rules.md) before evaluating any added or modified text or anchor.
+   - Inspect the active diff (`git status`, `git diff`, or PR changeset), any PR description, Issue, or default-branch commit in scope, and all surrounding context required by **Context-First Reading** in [Drift Rules](../references/drift-rules.md) before evaluating any added or modified text, rule, or anchor.
 
 2. **Run Shared Drift Checks**
    - Evaluate the artifacts in scope against the shared checks in [Drift Rules](../references/drift-rules.md).
 
 3. **Output Verdict**
    - Return `CHANGES REQUESTED` if any finding has severity `block`; otherwise return `PASS`. Use `block` for rule violations and `warn` for non-blocking observations, and report any `UNVERIFIED (offline)` remote Issue checks explicitly.
+   - Whenever **Rule Consistency** evaluates modified normative docs, explicitly declare the cross-file coverage scope in the verdict output (e.g., `Cross-file consistency coverage: link-closure only (N linked docs inspected)`) so coverage boundaries remain explicit rather than silent.
    - Omit non-issues and list only concrete, actionable findings in one table:
 
    ```markdown

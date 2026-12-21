@@ -36,11 +36,11 @@ Compare the normalized content of each managed template on disk against the base
 Inspect the setup surface — `ofidd.json`, `ofidd.local.json`, the OFIDD pointer in `AGENTS.md` (or equivalent canonical entrypoint), required `.gitignore` entries, and managed templates (and parent directories) under `.github/` or `.gitlab/` — failing closed per §1, then evaluate states in priority order:
 
 1. **`uninitialized`** — No evidence of prior OFIDD setup; requires initial setup.
-2. **`broken`** *(takes precedence over `outdated` and `up-to-date`)* — Setup integrity is compromised (prior OFIDD setup missing `ofidd.json`; corrupt, invalid, symlinked, or non-regular `ofidd.json`, `ofidd.local.json`, or parent directory; missing OFIDD pointer in `AGENTS.md` or equivalent canonical entrypoint; missing required `.gitignore` entry; incomplete `templates` map for the recorded `ref` when verifiable — paths newly added in a different target `ref` do not break an intact setup; or a missing, symlinked, or non-regular non-`null` template or parent directory). Restore setup integrity non-destructively before considering upgrades.
+2. **`broken`** *(takes precedence over `outdated` and `up-to-date`)* — Setup integrity is compromised (prior OFIDD setup missing `ofidd.json`; corrupt, invalid, symlinked, or non-regular `ofidd.json`, `ofidd.local.json`, or parent directory; missing OFIDD pointer in `AGENTS.md` or equivalent canonical entrypoint; missing required `.gitignore` entry; incomplete `templates` map for the recorded `ref` when verifiable — paths newly added in a different target `ref` do not break an intact setup; or a missing, symlinked, or non-regular non-`null` template or parent directory). Restore setup integrity non-destructively before running standalone upgrades — except during repair when templates must be restored or `ofidd.json` rebuilt while the installed skill is at a different immutable `ref`, where the owner may explicitly confirm an atomic repair-and-upgrade to that `ref`.
 3. **`outdated`** — Setup is intact, but the recorded `ref` differs from the target immutable `ref`. Offer a user-confirmed atomic upgrade (or version switch).
 4. **`up-to-date`** — Setup is intact and the recorded `ref` matches the target. Skip with no edits; local customizations and `null` opt-outs alone do not break setup.
 
-When the requested operation does not match the classified state, make no edits and guide the owner to the matching workflow (never bypass a `broken` setup to upgrade).
+When the requested operation does not match the classified state, make no edits and guide the owner to the matching workflow (never bypass a `broken` setup to run a standalone upgrade).
 
 ## 5. Version Upgrades
 

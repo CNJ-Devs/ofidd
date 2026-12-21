@@ -209,7 +209,9 @@ jobs:
             };
 
             // 1. Empty repo -> uninitialized
-            assert.equal(inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" }).state, "uninitialized");
+            const r01 = inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" });
+            assert.equal(r01.state, "uninitialized");
+            assert.deepEqual(r01.missingTemplates, []);
 
             // 2. Unrelated AGENTS.md + unrelated PR template -> uninitialized
             const s02 = makeCase("s02-unrelated");
@@ -355,6 +357,20 @@ jobs:
             const r15 = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
             assert.equal(r15.state, "broken");
             assert.ok(r15.reasons.includes("incomplete_templates_map"));
+            assert.deepEqual(r15.missingTemplates.map(m => [m.path, m.diskStatus]), [[".github/ISSUE_TEMPLATE/bug.yml", "equal"]]);
+            writeText(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml", "name: Custom Bug\n");
+            const r15Conflict = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Conflict.state, "broken");
+            assert.deepEqual(r15Conflict.missingTemplates.map(m => [m.path, m.diskStatus]), [[".github/ISSUE_TEMPLATE/bug.yml", "conflict"]]);
+            fs.unlinkSync(path.join(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml"));
+            const r15Missing = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Missing.state, "broken");
+            assert.deepEqual(r15Missing.missingTemplates.map(m => [m.path, m.diskStatus]), [[".github/ISSUE_TEMPLATE/bug.yml", "missing"]]);
+            fs.symlinkSync(secretFile, path.join(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml"));
+            const r15Unsafe = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Unsafe.state, "broken");
+            assert.ok(r15Unsafe.reasons.includes("unsafe_managed_template"));
+            assert.deepEqual(r15Unsafe.missingTemplates.map(m => [m.path, m.diskStatus]), [[".github/ISSUE_TEMPLATE/bug.yml", "unsafe"]]);
 
             // 16. Prior OFIDD setup missing ofidd.json (pointer & PR template) -> broken + missing_ofidd_json
             const s16a = makeCase("s16-prior-ptr");

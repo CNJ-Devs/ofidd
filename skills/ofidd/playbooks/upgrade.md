@@ -19,4 +19,4 @@ Load [Project Config & Sync](../references/project-config.md). Upgrades or switc
    - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../references/project-config.md).
 
 4. **Verify**
-   - Verify per [`init`](init.md) step 7 using the target `ref`'s renderer (confirming `state: "up-to-date"`; run `--check` only when no continuing managed template is customized or opted out, and ignore retained obsolete `extra` files alongside unrelated ones).
+   - Verify per [`init`](init.md) step 7 using the target `ref`'s renderer (confirming `state: "up-to-date"`; run `--check` only when no managed template in the target `ref` is customized or opted out, and ignore retained obsolete `extra` files alongside unrelated ones).
