@@ -4,7 +4,7 @@ Recheck when: Adding, removing, or changing a shared drift-check category or pas
 
 # Drift Rules
 
-Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the prerequisite and shared checks below. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. When an active repository governance rules entrypoint exists per [Project Config & Sync](project-config.md), follow its extensions (including any linked tracked rule docs) and explicitly declared overrides, verify relative links, and flag broken or untracked links or undeclared contradictions against core rules introduced or modified by hunks in scope as blocking.
+Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the prerequisite and shared checks below. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md): if neither `rulesFile` is declared nor `.ofidd/rules.md` exists, skip cleanly; if discovery fails or an active governance entrypoint or its linked rule docs contain a broken or untracked link, an undeclared contradiction against core rules, or a demonstrable internal contradiction within the active governance ruleset (after resolving explicit precedence or exemptions), fail closed (invalid governance rules) — fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running. Otherwise follow the active entrypoint's extensions (including linked tracked rule docs) and explicitly declared overrides.
 
 ## Prerequisite: Context-First Reading
 
@@ -13,7 +13,7 @@ Before judging whether a comment, doc section, or config note is redundant or dr
 When a diff touches tracked normative docs or rules (e.g., agent entrypoints, repository rules, Tier-3 policy or invariant docs, or operational runbooks — not ordinary code, schema, or config changes, whose doc sync is handled by Check 2):
 - **Intra-file**: Read compact modified normative docs in full; for oversized brownfield docs (e.g., >~400 lines), read the touched sections alongside definitions, exceptions, and lifecycle transitions.
 - **Cross-file**: In diff checks, follow explicit outbound links and inbound references (searching for the modified filename or anchor) rather than sweeping whole directories, and do not rely on doc headers as a complete cross-file index. Exhaustive cross-domain sweeps belong to whole-repository audits.
-- **Diff scope**: In diff checks, `block` only rule conflicts introduced or modified by hunks in the active diff; report pre-existing unrelated conflicts as `warn` or route them to a separate Issue per Scope Isolation ([Issue Governance](issue-governance.md)).
+- **Diff scope**: In diff checks, `block` only rule conflicts introduced or modified by hunks in the active diff (invalid repository governance rules or failed governance discovery always fail closed per above); report other pre-existing unrelated conflicts as `warn` or route them to a separate Issue per Scope Isolation ([Issue Governance](issue-governance.md)).
 
 ## Shared Checks
 
