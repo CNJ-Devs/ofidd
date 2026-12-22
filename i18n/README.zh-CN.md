@@ -44,7 +44,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 @@ repo @@
 - specs/auth.md          # 代码镜像；下一次改动就可能过期
 - ROADMAP.md             # 未来规划与当下真相混杂
-+ .ofidd/                # gitignore 的临时对齐资料；合入后退场
++ .ofidd/prep/           # gitignore 的临时对齐资料；验证通过即退场
 
 @@ code @@
 - // do not touch        # 缺少可证伪前提
@@ -68,7 +68,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **无法从代码推断的局部上下文** | 就近行内注释或 `@review-note` |
 | **跨模块不变量** | 极少量 Tier-3 文档（`Owns` / `Excludes` / `Recheck when`） |
 | **缺陷与未来工作** | Issue 追踪器（`Type × Status`，通过 `TODO(#id)` 关联） |
-| **编码前对齐资料** | 不进 Git 追踪（外部或 gitignore，如 `.ofidd/`），合入后退场 |
+| **编码前对齐资料** | 不进 Git 追踪（外部或 gitignore，如 `.ofidd/prep/`），验证通过即退场 |
 | **验证实证** | PR 正文与 Git 提交信息 |
 
 *以上为默认路由；完整规则与豁免（如无类型配置注释、运维 runbook、`.env.example`、严格 `.json` 等）见 [三层信息漏斗](../skills/ofidd/references/three-tier-funnel.md)。*
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 无需输入命令，直接用自然语言告诉你的 Agent：
 
-- **初始化仓库**——配置 `AGENTS.md`、`ofidd.json`、Issue/PR 模板与可选标签，不覆盖已有文件。
+- **初始化仓库**——配置 `AGENTS.md`、`.ofidd/`、Issue/PR 模板与可选标签，不覆盖已有文件。
   ```text
   Initialize ofidd in this repository.
   ```

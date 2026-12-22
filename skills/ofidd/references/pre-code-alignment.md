@@ -4,7 +4,7 @@ Recheck when: Changing pre-code alignment guidance, authority boundaries, or Git
 
 # Pre-Code Alignment
 
-Coding against ambiguous requirements leads to invented rules and rework; conversely, committing upfront design docs into Git turns them into shadow specs that drift from code. When a change's behavior, architecture, or UI/UX is not yet unambiguous, provide enough pre-code alignment materials outside Git tracking to derive concrete acceptance criteria and verification gates, and retire temporary artifacts once verified and landed.
+Coding against ambiguous requirements leads to invented rules and rework; conversely, committing upfront design docs into Git turns them into shadow specs that drift from code. When a change's behavior, architecture, or UI/UX is not yet unambiguous, provide enough pre-code alignment materials outside Git tracking to derive concrete acceptance criteria and verification gates, and retire temporary artifacts once verified.
 
 ## Suggested Reference Breakdown
 
@@ -25,6 +25,6 @@ The following three dimensions are a suggested way to organize pre-code alignmen
 Alignment materials represent **Truth for That Moment**, not durable tracked repository state.
 
 - Keep pre-code alignment files **out of Git tracking** so they never turn into a parallel shadow spec directory or a dual source of truth.
-- If an agent needs local read access during active work, place temporary inputs in a gitignored directory (default: `.ofidd/`, or any ignored folder) — ephemeral inputs only, never durable shared invariants.
-- Keep temporary alignment artifacts intact during PR/MR review; retire them (including case matrices) only once the change passes verification and lands with proof in the PR/MR and Git commit history ([Evidence Trail](evidence-trail.md)). Remove expired local copies after landing so later sessions do not read stale drafts.
+- If an agent needs local read access during active work, place temporary inputs in a gitignored directory (default: `.ofidd/prep/`, or any ignored folder) — ephemeral inputs only, never durable shared invariants.
+- Once the change passes verification and lands with proof in the PR and Git commit history ([Evidence Trail](evidence-trail.md)), retire temporary alignment artifacts, including case matrices. Remove expired local copies so later sessions do not read stale drafts.
 - If specifications are maintained long-term outside the repository, running code remains authoritative for present state whenever conflicts arise.

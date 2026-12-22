@@ -44,7 +44,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 @@ repo @@
 - specs/auth.md          # 코드 미러; 다음 변경에서 바로 괴리 발생
 - ROADMAP.md             # 향후 계획과 현재 진실이 뒤섞임
-+ .ofidd/                # gitignore 처리된 정렬 자료; 병합 후 은퇴
++ .ofidd/prep/           # gitignore 처리된 정렬 자료; 검증 완료 시 은퇴
 
 @@ code @@
 - // do not touch        # 반증 가능한 전제가 없음
@@ -68,7 +68,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **코드에서 추론할 수 없는 국소 맥락** | 인접 인라인 주석 또는 `@review-note` |
 | **모듈 횡단 불변식** | 소수의 Tier-3 문서(`Owns` / `Excludes` / `Recheck when`) |
 | **버그 및 향후 작업** | Issue 트래커(`Type × Status`, `TODO(#id)`로 연결) |
-| **구현 전 정렬** | Git 추적 제외(외부 또는 gitignore, 예: `.ofidd/`), 병합 후 은퇴 |
+| **구현 전 정렬** | Git 추적 제외(외부 또는 gitignore, 예: `.ofidd/prep/`), 검증 후 은퇴 |
 | **검증 증적** | PR 본문 및 Git 커밋 메시지 |
 
 *위 표는 기본 라우팅이며, 타입 없는 설정 주석·런북·`.env.example`·엄격한 `.json` 등의 예외를 포함한 전체 규칙은 [3단계 정보 퍼널](../skills/ofidd/references/three-tier-funnel.md)을 참고하세요.*
@@ -77,7 +77,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 별도의 명령어 없이 일상 언어로 에이전트에게 요청하세요:
 
-- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, `ofidd.json`, Issue/PR 템플릿, 선택적 라벨을 구성합니다.
+- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, `.ofidd/`, Issue/PR 템플릿, 선택적 라벨을 구성합니다.
   ```text
   Initialize ofidd in this repository.
   ```

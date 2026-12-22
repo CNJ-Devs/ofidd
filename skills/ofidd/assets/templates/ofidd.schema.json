@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OFIDD Project Configuration",
-  "description": "Tracked project configuration for an OFIDD-governed repository (ofidd.json).",
+  "description": "Tracked project configuration for an OFIDD-governed repository (.ofidd/config.json).",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "ref", "host", "templates"],
@@ -41,11 +41,6 @@
       "description": "Git hosting platform where this repository's Issues and Pull/Merge Requests live.",
       "enum": ["github", "gitlab"]
     },
-    "workspaceDir": {
-      "description": "Gitignored repo-relative directory for temporary pre-code alignment inputs and local tool artifacts.",
-      "$ref": "#/$defs/repoRelPath",
-      "default": ".ofidd"
-    },
     "templates": {
       "type": "object",
       "description": "Map of managed template paths to their rendered baseline SHA-256 digests for ref (never a customized file's digest), or null to opt out.",
@@ -70,36 +65,11 @@
         "enum": ["enabled", "declined"]
       }
     },
-    "extraRules": {
-      "type": "object",
-      "description": "Playbook-scoped concise inline rules or links to existing Tier-3 docs (never a global prompt parallel to the canonical agent entrypoint).",
-      "additionalProperties": false,
-      "properties": {
-        "init": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "upgrade": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "repair": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "write": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "driftGuard": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "driftAudit": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        }
-      }
+    "rulesFile": {
+      "type": "string",
+      "description": "Tracked entrypoint for repository-specific OFIDD governance rules (when omitted, .ofidd/rules.md is auto-discovered if present).",
+      "$ref": "#/$defs/repoRelPath",
+      "pattern": "[^/]\\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$"
     }
   }
 }
