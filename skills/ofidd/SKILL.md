@@ -25,7 +25,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-verification retirement.
 6. [Drift Rules](references/drift-rules.md) — Shared reading prerequisite and drift-check criteria for diff and full-repo reviews.
-7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, baseline digests, four-state setup lifecycle, and version upgrades.
+7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, repository governance rules, baseline digests, four-state setup lifecycle, and version upgrades.
 
 ## Playbooks
 

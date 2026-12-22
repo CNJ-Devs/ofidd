@@ -4,7 +4,7 @@ Recheck when: Adding, removing, or changing a shared drift-check category or pas
 
 # Drift Rules
 
-Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the same prerequisite and six checks. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference.
+Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the same prerequisite and six checks. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. When an active repository governance rules entrypoint exists per [Project Config & Sync](project-config.md), follow its extensions (including any linked tracked rule docs) and explicitly declared overrides, verify relative links, and flag broken or untracked links or undeclared contradictions against core rules as blocking.
 
 ## Prerequisite: Context-First Reading
 
@@ -37,4 +37,4 @@ When the scope includes PR descriptions, Issues, or commits landing on the defau
 
 ### 6. Single-Owner & Doc Headers
 
-Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, and a valid doc header on every standalone Tier-3 spec doc (excluding `README.md` and the canonical agent entrypoint).
+Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).

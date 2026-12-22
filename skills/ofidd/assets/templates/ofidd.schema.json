@@ -65,36 +65,11 @@
         "enum": ["enabled", "declined"]
       }
     },
-    "extraRules": {
-      "type": "object",
-      "description": "Playbook-scoped concise inline rules or links to existing Tier-3 docs (never a global prompt parallel to the canonical agent entrypoint).",
-      "additionalProperties": false,
-      "properties": {
-        "init": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "upgrade": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "repair": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "write": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "driftGuard": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        },
-        "driftAudit": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
-        }
-      }
+    "rulesFile": {
+      "type": "string",
+      "description": "Tracked entrypoint for repository-specific OFIDD governance rules (when omitted, .ofidd/rules.md is auto-discovered if present).",
+      "$ref": "#/$defs/repoRelPath",
+      "pattern": "[^/]\\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$"
     }
   }
 }

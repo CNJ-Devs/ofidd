@@ -213,7 +213,7 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   };
 }
 
-function resolveEffectiveConfig(mainConfig, localConfig) {
+function resolveEffectiveConfig(mainConfig, localConfig, rulesFile = null) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -234,7 +234,7 @@ function resolveEffectiveConfig(mainConfig, localConfig) {
     ref: mainConfig.ref,
     host: mainConfig.host,
     skills,
-    extraRules: isPlainObject(mainConfig.extraRules) ? mainConfig.extraRules : {},
+    rulesFile,
   };
 }
 
@@ -421,8 +421,16 @@ function detectCaseInsensitive(realRoot) {
   return res.status === 0 && res.stdout.trim().toLowerCase() === 'true';
 }
 
+function safeInspectExistingTarget(realRoot, relPath) {
+  try {
+    return inspectExistingTarget(realRoot, relPath);
+  } catch {
+    return { state: 'unreadable', symlinkPath: null };
+  }
+}
+
 function inspectConfigFile(realRoot, relPath, schema) {
-  const inspected = inspectExistingTarget(realRoot, relPath);
+  const inspected = safeInspectExistingTarget(realRoot, relPath);
   if (inspected.state === 'missing') {
     return { status: 'missing', path: relPath, valid: false, value: null, errors: [] };
   }
@@ -477,7 +485,7 @@ function inspectConfigFile(realRoot, relPath, schema) {
 }
 
 function inspectEntrypointFile(realRoot, entrypoint) {
-  const inspected = inspectExistingTarget(realRoot, entrypoint);
+  const inspected = safeInspectExistingTarget(realRoot, entrypoint);
   if (inspected.state === 'missing') {
     return { path: entrypoint, status: 'missing', hasPointer: false };
   }
@@ -511,7 +519,7 @@ function inspectEntrypointFile(realRoot, entrypoint) {
 
 function inspectOfiddGitignore(realRoot, { caseInsensitive = false } = {}) {
   const relPath = '.ofidd/.gitignore';
-  const inspected = inspectExistingTarget(realRoot, relPath);
+  const inspected = safeInspectExistingTarget(realRoot, relPath);
   if (inspected.state === 'missing') {
     return {
       status: 'missing_file',
@@ -645,7 +653,7 @@ function inspectOfiddGitignore(realRoot, { caseInsensitive = false } = {}) {
 
 function inspectRootGitignore(realRoot, { caseInsensitive = false } = {}) {
   const relPath = '.gitignore';
-  const inspected = inspectExistingTarget(realRoot, relPath);
+  const inspected = safeInspectExistingTarget(realRoot, relPath);
   if (inspected.state === 'missing') {
     return {
       status: 'absent',
@@ -701,6 +709,216 @@ function inspectRootGitignore(realRoot, { caseInsensitive = false } = {}) {
   };
 }
 
+function applyGitignoreRules(rules, subPath, isDir, ignored, caseInsensitive = false) {
+  let result = ignored;
+  for (const rule of rules) {
+    if (rule.dirOnly && !isDir) continue;
+    const re = caseInsensitive && !rule.regex.ignoreCase
+      ? new RegExp(rule.regex.source, 'i')
+      : rule.regex;
+    if (re.test(subPath)) {
+      result = !rule.negated;
+    }
+  }
+  return result;
+}
+
+function isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive = false } = {}) {
+  const normalized = relPath.replace(/^\/+|\/+$/g, '');
+  if (!normalized) return false;
+  const parts = normalized.split('/');
+  const normPath = caseInsensitive ? normalized.toLowerCase() : normalized;
+
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const ancestor = parts.slice(0, i + 1).join('/');
+    const ancestorNorm = caseInsensitive ? ancestor.toLowerCase() : ancestor;
+    let dirIgnored = false;
+    for (const level of levels) {
+      if (level.dir === '') {
+        dirIgnored = applyGitignoreRules(level.rules, ancestor, true, dirIgnored, caseInsensitive);
+      } else {
+        const levelPrefix = `${caseInsensitive ? level.dir.toLowerCase() : level.dir}/`;
+        if (ancestorNorm.startsWith(levelPrefix)) {
+          const subPath = ancestor.slice(level.dir.length + 1);
+          dirIgnored = applyGitignoreRules(level.rules, subPath, true, dirIgnored, caseInsensitive);
+        }
+      }
+    }
+    if (dirIgnored) return true;
+  }
+
+  let fileIgnored = false;
+  for (const level of levels) {
+    if (level.dir === '') {
+      fileIgnored = applyGitignoreRules(level.rules, normalized, false, fileIgnored, caseInsensitive);
+    } else {
+      const levelPrefix = `${caseInsensitive ? level.dir.toLowerCase() : level.dir}/`;
+      if (normPath.startsWith(levelPrefix)) {
+        const subPath = normalized.slice(level.dir.length + 1);
+        fileIgnored = applyGitignoreRules(level.rules, subPath, false, fileIgnored, caseInsensitive);
+      }
+    }
+  }
+  return fileIgnored;
+}
+
+function normalizeCollisionKey(relPath, caseInsensitive = CASE_FOLD) {
+  const normalized = relPath.replace(/^\/+|\/+$/g, '');
+  return caseInsensitive ? normalized.toLowerCase() : normalized;
+}
+
+function inspectGitEntry(realRoot) {
+  try {
+    const st = fs.lstatSync(path.join(realRoot, '.git'));
+    return st.isDirectory() || st.isFile() ? 'present' : 'unsafe';
+  } catch (err) {
+    return err && err.code === 'ENOENT' ? 'missing' : 'unsafe';
+  }
+}
+
+function checkGitIgnoreStatus(realRoot, relPath) {
+  const gitState = inspectGitEntry(realRoot);
+  if (gitState === 'missing') return 'no_git';
+  if (gitState === 'unsafe') return 'error';
+  const res = spawnSync('git', ['-C', realRoot, 'check-ignore', '-q', '--no-index', '--', `./${relPath}`], {
+    stdio: 'ignore',
+  });
+  if (!res.error && res.status === 0) return 'ignored';
+  if (!res.error && res.status === 1) return 'not_ignored';
+  return 'error';
+}
+
+function inspectRulesFile(
+  realRoot,
+  configuredRulesFile,
+  {
+    forbiddenPaths = new Set(),
+    rootGitignoreInfo = null,
+    ofiddGitignoreInfo = null,
+    caseInsensitive = false,
+  } = {},
+) {
+  const isConfigured = typeof configuredRulesFile === 'string';
+  const relPath = isConfigured ? configuredRulesFile : '.ofidd/rules.md';
+  const source = isConfigured ? 'config' : 'auto';
+  const forbiddenKeys = new Set([...forbiddenPaths].map(p => normalizeCollisionKey(p, caseInsensitive)));
+  const key = normalizeCollisionKey(relPath, caseInsensitive);
+  const ofiddDirKey = normalizeCollisionKey('.ofidd', caseInsensitive);
+  const prepKey = normalizeCollisionKey('.ofidd/prep', caseInsensitive);
+  const runtimeKey = normalizeCollisionKey('.ofidd/runtime', caseInsensitive);
+  const isReservedOfiddLocal =
+    key.startsWith(`${ofiddDirKey}/`) &&
+    relPath.split('/').slice(1).some(seg => seg.toLowerCase().includes('.local.'));
+  const collides =
+    forbiddenKeys.has(key) ||
+    isReservedOfiddLocal ||
+    key === prepKey ||
+    key.startsWith(`${prepKey}/`) ||
+    key === runtimeKey ||
+    key.startsWith(`${runtimeKey}/`);
+
+  if (collides) {
+    return { path: relPath, source, status: 'unsafe', targetState: 'collision', symlinkPath: null };
+  }
+
+  const inspected = safeInspectExistingTarget(realRoot, relPath);
+  if (inspected.state === 'missing') {
+    return isConfigured
+      ? { path: configuredRulesFile, source: 'config', status: 'missing' }
+      : { path: null, source: 'none', status: 'none' };
+  }
+  if (inspected.state !== 'file') {
+    return {
+      path: relPath,
+      source,
+      status: 'unsafe',
+      targetState: inspected.state,
+      symlinkPath: inspected.symlinkPath ?? null,
+    };
+  }
+  if (rootGitignoreInfo && rootGitignoreInfo.status === 'unsafe') {
+    return {
+      path: relPath,
+      source,
+      status: 'unsafe',
+      targetState: rootGitignoreInfo.targetState ?? 'unreadable',
+      symlinkPath: rootGitignoreInfo.symlinkPath ?? null,
+    };
+  }
+
+  const levels = [{ dir: '', rules: rootGitignoreInfo ? rootGitignoreInfo.rules : [] }];
+  const parts = relPath.split('/');
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const ancestorDir = parts.slice(0, i + 1).join('/');
+    if (normalizeCollisionKey(ancestorDir, caseInsensitive) === ofiddDirKey && ofiddGitignoreInfo) {
+      if (ofiddGitignoreInfo.status === 'unsafe') {
+        return {
+          path: relPath,
+          source,
+          status: 'unsafe',
+          targetState: ofiddGitignoreInfo.targetState ?? 'unreadable',
+          symlinkPath: ofiddGitignoreInfo.symlinkPath ?? null,
+        };
+      }
+      if (ofiddGitignoreInfo.status !== 'missing_file') {
+        levels.push({ dir: ancestorDir, rules: ofiddGitignoreInfo.rules });
+      }
+      continue;
+    }
+
+    const nestedGitignoreRel = `${ancestorDir}/.gitignore`;
+    const nestedGitignore = safeInspectExistingTarget(realRoot, nestedGitignoreRel);
+    if (nestedGitignore.state === 'missing') continue;
+    if (nestedGitignore.state !== 'file') {
+      return {
+        path: relPath,
+        source,
+        status: 'unsafe',
+        targetState: nestedGitignore.state,
+        symlinkPath: nestedGitignore.symlinkPath ?? null,
+      };
+    }
+    let nestedContent;
+    try {
+      nestedContent = readFileNoFollowVerified(realRoot, nestedGitignoreRel);
+    } catch {
+      return { path: relPath, source, status: 'unsafe', targetState: 'unreadable', symlinkPath: null };
+    }
+    let nestedRules;
+    try {
+      nestedRules = parseGitignoreRules(nestedContent, { caseInsensitive });
+    } catch (err) {
+      return {
+        path: relPath,
+        source,
+        status: 'unsafe',
+        targetState: err && err.code === 'UNSUPPORTED_GITIGNORE_SYNTAX' ? 'unsupported_syntax' : 'unreadable',
+        symlinkPath: null,
+      };
+    }
+    levels.push({ dir: ancestorDir, rules: nestedRules });
+  }
+
+  if (isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive })) {
+    return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
+  }
+
+  const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath);
+  if (gitIgnoreStatus === 'ignored') {
+    return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
+  }
+  if (gitIgnoreStatus === 'error') {
+    return { path: relPath, source, status: 'unsafe', targetState: 'git_error', symlinkPath: null };
+  }
+
+  try {
+    readFileNoFollowVerified(realRoot, relPath);
+  } catch {
+    return { path: relPath, source, status: 'unsafe', targetState: 'unreadable', symlinkPath: null };
+  }
+  return { path: relPath, source, status: 'ok' };
+}
+
 function detectPriorEvidence(realRoot, localConfigInfo, entrypointInfo, ofiddGitignoreInfo, templatesDir) {
   const evidence = [];
   if (localConfigInfo.status !== 'missing') {
@@ -715,7 +933,7 @@ function detectPriorEvidence(realRoot, localConfigInfo, entrypointInfo, ofiddGit
   for (const host of VALID_HOSTS) {
     const manifest = buildManifest(host, templatesDir);
     for (const [relPath, expectedDigest] of Object.entries(manifest.templates)) {
-      const inspected = inspectExistingTarget(realRoot, relPath);
+      const inspected = safeInspectExistingTarget(realRoot, relPath);
       if (inspected.state !== 'file') continue;
       let content;
       try {
@@ -761,10 +979,13 @@ export function inspectSetup(
   const caseInsensitive = detectCaseInsensitive(realRoot);
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
   const localInfo = inspectConfigFile(realRoot, '.ofidd/config.local.json', localSchema);
-  const entrypointInfo = inspectEntrypointFile(realRoot, entrypoint);
+  const entrypointInfo =
+    normalizeCollisionKey(entrypoint, caseInsensitive) === normalizeCollisionKey('.ofidd/rules.md', caseInsensitive)
+      ? { path: entrypoint, status: 'unsafe', targetState: 'collision', symlinkPath: null, hasPointer: false }
+      : inspectEntrypointFile(realRoot, entrypoint);
 
   const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null)
+    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null, null)
     : null;
   const ofiddGitignoreInfo = inspectOfiddGitignore(realRoot, { caseInsensitive });
   const rootGitignoreInfo = inspectRootGitignore(realRoot, { caseInsensitive });
@@ -786,8 +1007,21 @@ export function inspectSetup(
     ...(rootGitignoreInfo.symlinkPath ? { symlinkPath: rootGitignoreInfo.symlinkPath } : {}),
     ignoresOfiddTracked: rootGitignoreInfo.ignoresOfiddTracked,
   };
+  const forbiddenRulesPaths = new Set([
+    '.ofidd/config.json',
+    '.ofidd/config.local.json',
+    '.ofidd/.gitignore',
+    '.gitignore',
+    entrypoint,
+  ]);
 
   if (mainInfo.status === 'missing') {
+    const rulesFileInfo = inspectRulesFile(realRoot, null, {
+      forbiddenPaths: forbiddenRulesPaths,
+      rootGitignoreInfo,
+      ofiddGitignoreInfo,
+      caseInsensitive,
+    });
     const reasons = new Set();
     if (localInfo.status === 'unsafe') reasons.add('unsafe_local_config');
     if (localInfo.status === 'invalid_json') reasons.add('invalid_local_json');
@@ -795,6 +1029,7 @@ export function inspectSetup(
     if (entrypointInfo.status === 'unsafe') reasons.add('unsafe_entrypoint');
     if (ofiddGitignoreInfo.status === 'unsafe') reasons.add('unsafe_ofidd_gitignore');
     if (rootGitignoreInfo.status === 'unsafe') reasons.add('unsafe_root_gitignore');
+    if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
 
     const priorEvidence = detectPriorEvidence(
       realRoot,
@@ -832,6 +1067,7 @@ export function inspectSetup(
         entrypoint: entrypointInfo,
         gitignore: publicOfiddGitignore,
         rootGitignore: publicRootGitignore,
+        rulesFile: rulesFileInfo,
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
@@ -852,6 +1088,7 @@ export function inspectSetup(
       entrypoint: entrypointInfo,
       gitignore: publicOfiddGitignore,
       rootGitignore: publicRootGitignore,
+      rulesFile: rulesFileInfo,
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
@@ -892,12 +1129,13 @@ export function inspectSetup(
     const mainCfg = mainInfo.value;
     const sortedPaths = Object.keys(mainCfg.templates).sort();
     for (const relPath of sortedPaths) {
+      forbiddenRulesPaths.add(relPath);
       const expectedDigest = mainCfg.templates[relPath];
       if (expectedDigest === null) {
         templatesReport[relPath] = { status: 'opted_out', baselineDigest: null, diskDigest: null };
         continue;
       }
-      const inspected = inspectExistingTarget(realRoot, relPath);
+      const inspected = safeInspectExistingTarget(realRoot, relPath);
       if (inspected.state === 'missing') {
         reasons.add('missing_managed_template');
         templatesReport[relPath] = { status: 'missing', baselineDigest: expectedDigest, diskDigest: null };
@@ -937,6 +1175,7 @@ export function inspectSetup(
       recordedManifestVerified = true;
       const recordedManifest = buildManifest(mainCfg.host, recordedTemplatesDir ?? templatesDir);
       for (const expectedPath of Object.keys(recordedManifest.templates).sort()) {
+        forbiddenRulesPaths.add(expectedPath);
         if (!Object.hasOwn(mainCfg.templates, expectedPath)) {
           missingTemplateKeys.push(expectedPath);
         }
@@ -953,7 +1192,8 @@ export function inspectSetup(
       const continuing = [];
       for (const [relPath, targetDigest] of Object.entries(targetManifest.templates)) {
         if (!Object.hasOwn(mainCfg.templates, relPath)) {
-          const inspected = inspectExistingTarget(realRoot, relPath);
+          forbiddenRulesPaths.add(relPath);
+          const inspected = safeInspectExistingTarget(realRoot, relPath);
           let diskStatus;
           if (inspected.state === 'missing') {
             diskStatus = 'missing';
@@ -974,7 +1214,7 @@ export function inspectSetup(
       }
       for (const relPath of sortedPaths) {
         if (!Object.hasOwn(targetManifest.templates, relPath)) {
-          const inspected = inspectExistingTarget(realRoot, relPath);
+          const inspected = safeInspectExistingTarget(realRoot, relPath);
           const diskStatus =
             inspected.state === 'missing'
               ? 'missing'
@@ -988,6 +1228,20 @@ export function inspectSetup(
       }
       targetDiff = { added, obsolete, continuing };
     }
+  }
+
+  const configuredRulesFile =
+    mainInfo.valid && typeof mainInfo.value.rulesFile === 'string' ? mainInfo.value.rulesFile : null;
+  const rulesFileInfo = inspectRulesFile(realRoot, configuredRulesFile, {
+    forbiddenPaths: forbiddenRulesPaths,
+    rootGitignoreInfo,
+    ofiddGitignoreInfo,
+    caseInsensitive,
+  });
+  if (rulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
+  else if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
+  if (effective) {
+    effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
   }
 
   const reasonList = [...reasons];
@@ -1018,6 +1272,7 @@ export function inspectSetup(
     entrypoint: entrypointInfo,
     gitignore: publicOfiddGitignore,
     rootGitignore: publicRootGitignore,
+    rulesFile: rulesFileInfo,
     templates: templatesReport,
     recordedManifestVerified,
     missingTemplateKeys,

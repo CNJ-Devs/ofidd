@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-pr` — OFIDD PR/MR Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/drift-rules.md`, `references/pre-code-alignment.md`, `references/project-config.md`, `playbooks/drift-guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical drift rules or template schemas here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/drift-rules.md`, `references/pre-code-alignment.md`, `references/project-config.md` (applying any active repository governance rules), `playbooks/drift-guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical drift rules or template schemas here.
 
 ## Workflow
 
