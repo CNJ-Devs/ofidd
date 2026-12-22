@@ -66,8 +66,10 @@
       }
     },
     "rulesFile": {
-      "description": "Tracked repo-relative Markdown file containing repository-specific IDD governance customizations, extensions, or explicit overrides (when omitted, a repository root ofidd.rules.md is auto-discovered if present).",
-      "$ref": "#/$defs/repoRelPath"
+      "type": "string",
+      "description": "Tracked entrypoint for repository-specific OFIDD governance rules (when omitted, .ofidd/rules.md is auto-discovered if present).",
+      "$ref": "#/$defs/repoRelPath",
+      "pattern": "[^/]\\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$"
     }
   }
 }

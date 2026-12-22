@@ -4,7 +4,7 @@ Recheck when: Adding, removing, or changing a shared drift-check category or pas
 
 # Drift Rules
 
-Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the same prerequisite and six checks. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. When an active repository governance rules file exists per [Project Config & Sync](project-config.md), apply its scoped extensions and explicitly declared overrides (without raising false blocks), verify its relative links, and flag broken relative links or undeclared contradictions against core rules as blocking.
+Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the same prerequisite and six checks. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. When an active repository governance rules entrypoint exists per [Project Config & Sync](project-config.md), follow its extensions (including any linked tracked rule docs) and explicitly declared overrides, verify relative links, and flag broken or untracked links or undeclared contradictions against core rules as blocking.
 
 ## Prerequisite: Context-First Reading
 

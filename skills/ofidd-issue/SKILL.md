@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-issue` — OFIDD Issue Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/issue-governance.md`, `references/code-anchors.md`, `references/evidence-trail.md`, `assets/templates/labels.yml`, and `assets/templates/issue-templates/`. Do not invent or restate parallel schemas here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/issue-governance.md`, `references/code-anchors.md`, `references/evidence-trail.md`, `references/project-config.md` (applying any active repository governance rules), `assets/templates/labels.yml`, and `assets/templates/issue-templates/`. Do not invent or restate parallel schemas here.
 
 ## Workflow
 
