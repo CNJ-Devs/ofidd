@@ -1186,13 +1186,68 @@ jobs:
               cwd=root,
           )
           mds = sorted(
-              p for p in (root / rel for rel in raw_mds.decode("utf-8").split("\0") if rel)
-              if p.is_file()
+              p.resolve()
+              for p in (root / rel for rel in raw_mds.decode("utf-8").split("\0") if rel)
+              if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root)
           )
-          fence_line_re = re.compile(r"^[ \t]*`{3,}", re.M)
-          fence_block_re = re.compile(r"^[ \t]*(`{3,})[^\n]*\n(?:.*?\n)?[ \t]*\1[ \t]*$", re.M | re.S)
+          raw_tracked = subprocess.check_output(
+              ["git", "ls-files", "-z", "--cached"],
+              cwd=root,
+          )
+          tracked_files = {
+              p.resolve()
+              for p in (root / rel for rel in raw_tracked.decode("utf-8").split("\0") if rel)
+              if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root) and ".git" not in p.relative_to(root).parts
+          }
+          ofidd_dir_raw = root / ".ofidd"
+          rules_file_raw = ofidd_dir_raw / "rules.md"
+          if (
+              ofidd_dir_raw.is_symlink()
+              or not ofidd_dir_raw.is_dir()
+              or rules_file_raw.is_symlink()
+              or not rules_file_raw.is_file()
+          ):
+              sys.exit("Missing or unsafe repository rules entrypoint: .ofidd/rules.md")
+          rules_file = rules_file_raw.resolve()
+          if not rules_file.is_relative_to(root) or rules_file != root / ".ofidd" / "rules.md" or rules_file not in mds:
+              sys.exit("Repository rules entrypoint .ofidd/rules.md was not included as a safe tracked Markdown file")
+          fence_open_re = re.compile(r"^((?:[ \t]*>[ \t]?)*)[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$")
           md_link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+          md_refdef_re = re.compile(
+              r"^(?:[ \t]*>[ \t]?)*[ \t]{0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?\[(?!\^)[^\[\]\n]+(?:\n(?:[ \t]*>[ \t]?)*[ \t]*[^\[\]\n]+)*\]:[ \t]*(?:\n(?:[ \t]*>[ \t]?)*[ \t]*)?(?:<([^>\n]+)>|([^\s]+))",
+              re.M,
+          )
           html_ref_re = re.compile(r"""(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')""")
+
+          def strip_fenced_blocks(txt):
+              prose_lines = []
+              active = None
+              for line in txt.splitlines():
+                  if active is not None:
+                      bq_depth, fence_char, fence_len = active
+                      if bq_depth > 0:
+                          m_bq = re.match(rf"^(?:[ \t]*>[ \t]?){{{bq_depth}}}(.*)$", line)
+                          if not m_bq:
+                              active = None
+                          else:
+                              if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", m_bq.group(1)):
+                                  active = None
+                              continue
+                      else:
+                          if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", line):
+                              active = None
+                          continue
+                  m_open = fence_open_re.match(line)
+                  if m_open:
+                      prefix, fence, info = m_open.groups()
+                      fence_char = fence[0]
+                      if fence_char == "`" and "`" in info:
+                          prose_lines.append(line)
+                          continue
+                      active = (prefix.count(">"), fence_char, len(fence))
+                      continue
+                  prose_lines.append(line)
+              return "\n".join(prose_lines), active is not None
 
           skills_dir = root / "skills"
           core_tpl_dir = skills_dir / "ofidd/assets/templates"
@@ -1202,10 +1257,14 @@ jobs:
           dag_violations = []
           for md in mds:
               txt = md.read_text(encoding="utf-8")
-              if len(fence_line_re.findall(txt)) % 2 != 0:
+              prose, has_unbalanced = strip_fenced_blocks(txt)
+              if has_unbalanced:
                   unbalanced.append(str(md.relative_to(root)))
-              prose = fence_block_re.sub("", txt)
               candidates = [m.group(1).split()[0].strip("<>") for m in md_link_re.finditer(prose) if m.group(1).strip()]
+              for m in md_refdef_re.finditer(prose):
+                  val = (m.group(1) or m.group(2) or "").strip()
+                  if val:
+                      candidates.append(val)
               for m in html_ref_re.finditer(prose):
                   val = (m.group(1) or m.group(2) or "").strip()
                   if val:
@@ -1215,7 +1274,10 @@ jobs:
                   if not target or target.startswith(("http://", "https://", "mailto:", "data:")):
                       continue
                   resolved = (md.parent / target).resolve()
-                  if not (resolved.is_relative_to(root) and resolved.exists()):
+                  if md == rules_file:
+                      if resolved not in tracked_files:
+                          broken.append((str(md.relative_to(root)), raw))
+                  elif not (resolved.is_relative_to(root) and resolved.exists()):
                       broken.append((str(md.relative_to(root)), raw))
                   elif md.is_relative_to(skills_dir):
                       own_skill = skills_dir / md.relative_to(skills_dir).parts[0]
