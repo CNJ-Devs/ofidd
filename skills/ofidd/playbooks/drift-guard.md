@@ -12,7 +12,6 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
 
 3. **Output Verdict**
    - Return `CHANGES REQUESTED` if any finding has severity `block`; otherwise return `PASS`. Use `block` for rule violations and `warn` for non-blocking observations, and report any `UNVERIFIED (offline)` remote Issue checks explicitly.
-   - Whenever **Rule Consistency** evaluates modified normative docs, explicitly declare the cross-file coverage scope in the verdict output (e.g., `Cross-file consistency coverage: link-closure only (N linked docs inspected)`) so coverage boundaries remain explicit rather than silent.
    - Omit non-issues and list only concrete, actionable findings in one table:
 
    ```markdown

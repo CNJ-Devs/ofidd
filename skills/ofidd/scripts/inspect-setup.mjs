@@ -1071,6 +1071,7 @@ export function inspectSetup(
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
+        missingTemplates: [],
         targetDiff: null,
       };
     }
@@ -1092,6 +1093,7 @@ export function inspectSetup(
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
+      missingTemplates: [],
       targetDiff: null,
     };
   }
@@ -1123,6 +1125,7 @@ export function inspectSetup(
   const templatesReport = Object.create(null);
   let recordedManifestVerified = false;
   const missingTemplateKeys = [];
+  const missingTemplates = [];
   let targetDiff = null;
 
   if (mainInfo.valid) {
@@ -1178,6 +1181,32 @@ export function inspectSetup(
         forbiddenRulesPaths.add(expectedPath);
         if (!Object.hasOwn(mainCfg.templates, expectedPath)) {
           missingTemplateKeys.push(expectedPath);
+          const baselineDigest = recordedManifest.templates[expectedPath];
+          const inspected = safeInspectExistingTarget(realRoot, expectedPath);
+          let diskStatus;
+          let extra = {};
+          if (inspected.state === 'missing') {
+            diskStatus = 'missing';
+          } else if (inspected.state !== 'file') {
+            diskStatus = 'unsafe';
+            reasons.add('unsafe_managed_template');
+            extra = { targetState: inspected.state, symlinkPath: inspected.symlinkPath ?? null };
+          } else {
+            try {
+              const diskDigest = computeNormalizedSha256(readFileNoFollowVerified(realRoot, expectedPath));
+              diskStatus = diskDigest === baselineDigest ? 'equal' : 'conflict';
+            } catch {
+              diskStatus = 'unsafe';
+              reasons.add('unsafe_managed_template');
+              extra = { targetState: 'unreadable', symlinkPath: null };
+            }
+          }
+          missingTemplates.push({
+            path: expectedPath,
+            baselineDigest,
+            diskStatus,
+            ...extra,
+          });
         }
       }
       if (missingTemplateKeys.length > 0) {
@@ -1187,11 +1216,13 @@ export function inspectSetup(
 
     if (targetRef !== undefined && targetRef !== mainCfg.ref) {
       const targetManifest = buildManifest(mainCfg.host, templatesDir);
+      const recordedPathSet = new Set([...sortedPaths, ...missingTemplateKeys]);
+      const allRecordedPaths = [...recordedPathSet].sort();
       const added = [];
       const obsolete = [];
       const continuing = [];
       for (const [relPath, targetDigest] of Object.entries(targetManifest.templates)) {
-        if (!Object.hasOwn(mainCfg.templates, relPath)) {
+        if (!recordedPathSet.has(relPath)) {
           forbiddenRulesPaths.add(relPath);
           const inspected = safeInspectExistingTarget(realRoot, relPath);
           let diskStatus;
@@ -1212,7 +1243,7 @@ export function inspectSetup(
           continuing.push({ path: relPath, targetDigest });
         }
       }
-      for (const relPath of sortedPaths) {
+      for (const relPath of allRecordedPaths) {
         if (!Object.hasOwn(targetManifest.templates, relPath)) {
           const inspected = safeInspectExistingTarget(realRoot, relPath);
           const diskStatus =
@@ -1276,6 +1307,7 @@ export function inspectSetup(
     templates: templatesReport,
     recordedManifestVerified,
     missingTemplateKeys,
+    missingTemplates,
     targetDiff,
   };
 }

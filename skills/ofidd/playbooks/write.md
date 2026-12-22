@@ -15,7 +15,7 @@ Load [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Info
    - Follow [Live Code Anchors](../references/code-anchors.md) when adding or updating `@review-note` or `TODO(#id)` / `FIXME(#id)` markers.
 
 4. **Sync Docs & Anchors in the Same Diff**
-   - Whenever you change behavior, flags, schemas, env contracts, or tracked rules/workflows, or delete symbols, update or remove every affected Tier-2 inline comment, `@review-note`, Tier-3 doc, and sibling/linked rule in the same diff without introducing contradictions (respecting the `TEST-LOCKED` exemption).
+   - Whenever you change behavior, flags, schemas, env contracts, or tracked normative docs/rules, or delete symbols, update or remove every affected Tier-2 inline comment, `@review-note`, Tier-3 doc, and linked rule in the same diff without introducing contradictions (respecting the `TEST-LOCKED` exemption).
 
 5. **Route Out-of-Scope Discoveries to Issues**
    - If you spot an unrelated bug or improvement mid-task, run the Pre-Issue Admission Gates in [Issue Governance](../references/issue-governance.md) and file a separate `Type × Status` Issue meeting its filing bar and template requirements (use or offer the optional `ofidd-issue` skill if installed).
