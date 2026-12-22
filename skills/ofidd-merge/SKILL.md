@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-merge` — OFIDD Merge Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/project-config.md` (applying any active repository governance rules), and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/project-config.md` (applying any active repository governance rules), `references/pre-code-alignment.md`, and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
 
 ## Workflow
 

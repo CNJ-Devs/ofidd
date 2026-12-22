@@ -256,6 +256,7 @@ jobs:
             assert.equal(r01.rootGitignore.status, "absent");
             assert.equal(r01.gitignore.status, "missing_file");
             assert.deepEqual(r01.rulesFile, { path: null, source: "none", status: "none" });
+            assert.deepEqual(r01.missingTemplates, []);
 
             // 2. Unrelated AGENTS.md + unrelated PR template (+ conflicting root .gitignore) -> uninitialized, exposing rootGitignore
             const s02 = makeCase("s02-unrelated");
@@ -524,7 +525,7 @@ jobs:
             assert.equal(r14h.state, "broken");
             assert.ok(r14h.reasons.includes("unsafe_root_gitignore"));
 
-            // 15. Incomplete templates map when recordedRef === targetRef -> broken
+            // 15. Incomplete templates map when recordedRef === targetRef -> broken + missingTemplates
             const s15 = seedIntact("s15-incomplete-map", "github");
             const cfg15 = JSON.parse(fs.readFileSync(path.join(s15.dir, ".ofidd/config.json"), "utf8"));
             delete cfg15.templates[".github/ISSUE_TEMPLATE/bug.yml"];
@@ -532,6 +533,93 @@ jobs:
             const r15 = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
             assert.equal(r15.state, "broken");
             assert.ok(r15.reasons.includes("incomplete_templates_map"));
+            assert.equal(r15.missingTemplates.length, 1);
+            assert.equal(r15.missingTemplates[0].path, ".github/ISSUE_TEMPLATE/bug.yml");
+            assert.equal(r15.missingTemplates[0].diskStatus, "equal");
+            writeText(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml", "name: Customized\n");
+            const r15Conflict = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Conflict.missingTemplates[0].diskStatus, "conflict");
+            fs.unlinkSync(path.join(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml"));
+            const r15Missing = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Missing.missingTemplates[0].diskStatus, "missing");
+            fs.symlinkSync(secretFile, path.join(s15.dir, ".github/ISSUE_TEMPLATE/bug.yml"));
+            const r15Unsafe = inspectSetup(s15.dir, { targetRef: "v0.1.0" });
+            assert.equal(r15Unsafe.state, "broken");
+            assert.ok(r15Unsafe.reasons.includes("unsafe_managed_template"));
+            assert.equal(r15Unsafe.missingTemplates[0].diskStatus, "unsafe");
+            assert.equal(r15Unsafe.missingTemplates[0].targetState, "symlink");
+            assert.equal(r15Unsafe.missingTemplates[0].symlinkPath, ".github/ISSUE_TEMPLATE/bug.yml");
+
+            // 15b. Cross-ref incomplete templates map classifies omitted recorded keys into continuing/obsolete (never added)
+            const v1Tpl15b = makeCase("tpl-v1-15b");
+            fs.cpSync("skills/ofidd/assets/templates", v1Tpl15b, { recursive: true });
+            writeText(v1Tpl15b, "issue-templates/release.json", JSON.stringify({
+              id: "release",
+              name: "Release",
+              description: "Release tracking",
+              titlePrefix: "[Release]: ",
+              labels: ["type:feature", "status:triage"],
+              fields: [{ id: "summary", type: "textarea", label: "Summary", description: "Notes", required: true }],
+            }));
+            const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+            for (const [host15b, bugPath15b, releasePath15b] of [
+              ["github", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/release.yml"],
+              ["gitlab", ".gitlab/issue_templates/Bug.md", ".gitlab/issue_templates/Release.md"],
+            ]) {
+              const s15b = makeCase(`s15b-cross-ref-${host15b}`);
+              const rendered15b = writeTemplates(host15b, s15b, { templatesDir: v1Tpl15b });
+              writeText(s15b, "AGENTS.md", "# Rules\nFollow OFIDD.\n");
+              writeText(s15b, ".ofidd/.gitignore", CANONICAL_OFIDD_GITIGNORE);
+              const cfg15b = { version: 1, ref: "v0.1.0", host: host15b, templates: { ...rendered15b.templates } };
+              delete cfg15b.templates[bugPath15b];
+              delete cfg15b.templates[releasePath15b];
+              writeText(s15b, ".ofidd/config.json", JSON.stringify(cfg15b, null, 2));
+
+              const r15bEqual = inspectSetup(s15b, { targetRef: "v0.2.0", recordedTemplatesDir: v1Tpl15b });
+              assert.equal(r15bEqual.state, "broken");
+              assert.ok(r15bEqual.reasons.includes("incomplete_templates_map"));
+              assert.deepEqual(
+                r15bEqual.missingTemplates.map(m => [m.path, m.diskStatus]).sort((a, b) => cmpStr(a[0], b[0])),
+                [[bugPath15b, "equal"], [releasePath15b, "equal"]].sort((a, b) => cmpStr(a[0], b[0])),
+              );
+              assert.deepEqual(r15bEqual.targetDiff.added, []);
+              assert.ok(r15bEqual.targetDiff.continuing.some(c => c.path === bugPath15b));
+              assert.deepEqual(r15bEqual.targetDiff.obsolete, [{ path: releasePath15b, diskStatus: "file" }]);
+
+              writeText(s15b, bugPath15b, "Customized continuing\n");
+              writeText(s15b, releasePath15b, "Customized obsolete\n");
+              const r15bConflict = inspectSetup(s15b, { targetRef: "v0.2.0", recordedTemplatesDir: v1Tpl15b });
+              assert.deepEqual(
+                r15bConflict.missingTemplates.map(m => [m.path, m.diskStatus]).sort((a, b) => cmpStr(a[0], b[0])),
+                [[bugPath15b, "conflict"], [releasePath15b, "conflict"]].sort((a, b) => cmpStr(a[0], b[0])),
+              );
+              assert.deepEqual(r15bConflict.targetDiff.added, []);
+              assert.ok(r15bConflict.targetDiff.continuing.some(c => c.path === bugPath15b));
+              assert.deepEqual(r15bConflict.targetDiff.obsolete, [{ path: releasePath15b, diskStatus: "file" }]);
+
+              fs.unlinkSync(path.join(s15b, bugPath15b));
+              fs.unlinkSync(path.join(s15b, releasePath15b));
+              const r15bMissing = inspectSetup(s15b, { targetRef: "v0.2.0", recordedTemplatesDir: v1Tpl15b });
+              assert.deepEqual(
+                r15bMissing.missingTemplates.map(m => [m.path, m.diskStatus]).sort((a, b) => cmpStr(a[0], b[0])),
+                [[bugPath15b, "missing"], [releasePath15b, "missing"]].sort((a, b) => cmpStr(a[0], b[0])),
+              );
+              assert.deepEqual(r15bMissing.targetDiff.obsolete, [{ path: releasePath15b, diskStatus: "missing" }]);
+
+              fs.symlinkSync(secretFile, path.join(s15b, bugPath15b));
+              fs.symlinkSync(secretFile, path.join(s15b, releasePath15b));
+              const r15bUnsafe = inspectSetup(s15b, { targetRef: "v0.2.0", recordedTemplatesDir: v1Tpl15b });
+              assert.ok(r15bUnsafe.reasons.includes("unsafe_managed_template"));
+              assert.deepEqual(
+                r15bUnsafe.missingTemplates.map(m => [m.path, m.diskStatus, m.targetState, m.symlinkPath]).sort((a, b) => cmpStr(a[0], b[0])),
+                [
+                  [bugPath15b, "unsafe", "symlink", bugPath15b],
+                  [releasePath15b, "unsafe", "symlink", releasePath15b],
+                ].sort((a, b) => cmpStr(a[0], b[0])),
+              );
+              assert.deepEqual(r15bUnsafe.targetDiff.added, []);
+              assert.deepEqual(r15bUnsafe.targetDiff.obsolete, [{ path: releasePath15b, diskStatus: "symlink" }]);
+            }
 
             // 16. Prior OFIDD setup missing .ofidd/config.json -> broken + missing_ofidd_config
             const s16a = makeCase("s16-prior-ptr");
@@ -541,6 +629,7 @@ jobs:
             assert.ok(r16a.reasons.includes("missing_ofidd_config"));
             assert.ok(r16a.priorEvidence.length > 0);
             assert.deepEqual(r16a.rulesFile, { path: null, source: "none", status: "none" });
+            assert.deepEqual(r16a.missingTemplates, []);
             const s16b = makeCase("s16-prior-tpl");
             writeTemplates("github", s16b);
             const r16b = inspectSetup(s16b, { targetRef: "v0.1.0" });

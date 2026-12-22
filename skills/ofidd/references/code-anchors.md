@@ -4,7 +4,7 @@ Recheck when: Changing structured marker syntax, premise-expiration safety rules
 
 # Live Code Anchors
 
-Unstructured comments rot silently because nobody knows whether a workaround is still required or whether a `TODO` still matters. IDD permits only two structured anchor forms in source and config files.
+Unstructured workaround and deferral comments rot silently because nobody knows whether a workaround is still required or whether a `TODO` still matters. Alongside ordinary Tier-2 inline comments ([Three-Tier Information Funnel](three-tier-funnel.md)), IDD permits only two structured anchor forms in source and config files.
 
 ## 1. `@review-note` — Verifiable Invariant Assertions
 
@@ -54,7 +54,7 @@ When inspecting a `TODO(#id)` / `FIXME(#id)` during a diff check or repository a
 | **Open** (`OPEN`) | Work is legitimately still pending | **Keep** as a valid temporary peg. Verify the cited condition still matches reality. |
 | **Completed** (`CLOSED`) | Issue claims the fix/work landed | **Inspect current code**: if truly resolved, **delete** the stale anchor; if the defect/gap still exists in code, **reopen** the Issue with fresh evidence (or file a new Issue and update `#id`). |
 | **Not Planned / Won't Fix** (`CLOSED`) | Team intentionally chose not to change behavior | If the code comment marks a permanent intentional boundary, **convert** it to `@review-note <SEMANTIC-TAG> [ref:#id]: <verifiable premise>`; otherwise **delete** it. |
-| **Ghost / Missing ID** | Issue does not exist or cannot be resolved | Block during diff checks; in repository audits, either file and link a real Issue or delete the marker. |
+| **Ghost / Missing ID** | Issue does not exist on a reachable tracker or the ID reference is malformed | Block during diff checks; in repository audits, either file and link a real Issue or delete the marker. *(When the tracker is unreachable or lacks credentials, follow [Offline / No-API Degradation](#offline--no-api-degradation) instead of blocking as a ghost ID.)* |
 
 If the host provides no closure `stateReason` (e.g., when GitLab Free shows only `opened` or `closed`), inspect closing comments, labels (e.g., `status:parked`), or linked merged PRs/MRs to distinguish **Completed** from **Not Planned / Won't Fix**. Never infer the reason from `closed` alone.
 
