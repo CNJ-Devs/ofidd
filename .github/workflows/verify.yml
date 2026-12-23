@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -13,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -22,6 +25,9 @@ jobs:
         run: |
           node --check skills/ofidd/scripts/render-templates.mjs
           node --check skills/ofidd/scripts/inspect-setup.mjs
+          node --check skills/ofidd/scripts/run-rollback-check.mjs
+          node --check skills/ofidd/assets/templates/rollback-check.mjs
+          node --check .ofidd/scripts/rollback-check.mjs
           node skills/ofidd/scripts/render-templates.mjs --host github --check .
           node -e '
             const fs = require("node:fs");
@@ -62,6 +68,7 @@ jobs:
           import path from "node:path";
           import { createRequire } from "node:module";
           import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from "./skills/ofidd/scripts/inspect-setup.mjs";
+          import { runRollbackCheck } from "./skills/ofidd/scripts/run-rollback-check.mjs";
           import { writeTemplates } from "./skills/ofidd/scripts/render-templates.mjs";
 
           const require = createRequire(path.join(process.env.TMP_AJV, "index.js"));
@@ -151,6 +158,17 @@ jobs:
             true,
             "single-char path fixture"
           );
+          const defaultCheck = ".ofidd/scripts/rollback-check.mjs";
+          for (const rollbackCheckScript of [defaultCheck, "CHECK.mjs", "nested/path/check.mjs"]) {
+            assertSchemaParity(validateMain, mainSchema, { ...liveConfig, rollbackCheckScript }, true, rollbackCheckScript);
+          }
+          for (const rollbackCheckScript of [
+            "CHECK.MJS", "nested/path/check.mJs",
+            null, "check.js", ".mjs", "dir/.mjs", "/check.mjs", "../check.mjs", ".git/check.mjs",
+            "a//check.mjs", "a\\check.mjs", "C:/check.mjs", "bad\u0000name.mjs",
+          ]) {
+            assertSchemaParity(validateMain, mainSchema, { ...liveConfig, rollbackCheckScript }, false, JSON.stringify(rollbackCheckScript));
+          }
           for (const badPath of [
             "/abs", "../outside", "a/../b", "a/..", ".", "a/.",
             ".git", ".git.", ".GIT/config", ".ofidd/", "a//b", "a\\b", " ",
@@ -207,6 +225,8 @@ jobs:
             { templates: { ".github/pull_request_template.md": null } },
             { rulesFile: ".ofidd/rules.md" },
             { rulesFile: null },
+            { rollbackCheckScript: defaultCheck },
+            { rollbackCheckScript: null },
             { version: 2 },
             { unknownKey: 1 },
             { skills: { companion: "invalid" } },
@@ -256,6 +276,7 @@ jobs:
             assert.equal(r01.rootGitignore.status, "absent");
             assert.equal(r01.gitignore.status, "missing_file");
             assert.deepEqual(r01.rulesFile, { path: null, source: "none", status: "none" });
+            assert.deepEqual(r01.rollbackCheckScript, { path: null, source: "none", status: "none" });
             assert.deepEqual(r01.missingTemplates, []);
 
             // 2. Unrelated AGENTS.md + unrelated PR template (+ conflicting root .gitignore) -> uninitialized, exposing rootGitignore
@@ -281,6 +302,8 @@ jobs:
             assert.equal(Object.hasOwn(r03.effective, "workspaceDir"), false);
             assert.deepEqual(r03.rulesFile, { path: null, source: "none", status: "none" });
             assert.equal(r03.effective.rulesFile, null);
+            assert.deepEqual(r03.rollbackCheckScript, r01.rollbackCheckScript);
+            assert.equal(r03.effective.rollbackCheckScript, null);
             const s03BenignRoot = seedIntact("s03-github-benign-root", "github", { rootGitignore: ".DS_Store\nnode_modules/\n" });
             const r03BenignRoot = inspectSetup(s03BenignRoot.dir, { targetRef: "v0.1.0" });
             assert.equal(r03BenignRoot.state, "up-to-date");
@@ -714,6 +737,7 @@ jobs:
               ".ofidd/.gitignore",
               ".ofidd/rules.md",
               ".ofidd/local.md",
+              defaultCheck,
             ]) {
               assert.equal(checkGitIgnore(trackedPath), false, `expected ${trackedPath} NOT to be ignored`);
             }
@@ -1186,11 +1210,344 @@ jobs:
             assert.ok(r30c.reasons.includes("unsafe_rules_file"));
             assert.deepEqual(r30c.rulesFile, { path: ".ofidd/rules.md", source: "auto", status: "unsafe", targetState: "symlink", symlinkPath: ".ofidd/rules.md" });
             assert.equal(r30c.effective, null);
+
+            // 31. Optional check discovery, precedence, and shared path safety.
+            const checkCLI = (dir, expected, ...args) => {
+              const { status, stdout, stderr } = spawnSync(process.execPath,
+                ["skills/ofidd/scripts/run-rollback-check.mjs", "--repo", dir, ...args], { encoding: "utf8" });
+              assert.equal(status, expected, JSON.stringify({ args, stdout, stderr }));
+              if (expected === 1) {
+                assert.equal(stdout, "");
+                const error = JSON.parse(stderr);
+                assert.equal(error.status, "error");
+                assert.ok(error.error);
+                return error;
+              }
+              return { result: JSON.parse(stdout), stderr };
+            };
+            const noCheck = { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
+            assert.deepEqual(await runRollbackCheck(s03.dir), noCheck);
+            assert.deepEqual(checkCLI(s16a, 0).result, noCheck);
+            const starter = fs.readFileSync("skills/ofidd/assets/templates/rollback-check.mjs", "utf8");
+            const customScript = "checks/rollback.mjs";
+            const { dir: checkDir, cfg } = seedIntact("s31-check");
+            const setConfig = extra => writeText(checkDir, ".ofidd/config.json", JSON.stringify({ ...cfg, ...extra }));
+            const inspectCheck = (options = {}) => inspectSetup(checkDir, { targetRef: cfg.ref, ...options });
+            writeText(checkDir, defaultCheck, starter);
+            const auto = inspectCheck();
+            assert.equal(auto.state, "up-to-date");
+            assert.deepEqual(auto.rollbackCheckScript, { path: defaultCheck, source: "auto", status: "ok" });
+            assert.equal(auto.effective.rollbackCheckScript, defaultCheck);
+            assert.deepEqual(await runRollbackCheck(checkDir, { files: ["migrations/001"] }),
+              { ...noCheck, configured: true, scriptPath: defaultCheck });
+
+            setConfig({ rollbackCheckScript: customScript });
+            const missing = inspectCheck();
+            assert.equal(missing.state, "broken");
+            assert.deepEqual(missing.rollbackCheckScript, { path: customScript, source: "config", status: "missing" });
+            assert.ok(missing.reasons.includes("missing_rollback_check_script"));
+            assert.equal(missing.effective.rollbackCheckScript, null);
+            assert.match(checkCLI(checkDir, 1).error, /missing_rollback_check_script/);
+            fs.unlinkSync(path.join(checkDir, defaultCheck));
+            fs.symlinkSync(secretFile, path.join(checkDir, defaultCheck));
+            writeText(checkDir, customScript, starter);
+            const explicit = inspectCheck();
+            assert.equal(explicit.state, "up-to-date");
+            assert.deepEqual(explicit.rollbackCheckScript, { path: customScript, source: "config", status: "ok" });
+            assert.equal(explicit.effective.rollbackCheckScript, customScript);
+            assert.deepEqual(await runRollbackCheck(checkDir, { files: [] }),
+              { ...noCheck, configured: true, scriptPath: customScript });
+            assert.equal(checkCLI(checkDir, 0, "--files-json", "[]").result.scriptPath, customScript);
+            assert.equal(inspectCheck({ entrypoint: defaultCheck }).entrypoint.targetState, "collision");
+
+            const unsafeCheck = (targetState, options) => {
+              const report = inspectCheck(options);
+              assert.equal(report.state, "broken");
+              assert.ok(report.reasons.includes("unsafe_rollback_check_script"));
+              assert.equal(report.rollbackCheckScript.status, "unsafe");
+              assert.equal(report.rollbackCheckScript.targetState, targetState);
+              assert.equal(report.effective.rollbackCheckScript, null);
+              return report;
+            };
+            unsafeCheck("collision", { entrypoint: customScript });
+            writeText(checkDir, "checks/.gitignore", "*.mjs\n");
+            unsafeCheck("ignored");
+            setConfig({});
+            unsafeCheck("symlink");
+            assert.match(checkCLI(checkDir, 1).error, /unsafe_rollback_check_script/);
+            assert.ok(unsafeCheck("collision", { entrypoint: defaultCheck }).reasons.includes("unsafe_entrypoint"));
+            setConfig({ templates: { ...cfg.templates, [defaultCheck]: null } });
+            unsafeCheck("collision");
+            for (const rollbackCheckScript of [".ofidd/prep/x.mjs", ".ofidd/runtime/x.mjs", ".ofidd/x.local.mjs"]) {
+              setConfig({ rollbackCheckScript });
+              unsafeCheck("collision");
+            }
+            for (const extra of [
+              ...[".ofidd/config.json", ".ofidd/config.local.json", ".gitignore", ".ofidd/.gitignore",
+                ".github/pull_request_template.md", ".ofidd/rules.md"].map(rollbackCheckScript => ({ rollbackCheckScript })),
+              { rulesFile: defaultCheck }, { rulesFile: customScript, rollbackCheckScript: customScript },
+            ]) {
+              setConfig(extra);
+              assert.ok(inspectCheck().reasons.includes("schema_invalid_main_config"), JSON.stringify(extra));
+            }
+
+            // 32. Auto-discovered checks (including this repository's check) run without a project config.
+            const contractPaths = [
+              "skills/ofidd/assets/templates/ofidd.schema.json", "skills/ofidd/assets/templates/ofidd.local.schema.json",
+              "skills/ofidd/assets/templates/ofidd.gitignore", "skills/ofidd/assets/templates/labels.yml",
+              "skills/ofidd/scripts/render-templates.mjs",
+            ];
+            for (const file of contractPaths) {
+              const hit = await runRollbackCheck(".", { files: [file] });
+              assert.equal(hit.required, true, file);
+              assert.equal(hit.reasons.length, 1);
+            }
+            assert.equal(checkCLI(".", 0, "--files-json", '["./skills/ofidd/assets/templates/labels.yml"]').result.required, true);
+            const stateless = ["skills/ofidd/scripts/inspect-setup.mjs", "skills/ofidd/scripts/run-rollback-check.mjs",
+              "skills/ofidd/references/evidence-trail.md", "README.md", "skills/ofidd/assets/templates/rollback-check.mjs"];
+            assert.deepEqual(await runRollbackCheck(".", { files: stateless }),
+              { ...noCheck, configured: true, scriptPath: defaultCheck });
+            const noConfig = makeCase("s32-no-config");
+            writeText(noConfig, "AGENTS.md", "Follow OFIDD.\n");
+            writeText(noConfig, defaultCheck, [
+              'console.log("imported");',
+              'export default async ({ base, head, files }) => {',
+              '  console.log("log"); await Promise.resolve(); console.info("info"); console.debug("debug");',
+              '  if (files.includes("print")) { console.dir("dir value"); console.table(["table value"]); }',
+              '  if (files.includes("fail")) { console.warn("warn value"); console.error("error value"); throw Error("noisy failure"); }',
+              '  return { required: true, reasons: [JSON.stringify({base, head, files})] };',
+              '}',
+            ].join("\n"));
+            assert.ok(inspectSetup(noConfig).reasons.includes("missing_ofidd_config"));
+            const noisy = checkCLI(noConfig, 0, "--files-json", JSON.stringify(["./nested\\file"]));
+            assert.equal(noisy.stderr, "imported\nlog\ninfo\ndebug\n");
+            assert.equal(noisy.result.required, true);
+            const printed = checkCLI(noConfig, 2, "--files-json", '["print"]', "--pr-body-file", ".github/pull_request_template.md");
+            assert.match(printed.stderr, /dir value[\s\S]*table value/);
+            assert.deepEqual(checkCLI(noConfig, 1, "--files-json", '["fail"]'),
+              {
+                status: "error",
+                error: "noisy failure",
+                diagnostics: noisy.stderr + "warn value\nerror value\n",
+              });
+            assert.deepEqual(JSON.parse(noisy.result.reasons[0]), { base: null, head: null, files: ["nested/file"] });
+
+            // Both calls must finish before checking restoration, even if the first rejects.
+            writeText(noConfig, defaultCheck, [
+              'export default async ({ files }) => {',
+              '  if (files.includes("fail")) throw Error("check failed");',
+              '  await new Promise(resolve => setImmediate(resolve));',
+              '  return { required: false, reasons: [] };',
+              '}',
+            ].join("\n"));
+            const originalConsole = {
+              log: console.log, info: console.info, debug: console.debug, warn: console.warn,
+              error: console.error, dir: console.dir, table: console.table,
+            };
+            for (const fail of [false, true]) {
+              const first = runRollbackCheck(noConfig, { files: fail ? ["fail"] : [] });
+              await Promise.all([
+                fail ? assert.rejects(first, /check failed/) : first,
+                runRollbackCheck(noConfig, { files: [] }),
+              ]);
+              for (const [method, original] of Object.entries(originalConsole)) assert.equal(console[method], original);
+            }
+
+            // 33. Errors and malformed results fail closed, including invalid local overrides.
+            for (const source of [
+              "export default 42", "export default () => { throw Error('failed') }",
+              "export default () => null", "export default () => ({ required: 1, reasons: [] })",
+              "export default () => ({ required: true, reasons: [] })", "export default () => ({ required: false })",
+              "export default () => ({ required: true, reasons: 'text' })",
+              "export default () => Object.assign(new Date(), { required: false, reasons: [] })",
+              ...[null, "", " ", " padded "].map(reason =>
+                "export default () => ({ required: true, reasons: [" + JSON.stringify(reason) + "] })"),
+            ]) {
+              writeText(noConfig, defaultCheck, source);
+              checkCLI(noConfig, 1, "--files-json", "[]");
+            }
+            writeText(noConfig, defaultCheck, starter);
+            for (const raw of ["[", "null", "{}", "[1]", '[""]', '["./"]', '["."]', JSON.stringify(["a\0b"])]) {
+              checkCLI(noConfig, 1, "--files-json", raw);
+            }
+            writeText(noConfig, ".ofidd/config.local.json", JSON.stringify({ rollbackCheckScript: defaultCheck }));
+            assert.match(checkCLI(noConfig, 1).error, /schema_invalid/);
+            assert.match(checkCLI(s30b.dir, 1).error, /invalid_json/);
+            assert.match(checkCLI(checkDir, 1).error, /schema_invalid/);
+
+            // 34. Require actual section content, ignoring examples and template scaffolding.
+            const prRepo = makeCase("s34-pr-body");
+            writeText(prRepo, defaultCheck, 'export default ({ files }) => ({ required: files.length > 0, reasons: files.length ? ["triggered"] : [] });');
+            const bodyFile = path.join(tmpRoot, "body.md");
+            const requiredArgs = ["--files-json", '["triggered"]', "--pr-body-file", bodyFile];
+            checkCLI(prRepo, 1, ...requiredArgs);
+            const skipped = checkCLI(prRepo, 0, "--files-json", "[]", "--pr-body-file", bodyFile).result;
+            assert.equal(skipped.prBodyChecked, false);
+            assert.equal(skipped.prBodyValid, null);
+            const heading = "## Rollback / Recovery (optional)\n";
+            const emptyNotes = {
+              listFenced: heading + "- ~~~sh\n  example\n  ~~~",
+              orderedFenced: heading + "1. ~~~sh\n   example\n   ~~~",
+              quotedComment: heading + "> <!-- nothing -->",
+              orderedPlaceholder: heading + "1.\n2)",
+              emptyCheckbox: heading + "- [ ]\n* [x]\n+ [X]",
+              nestedBullet: heading + "- -",
+              quotedEmpty: heading + ">\n> ---",
+              exampleInList: "- ~~~md\n\n" + heading + "\nExample\n~~~",
+              exampleBefore: "* ```md\n" + heading + "Example\n  ```\n## Next\nOther",
+              beforeTilde: "1) ~~~md\n" + heading + "Example\n   ~~~\n" + heading + "<!-- empty -->",
+              nestedFence: heading + "> + ```sh\n>   example\n>   ```",
+              wrappedExample: "- First line\n  wrapped text\n\n    ```md\n" + heading + "Example\n    ```",
+              emptySubheading: heading + "### Rollback steps\n---",
+              emptySubheadings: heading + "### Recovery steps\n<!-- fill -->\n- [ ]\n### Preconditions",
+            };
+            for (const body of [
+              ...Object.values(emptyNotes),
+              "", "## Verification Evidence\nPassed", heading, heading + "<!-- only\nnotes -->\n## Next\nText",
+              heading + "-\n * \n+\n---\n***\n___\n# Next\nText", "<!--\n" + heading + "fake\n-->",
+              "```md\n" + heading + "fake\n```", "~~~~\n" + heading + "fake\n~~~\nmore\n~~~~",
+              heading + "> ```\n> fake\n> ```", heading + "~~~\nfake\n~~~",
+              fs.readFileSync(".github/pull_request_template.md", "utf8"),
+            ]) {
+              fs.writeFileSync(bodyFile, body);
+              const { result } = checkCLI(prRepo, 2, ...requiredArgs);
+              assert.equal(result.prBodyChecked, true);
+              assert.equal(result.prBodyValid, false);
+            }
+            for (const body of [
+              "Earlier text mentioning `<!--` literal\n\n" + heading + "Restore the snapshot.",
+              "Earlier ``code ` <!--`` literal\n" + heading + "Restore the snapshot.",
+              heading + "- Restore backed-up state.", heading + "> Restore the previous snapshot.",
+              heading + "- Restore the snapshot before redeploying.\n---",
+              heading + "- [ ]\n  Restore the snapshot before redeploying.\n---",
+              heading + "- [ ]\n\n  Restore the snapshot before redeploying.\n---",
+              heading + "> Restore the snapshot before redeploying.\n---",
+              heading + "### Rollback steps\nRevert the migration.\n---",
+              "10. ~~~sh\n    example\n    ~~~\n" + heading + "1) Pause writes before restoring.",
+              "> ~~~\n> example\n> ~~~\n## rollback/recovery\r\nForward-fix only.",
+              " " + heading + "Forward-fix only.",
+              "## Rollback / Recovery ##\nForward-fix only.",
+              "1. Run tests\n\n   ```text\n   passed\n    ```\n\n" + heading + "Forward-fix only.",
+              "- First line\n  wrapped text\n\n  ```text\n  output\n    ```\n\n" + heading + "Forward-fix only.",
+            ]) {
+              fs.writeFileSync(bodyFile, body);
+              assert.equal(checkCLI(prRepo, 0, ...requiredArgs).result.prBodyValid, true);
+            }
+
+            // 35. Git supplies NUL-delimited paths and a merge-base diff for committed changes.
+            const repo = makeCase("s35-git");
+            const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+              "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" }).trim();
+            git("init", "-q");
+            const protectedFile = "skills/ofidd/assets/templates/labels.yml";
+            writeText(repo, defaultCheck, `export default input => ({
+              required: input.files.includes(${JSON.stringify(protectedFile)}), reasons: [JSON.stringify(input)]
+            })`);
+            writeText(repo, protectedFile, "tracked labels");
+            writeText(repo, "README.md", "tracked path");
+            git("add", ".");
+            git("commit", "-qm", "base");
+            const base = git("rev-parse", "HEAD");
+            writeText(repo, "space and\nnewline", "tracked");
+            git("add", ".");
+            git("commit", "-qm", "head");
+            const head = git("rev-parse", "HEAD");
+            git("mv", protectedFile, "other.yml");
+            git("config", "status.showUntrackedFiles", "no");
+            writeText(repo, "untracked/nested/new.txt", "new");
+            const diff = checkCLI(repo, 0, "--base", base, "--head", head).result;
+            assert.deepEqual(JSON.parse(diff.reasons[0]), { base, head, files: ["space and\nnewline"] });
+            const assertRename = (result, ...extra) => {
+              assert.equal(result.required, true);
+              assert.deepEqual(JSON.parse(result.reasons[0]).files.sort(), [protectedFile, "other.yml", ...extra].sort());
+            };
+            assertRename(await runRollbackCheck(repo, { base }), "space and\nnewline");
+            assertRename(await runRollbackCheck(repo), "untracked/nested/new.txt");
+            git("commit", "-qm", "rename");
+            assertRename(checkCLI(repo, 0, "--base", head, "--head", "HEAD").result);
+            checkCLI(repo, 1, "--base", "README.md");
+            checkCLI(repo, 1, "--base", "HEAD:README.md");
+            checkCLI(repo, 1, "--base", "HEAD", "--head", "HEAD:README.md", "--files-json", "[]");
+            checkCLI(repo, 1, "--base", "README.md", "--files-json", "[]");
+            assert.equal(checkCLI(repo, 0, "--base", base, "--head", head, "--files-json", "[]").result.required, false);
+            assert.match(checkCLI(repo, 1, "--head", "HEAD").error, /--head requires --base/);
+            checkCLI(repo, 1, "--base", "unknown-ref");
+            checkCLI(repo, 1, "--base=-bad");
+            checkCLI(repo, 1, "--base", base, "--head=-bad");
+            git("checkout", "-qb", "divergent-base", base);
+            writeText(repo, protectedFile, "base-only change");
+            git("add", protectedFile);
+            git("commit", "-qm", "base-only protected change");
+            const divergentBase = git("rev-parse", "HEAD");
+            assert.equal(checkCLI(repo, 0, "--base", divergentBase, "--head", head).result.required, false);
+            git("config", "diff.ignoreSubmodules", "all");
+            git("update-index", "--add", "--cacheinfo", `160000,${base},sub`);
+            fs.mkdirSync(path.join(repo, "sub"), { recursive: true });
+            git("commit", "-qm", "add gitlink");
+            const beforeSub = git("rev-parse", "HEAD");
+            git("update-index", "--cacheinfo", `160000,${head},sub`);
+            assert.ok(JSON.parse((await runRollbackCheck(repo)).reasons[0]).files.includes("sub"));
+            git("commit", "-qm", "bump gitlink");
+            assert.ok(JSON.parse(checkCLI(repo, 0, "--base", beforeSub, "--head", "HEAD").result.reasons[0]).files.includes("sub"));
+
+            // 36. Broken setup (beyond sole missing_ofidd_config), traversal paths (even unconfigured), and named node:console imports fail closed / isolate stdout.
+            const missingIgRepo = seedIntact("s36-missing-ig", "github");
+            writeText(missingIgRepo.dir, defaultCheck, "export default () => ({ required: false, reasons: [] });\n");
+            fs.unlinkSync(path.join(missingIgRepo.dir, ".ofidd/.gitignore"));
+            assert.match(checkCLI(missingIgRepo.dir, 1).error, /missing_ofidd_gitignore/);
+            const unsafeRulesRepo = makeCase("s36-unsafe-rules");
+            writeText(unsafeRulesRepo, "AGENTS.md", "Follow OFIDD.\n");
+            fs.mkdirSync(path.join(unsafeRulesRepo, ".ofidd"), { recursive: true });
+            fs.symlinkSync(secretFile, path.join(unsafeRulesRepo, ".ofidd/rules.md"));
+            assert.match(checkCLI(unsafeRulesRepo, 1).error, /unsafe_rules_file/);
+            const unsafeEntryRepo = makeCase("s36-unsafe-entry");
+            fs.symlinkSync(secretFile, path.join(unsafeEntryRepo, "AGENTS.md"));
+            assert.match(checkCLI(unsafeEntryRepo, 1).error, /unsafe_entrypoint/);
+            for (const badFile of ["../outside.mjs", "/absolute/file", "C:\\tmp\\file", "other/../migrations/x.sql", "//server/share", "db/./migrations/001.sql", "db/migrations/."]) {
+              assert.match(checkCLI(prRepo, 1, "--files-json", JSON.stringify([badFile])).error, /repository-relative/);
+            }
+            assert.match(checkCLI(s03.dir, 1, "--files-json", '["../bad"]').error, /repository-relative/);
+            const namedNoise = makeCase("s36-named-console");
+            writeText(namedNoise, defaultCheck, 'import { log, info } from "node:console"; log("named-log"); export default () => { info("named-info"); return { required: false, reasons: [] }; };\n');
+            assert.equal(checkCLI(namedNoise, 0, "--files-json", '["./docs/a..b.md"]').result.required, false);
+            const namedStderrErr = makeCase("s36-named-stderr-err");
+            writeText(
+              namedStderrErr,
+              defaultCheck,
+              'import { warn, error } from "node:console"; warn("named-warn"); export default () => { error("named-err"); process.stderr.write("raw-stderr\\n"); throw new Error("boom"); };\n',
+            );
+            const namedErrRun = checkCLI(namedStderrErr, 1, "--files-json", '["docs/a.md"]');
+            assert.equal(namedErrRun.status, "error");
+            assert.equal(namedErrRun.error, "boom");
+            assert.match(namedErrRun.diagnostics, /named-warn[\s\S]*named-err[\s\S]*raw-stderr/);
+            const libNoise = makeCase("s36-lib-noise");
+            writeText(
+              libNoise,
+              defaultCheck,
+              'import { log, error } from "node:console"; export default () => { log("lib-log"); error("lib-err"); console.error("lib-console-err"); return { required: false, reasons: [] }; };\n',
+            );
+            const libRun = spawnSync(
+              "node",
+              [
+                "--input-type=module",
+                "-e",
+                'import { runRollbackCheck } from "./skills/ofidd/scripts/run-rollback-check.mjs"; const res = await runRollbackCheck(process.argv[1], { files: ["docs/a.md"] }); process.stdout.write(JSON.stringify(res));',
+                libNoise,
+              ],
+              { encoding: "utf8" },
+            );
+            assert.equal(libRun.status, 0, `library-mode run failed: stderr=${libRun.stderr}`);
+            assert.equal(JSON.parse(libRun.stdout).required, false);
+            assert.match(libRun.stderr, /lib-log[\s\S]*lib-err[\s\S]*lib-console-err/);
+            const customEntry = seedIntact("s36-custom-entry", "github");
+            fs.renameSync(path.join(customEntry.dir, "AGENTS.md"), path.join(customEntry.dir, "CLAUDE.md"));
+            assert.match(checkCLI(customEntry.dir, 1, "--files-json", "[]").error, /missing_entrypoint/);
+            assert.equal(checkCLI(customEntry.dir, 0, "--entrypoint", "CLAUDE.md", "--files-json", "[]").result.configured, false);
           } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
           }
 
-          console.log("schemas=2 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok");
+          console.log("schemas=2 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
           JS
 
       - name: Validate YAML, JSON, and SKILL frontmatter
@@ -1413,3 +1770,15 @@ jobs:
                   print("DAG_VIOLATION:", d)
               sys.exit(1)
           PY
+
+      - name: Check PR rollback declaration
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          printf '%s' "$PR_BODY" > "$BODY_FILE"
+          node skills/ofidd/scripts/run-rollback-check.mjs --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --pr-body-file "$BODY_FILE"

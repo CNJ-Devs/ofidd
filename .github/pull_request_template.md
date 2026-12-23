@@ -12,6 +12,9 @@
 <!-- Keep plain bullets (not checkboxes) so post-deploy checks do not block merge gates. Remove if unused. -->
 -
 
+## Rollback / Recovery (optional)
+<!-- Remove unless the repository check triggers or plain git revert is unsafe. Give the recovery plan and old-version compatibility preconditions or state forward-fix only with the repair path. For a safe path match, justify revert safety in one line. Reference long tracked scripts or runbooks by path. -->
+
 ## Pre-Review Checks
 <!-- Check each box only when verified on final HEAD. If no verification gate applies, replace the first checkbox with `- N/A — <brief reason>` instead of ticking it blindly. -->
 - [ ] Passed applicable verification gates (recorded in `## Verification Evidence`)
