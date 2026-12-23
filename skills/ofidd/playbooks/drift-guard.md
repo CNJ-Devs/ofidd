@@ -8,6 +8,7 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
    - Inspect the active diff (`git status`, `git diff`, or PR changeset), any PR description, Issue, or default-branch commit in scope, and all surrounding context required by **Context-First Reading** in [Drift Rules](../references/drift-rules.md) before evaluating any added or modified text, rule, or anchor.
 
 2. **Run Shared Drift Checks**
+   - When a rollback check is present or declared, or a PR/MR or default-branch commit is in scope, run [`run-rollback-check.mjs`](../scripts/run-rollback-check.mjs) for the diff (pass `--pr-body-file <path>` for a PR/MR body, and `--entrypoint <path>` when not using `AGENTS.md`).
    - Evaluate the artifacts in scope against the shared checks in [Drift Rules](../references/drift-rules.md).
 
 3. **Output Verdict**

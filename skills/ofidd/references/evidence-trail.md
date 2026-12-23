@@ -1,6 +1,6 @@
-Owns: Verification gate criteria, PR/MR verification and content-restraint principles, default-branch Git commit message and restraint principles, commit-locked source anchor syntax, and evidence boundaries (Git-tracking and immutability).
-Excludes: PR/MR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
-Recheck when: Changing verification gate criteria, PR/MR proof or content-restraint principles, Git commit message rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated; never manufacture a text diff.
+Owns: Verification gates, rollback and recovery evidence, PR/MR and default-branch commit content, commit-locked source anchors, and evidence boundaries (Git tracking and immutability).
+Excludes: rollback-check discovery (see project-config.md), PR/MR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
+Recheck when: Changing verification gates, rollback triggers or recovery records, PR/MR proof, commit rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated.
 
 # Evidence Trail
 
@@ -28,7 +28,18 @@ Verification gates are orthogonal to [Drift Rules](drift-rules.md): verification
 
 Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Drift Rules](drift-rules.md)), and link or close related Issues in the PR/MR body.
 
-- **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
+- **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, recovery proposals when required, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
+
+### Rollback and Recovery
+
+Use two layers to decide whether the PR/MR needs a reviewable recovery proposal.
+
+1. **Repository check** — A positive result from the optional [deterministic check](project-config.md#7-rollback-check-script) requires an explicit declaration. If the check matched a path but the entire change is provably safe to revert, a one-line justification suffices.
+2. **Semantic review** — Even with a negative result or no check, require a plan whenever plain `git revert` cannot safely restore the pre-change state. Consider destructive changes, mutations to persisted or external state, and recovery steps that must run in order. Even additive changes can become unsafe to revert once new writes or consumers depend on them.
+
+When either layer triggers, complete **Rollback / Recovery** with the justification above or the recovery steps and preconditions for running the old version again. If downgrade is unsafe, declare **forward-fix only** and give the repair path. When neither triggers, remove the section and omit `git revert` boilerplate.
+
+Before merge, verify every testable recovery path and compatibility precondition through the repository's [verification gates](#1-verification-gates) (e.g., migration-and-revert or compatibility tests). Record commands and outcomes in **Verification Evidence**. For anything that cannot be tested before merge, state the preconditions and manual steps explicitly. Keep one-off scripts and logs out of PR/MR bodies and follow [§5](#5-boundaries) for Git tracking.
 
 ## 3. Git Commit Message
 
@@ -36,6 +47,12 @@ Pull Request and Merge Request threads live on the Git hosting platform. **Git c
 
 - **Content restraint (compact offline record)**: Never copy the full PR/MR body into the commit message, repeat linked Issue closures already tracked on the PR/MR, or enumerate changed files or intermediate commit chatter.
 - **`Refs:`**: Link the commit to the PR/MR that introduced it (`PR #<n>` or `MR !<n>`). The PR/MR body already links the Issues, completing the `Commit → PR/MR → Issue` chain. Use `None` when no PR/MR exists (e.g., initial repository setup).
+
+### Authoritative Recovery Record
+
+The default-branch commit's `Rollback:` is the single immutable offline source of recovery instructions after landing. Include it **only** when blind `git revert` is unsafe. Omit it whenever plain revert suffices, including justified repository-check hits. Never delegate recovery to a PR/MR link or repeat `Refs: PR #<n>` / `MR !<n>` inside it.
+
+Adopt the approved [proposal](#rollback-and-recovery) or finalize the instructions at merge time for a squash or merge commit. For rebase, verify the record on each commit introducing the risk before it lands. Apply the same rule to direct commits with `Refs: None`. Keep long scripts and runbooks tracked in the repository and cite their paths in proposals and commits.
 
 ## 4. Commit-Locked Source Anchors
 

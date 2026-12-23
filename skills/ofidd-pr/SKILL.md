@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-pr` — OFIDD PR/MR Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/drift-rules.md`, `references/pre-code-alignment.md`, `references/project-config.md` (applying any active repository governance rules), `playbooks/write.md`, `playbooks/drift-guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical drift rules or template schemas here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/drift-rules.md`, `references/pre-code-alignment.md`, `references/project-config.md` (resolving repository governance rules and the optional rollback check), `playbooks/write.md`, `playbooks/drift-guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical drift rules or template schemas here.
 
 ## Workflow
 
@@ -28,6 +28,7 @@ description: >-
 
 ### 2. Prepare, Validate & Guard Final `HEAD`
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
+- Run `ofidd`'s `scripts/run-rollback-check.mjs` for the full PR/MR diff (using `--base <merge-base> --head HEAD` for the committed diff, and `--entrypoint <path>` when not using `AGENTS.md`) and apply the semantic review and recovery verification in `references/evidence-trail.md`.
 - Run all applicable verification gates on the final task snapshot (selecting gates and handling optional `trust-gates` recommendations per `ofidd`'s `playbooks/write.md` step 6) and run `ofidd`'s `drift-guard` playbook across the changed scope (code diff, docs, and code anchors). Both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/drift-rules.md` (fresh results already verified on an unchanged final snapshot may be reused without re-running):
   - Results must be fresh on the final snapshot (fail-closed: stale pre-edit results, skipped checks, or unapproved gate weakening never count as passing).
   - Keep disposable verification outputs out of Git tracking.
@@ -35,7 +36,7 @@ description: >-
 
 ### 3. Draft, Preview & Confirm Publication
 - Read the target repository's configured PR/MR template (e.g., `.github/pull_request_template.md`, `.gitlab/merge_request_templates/`, or platform equivalent; fall back to `ofidd`'s `assets/templates/pull_request_template.md` if absent).
-- Draft the title (following repository conventions) and body strictly from `<merge-base>..HEAD` and verified final-`HEAD` evidence, omitting base-only changes, applying `ofidd`'s PR/MR content-restraint rules (`references/evidence-trail.md`), and ticking pre-review checkboxes only when actually verified. Verify the drafted PR/MR description against `ofidd`'s `drift-guard` before presenting the preview.
+- Draft the title (following repository conventions) and body strictly from `<merge-base>..HEAD` and verified final-`HEAD` evidence, omitting base-only changes, applying `ofidd`'s recovery proposal and content-restraint rules (`references/evidence-trail.md`), and ticking pre-review checkboxes only when actually verified. Verify the drafted PR/MR description against `ofidd`'s `drift-guard` before presenting the preview.
 - Present one concrete publication preview: target repository, `base ← head`, create vs. update (with PR/MR identifier when updating), exact files and commit SHA being published, and the full proposed title and body in a fenced block.
 - Wait for explicit user confirmation before pushing or creating/updating the PR/MR. Reuse prior explicit authorization for the same scope; never treat silence, timeouts, or tool errors as consent. Any scope expansion requires renewed confirmation.
 
