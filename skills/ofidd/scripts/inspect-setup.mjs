@@ -16,6 +16,9 @@ import {
   readFileNoFollowVerified,
 } from './render-templates.mjs';
 
+const DEFAULT_RULES_FILE = '.ofidd/rules.md';
+const DEFAULT_ROLLBACK_CHECK = '.ofidd/scripts/rollback-check.mjs';
+
 const KNOWN_SCHEMA_KEYWORDS = new Set([
   '$schema',
   'title',
@@ -213,7 +216,7 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   };
 }
 
-function resolveEffectiveConfig(mainConfig, localConfig, rulesFile = null) {
+function resolveEffectiveConfig(mainConfig, localConfig) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -234,7 +237,6 @@ function resolveEffectiveConfig(mainConfig, localConfig, rulesFile = null) {
     ref: mainConfig.ref,
     host: mainConfig.host,
     skills,
-    rulesFile,
   };
 }
 
@@ -788,9 +790,10 @@ function checkGitIgnoreStatus(realRoot, relPath) {
   return 'error';
 }
 
-function inspectRulesFile(
+function inspectOptionalFile(
   realRoot,
-  configuredRulesFile,
+  configuredPath,
+  defaultPath,
   {
     forbiddenPaths = new Set(),
     rootGitignoreInfo = null,
@@ -798,8 +801,8 @@ function inspectRulesFile(
     caseInsensitive = false,
   } = {},
 ) {
-  const isConfigured = typeof configuredRulesFile === 'string';
-  const relPath = isConfigured ? configuredRulesFile : '.ofidd/rules.md';
+  const isConfigured = typeof configuredPath === 'string';
+  const relPath = isConfigured ? configuredPath : defaultPath;
   const source = isConfigured ? 'config' : 'auto';
   const forbiddenKeys = new Set([...forbiddenPaths].map(p => normalizeCollisionKey(p, caseInsensitive)));
   const key = normalizeCollisionKey(relPath, caseInsensitive);
@@ -824,7 +827,7 @@ function inspectRulesFile(
   const inspected = safeInspectExistingTarget(realRoot, relPath);
   if (inspected.state === 'missing') {
     return isConfigured
-      ? { path: configuredRulesFile, source: 'config', status: 'missing' }
+      ? { path: relPath, source, status: 'missing' }
       : { path: null, source: 'none', status: 'none' };
   }
   if (inspected.state !== 'file') {
@@ -979,13 +982,15 @@ export function inspectSetup(
   const caseInsensitive = detectCaseInsensitive(realRoot);
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
   const localInfo = inspectConfigFile(realRoot, '.ofidd/config.local.json', localSchema);
-  const entrypointInfo =
-    normalizeCollisionKey(entrypoint, caseInsensitive) === normalizeCollisionKey('.ofidd/rules.md', caseInsensitive)
-      ? { path: entrypoint, status: 'unsafe', targetState: 'collision', symlinkPath: null, hasPointer: false }
-      : inspectEntrypointFile(realRoot, entrypoint);
+  const entrypointKey = normalizeCollisionKey(entrypoint, caseInsensitive);
+  const entrypointInfo = [DEFAULT_RULES_FILE, DEFAULT_ROLLBACK_CHECK].some(
+    p => normalizeCollisionKey(p, caseInsensitive) === entrypointKey,
+  )
+    ? { path: entrypoint, status: 'unsafe', targetState: 'collision', symlinkPath: null, hasPointer: false }
+    : inspectEntrypointFile(realRoot, entrypoint);
 
   const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null, null)
+    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null)
     : null;
   const ofiddGitignoreInfo = inspectOfiddGitignore(realRoot, { caseInsensitive });
   const rootGitignoreInfo = inspectRootGitignore(realRoot, { caseInsensitive });
@@ -1007,7 +1012,7 @@ export function inspectSetup(
     ...(rootGitignoreInfo.symlinkPath ? { symlinkPath: rootGitignoreInfo.symlinkPath } : {}),
     ignoresOfiddTracked: rootGitignoreInfo.ignoresOfiddTracked,
   };
-  const forbiddenRulesPaths = new Set([
+  const forbiddenPaths = new Set([
     '.ofidd/config.json',
     '.ofidd/config.local.json',
     '.ofidd/.gitignore',
@@ -1015,13 +1020,25 @@ export function inspectSetup(
     entrypoint,
   ]);
 
-  if (mainInfo.status === 'missing') {
-    const rulesFileInfo = inspectRulesFile(realRoot, null, {
-      forbiddenPaths: forbiddenRulesPaths,
-      rootGitignoreInfo,
-      ofiddGitignoreInfo,
-      caseInsensitive,
+  function inspectRepositoryFiles(reasons) {
+    const { rulesFile, rollbackCheckScript } = mainInfo.value ?? {};
+    const options = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive };
+    const rulesFileInfo = inspectOptionalFile(realRoot, rulesFile, DEFAULT_RULES_FILE, {
+      ...options,
+      forbiddenPaths: [...forbiddenPaths, DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
     });
+    const rollbackCheckScriptInfo = inspectOptionalFile(realRoot, rollbackCheckScript, DEFAULT_ROLLBACK_CHECK, {
+      ...options,
+      forbiddenPaths: [...forbiddenPaths, DEFAULT_RULES_FILE, rulesFile].filter(Boolean),
+    });
+    if (rulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
+    else if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
+    if (rollbackCheckScriptInfo.status === 'missing') reasons.add('missing_rollback_check_script');
+    else if (rollbackCheckScriptInfo.status === 'unsafe') reasons.add('unsafe_rollback_check_script');
+    return { rulesFileInfo, rollbackCheckScriptInfo };
+  }
+
+  if (mainInfo.status === 'missing') {
     const reasons = new Set();
     if (localInfo.status === 'unsafe') reasons.add('unsafe_local_config');
     if (localInfo.status === 'invalid_json') reasons.add('invalid_local_json');
@@ -1029,7 +1046,7 @@ export function inspectSetup(
     if (entrypointInfo.status === 'unsafe') reasons.add('unsafe_entrypoint');
     if (ofiddGitignoreInfo.status === 'unsafe') reasons.add('unsafe_ofidd_gitignore');
     if (rootGitignoreInfo.status === 'unsafe') reasons.add('unsafe_root_gitignore');
-    if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
+    const { rulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons);
 
     const priorEvidence = detectPriorEvidence(
       realRoot,
@@ -1068,6 +1085,7 @@ export function inspectSetup(
         gitignore: publicOfiddGitignore,
         rootGitignore: publicRootGitignore,
         rulesFile: rulesFileInfo,
+        rollbackCheckScript: rollbackCheckScriptInfo,
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
@@ -1090,6 +1108,7 @@ export function inspectSetup(
       gitignore: publicOfiddGitignore,
       rootGitignore: publicRootGitignore,
       rulesFile: rulesFileInfo,
+      rollbackCheckScript: rollbackCheckScriptInfo,
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
@@ -1132,7 +1151,7 @@ export function inspectSetup(
     const mainCfg = mainInfo.value;
     const sortedPaths = Object.keys(mainCfg.templates).sort();
     for (const relPath of sortedPaths) {
-      forbiddenRulesPaths.add(relPath);
+      forbiddenPaths.add(relPath);
       const expectedDigest = mainCfg.templates[relPath];
       if (expectedDigest === null) {
         templatesReport[relPath] = { status: 'opted_out', baselineDigest: null, diskDigest: null };
@@ -1178,7 +1197,7 @@ export function inspectSetup(
       recordedManifestVerified = true;
       const recordedManifest = buildManifest(mainCfg.host, recordedTemplatesDir ?? templatesDir);
       for (const expectedPath of Object.keys(recordedManifest.templates).sort()) {
-        forbiddenRulesPaths.add(expectedPath);
+        forbiddenPaths.add(expectedPath);
         if (!Object.hasOwn(mainCfg.templates, expectedPath)) {
           missingTemplateKeys.push(expectedPath);
           const baselineDigest = recordedManifest.templates[expectedPath];
@@ -1223,7 +1242,7 @@ export function inspectSetup(
       const continuing = [];
       for (const [relPath, targetDigest] of Object.entries(targetManifest.templates)) {
         if (!recordedPathSet.has(relPath)) {
-          forbiddenRulesPaths.add(relPath);
+          forbiddenPaths.add(relPath);
           const inspected = safeInspectExistingTarget(realRoot, relPath);
           let diskStatus;
           if (inspected.state === 'missing') {
@@ -1261,18 +1280,10 @@ export function inspectSetup(
     }
   }
 
-  const configuredRulesFile =
-    mainInfo.valid && typeof mainInfo.value.rulesFile === 'string' ? mainInfo.value.rulesFile : null;
-  const rulesFileInfo = inspectRulesFile(realRoot, configuredRulesFile, {
-    forbiddenPaths: forbiddenRulesPaths,
-    rootGitignoreInfo,
-    ofiddGitignoreInfo,
-    caseInsensitive,
-  });
-  if (rulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
-  else if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
+  const { rulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons);
   if (effective) {
     effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
+    effective.rollbackCheckScript = rollbackCheckScriptInfo.status === 'ok' ? rollbackCheckScriptInfo.path : null;
   }
 
   const reasonList = [...reasons];
@@ -1304,6 +1315,7 @@ export function inspectSetup(
     gitignore: publicOfiddGitignore,
     rootGitignore: publicRootGitignore,
     rulesFile: rulesFileInfo,
+    rollbackCheckScript: rollbackCheckScriptInfo,
     templates: templatesReport,
     recordedManifestVerified,
     missingTemplateKeys,
