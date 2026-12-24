@@ -1,8 +1,8 @@
-Owns: Context-first reading prerequisite and shared drift-check criteria (including rule-consistency checks) for diff checks and whole-repository audits.
+Owns: Context-first reading prerequisite and shared inspection criteria (including rule-consistency checks) for diff checks and whole-repository audits.
 Excludes: Playbook execution steps and underlying rule definitions (see the sibling docs under references/).
-Recheck when: Adding, removing, or changing a shared drift-check category or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
+Recheck when: Adding, removing, or changing a shared inspection-check category or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
 
-# Drift Rules
+# Inspection Criteria
 
 Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the prerequisite and shared checks below. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md): if neither `rulesFile` is declared nor `.ofidd/rules.md` exists, skip cleanly; if discovery fails or an active governance entrypoint or its linked rule docs contain a broken or untracked link, an undeclared contradiction against core rules, or a demonstrable internal contradiction within the active governance ruleset (after resolving explicit precedence or exemptions), fail closed (invalid governance rules) — fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running. Otherwise follow the active entrypoint's extensions (including linked tracked rule docs) and explicitly declared overrides.
 
