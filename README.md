@@ -98,9 +98,9 @@ Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core s
 
 | Skill | Role |
 | :--- | :--- |
-| **[`ofidd`](skills/ofidd/SKILL.md)** *(core)* | Canonical IDD principles, playbooks (`init`, `upgrade`, `repair`, `write`, `drift-guard`, `drift-audit`), and templates |
+| **[`ofidd`](skills/ofidd/SKILL.md)** *(core)* | Canonical IDD principles, playbooks (`init`, `upgrade`, `repair`, `write`, `guard`, `audit`), and templates |
 | **[`ofidd-issue`](skills/ofidd-issue/SKILL.md)** *(optional)* | Pre-issue admission, orthogonal labels, two-layer evidence, anchor checks, and preview-confirmed Issue mutations |
-| **[`ofidd-pr`](skills/ofidd-pr/SKILL.md)** *(optional)* | Task-scoped diffs, final-`HEAD` verification gates + `drift-guard`, and preview-confirmed PR/MR publication |
+| **[`ofidd-pr`](skills/ofidd-pr/SKILL.md)** *(optional)* | Task-scoped diffs, final-`HEAD` verification gates + `guard`, and preview-confirmed PR/MR publication |
 | **[`ofidd-merge`](skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed readiness checks, Squash-first merging with bounded fallbacks, and safe post-merge cleanup |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(companion)* | Recommended deterministic verification & diff-ratchet gates — separate repo (`npx skills add CNJ-Devs/trust-gates`) |
 
