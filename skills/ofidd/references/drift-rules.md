@@ -40,6 +40,8 @@ Tracked files must conform to the present-truth and Git-tracking boundaries in [
 
 When the scope includes PR descriptions, Issues, or commits landing on the default branch, verify they meet [Evidence Trail](evidence-trail.md) and the content-restraint and evidence rules in [Issue Governance](issue-governance.md). Check that Issue, PR, and default-branch commit content stays restrained and evidence is complete, source anchors follow the commit-locked format, default-branch commits follow the commit message format, and scratch artifacts stay out of Git tracking.
 
+Whenever a deterministic rollback check runs (including local diffs), block check errors or malformed results. When a PR/MR is in scope, apply the [semantic review, proposal, and recovery verification](evidence-trail.md#rollback-and-recovery), blocking missing or empty PR/MR declarations when triggered and unused stubs or `git revert` boilerplate when untriggered. When default-branch commits are in scope, verify each commit includes or omits `Rollback:` per the [authoritative recovery record](evidence-trail.md#authoritative-recovery-record).
+
 ### 6. Single-Owner & Doc Headers
 
 Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).
