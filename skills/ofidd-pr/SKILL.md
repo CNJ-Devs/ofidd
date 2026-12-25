@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-pr` — OFIDD PR/MR Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `references/pre-code-alignment.md`, `references/project-config.md` (resolving repository governance rules and the optional rollback check), `playbooks/init.md`, `playbooks/write.md`, `playbooks/guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical inspection criteria or template schemas here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `references/pre-code-alignment.md`, `references/project-config.md` (resolving repository governance rules and the optional rollback check), `playbooks/write.md`, `playbooks/guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical inspection criteria or template schemas here.
 
 ## Workflow
 
@@ -30,8 +30,7 @@ description: >-
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
 - Run `ofidd`'s `scripts/run-rollback-check.mjs` for the full PR/MR diff (`--base <merge-base> --head HEAD`, `--entrypoint <path>` when not using `AGENTS.md`, and mode flags matching the active mode) and apply the semantic review and recovery verification in `references/evidence-trail.md`.
 - Run all applicable verification gates and `ofidd`'s `guard` playbook on the final task snapshot; both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/inspection-criteria.md` (fresh results on an unchanged snapshot may be reused):
-  - **In-repo mode**: Select gates and handle `trust-gates` per `ofidd`'s `playbooks/write.md` step 6.
-  - **External mode**: Handle `trust-gates` per `ofidd`'s `playbooks/init.md` step 6 (zero target-repo scaffolding; respect `"declined"` silently).
+  - Select verification gates and handle `trust-gates` (in both in-repo and external modes) per `ofidd`'s `playbooks/write.md` step 6.
   - Results must be fresh on the final snapshot (fail-closed: stale pre-edit results, skipped checks, or unapproved gate weakening never count as passing).
   - Keep disposable verification outputs in the active runtime directory per `ofidd`'s `references/evidence-trail.md` §5.
 - When committing remaining task changes, stage only verified task files/hunks, inspect the full staged diff (`git diff --cached`) before committing, and re-run affected verification gates if any tracked content changed after the last check. Never force-push or destructively reset unrelated work.
