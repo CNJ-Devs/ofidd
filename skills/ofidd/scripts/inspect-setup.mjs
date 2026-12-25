@@ -786,6 +786,67 @@ function checkDirComponentsSafety(targetDir) {
   return { safe: true, normalizedTarget };
 }
 
+function parseFirstWorktreePorcelain(raw, sep) {
+  if (typeof raw !== 'string' || !raw) return null;
+  const parts = raw.split(sep);
+  let worktreePath = null;
+  let isBareEntry = false;
+  for (const part of parts) {
+    if (part === '') {
+      if (worktreePath !== null) break;
+      continue;
+    }
+    if (part.startsWith('worktree ') && worktreePath === null) {
+      worktreePath = part.slice('worktree '.length);
+    } else if (part === 'bare') {
+      isBareEntry = true;
+    }
+  }
+  return worktreePath ? { worktreePath, isBareEntry } : null;
+}
+
+function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare) {
+  let probeSandboxBlocked = false;
+  const canonicalize = (target) => {
+    try {
+      return resolveCanonicalPath(target);
+    } catch (err) {
+      if (isAccessDeniedError(err)) probeSandboxBlocked = true;
+      return normalizeMacSystemAlias(path.resolve(target));
+    }
+  };
+
+  if (!isBare && gitCommonDir) {
+    const coreWorktree = execGit(realRoot, ['config', '--get', 'core.worktree'])?.trim();
+    if (coreWorktree) {
+      return {
+        mainWorktreeRoot: canonicalize(path.resolve(gitCommonDir, coreWorktree)),
+        bareRepoRoot: null,
+        probeSandboxBlocked,
+      };
+    }
+  }
+
+  let first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain', '-z']), '\0');
+  if (!first) {
+    first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain']), /\r?\n/);
+  }
+  if (first) {
+    if (first.isBareEntry) {
+      return { mainWorktreeRoot: null, bareRepoRoot: canonicalize(gitCommonDir ?? first.worktreePath), probeSandboxBlocked };
+    }
+    return { mainWorktreeRoot: canonicalize(first.worktreePath), bareRepoRoot: null, probeSandboxBlocked };
+  }
+
+  if (!isBare && gitCommonDir && path.basename(gitCommonDir).toLowerCase() === '.git') {
+    return { mainWorktreeRoot: canonicalize(path.dirname(gitCommonDir)), bareRepoRoot: null, probeSandboxBlocked };
+  }
+  if (isBare && gitCommonDir) {
+    return { mainWorktreeRoot: null, bareRepoRoot: canonicalize(gitCommonDir), probeSandboxBlocked };
+  }
+  return { mainWorktreeRoot: null, bareRepoRoot: null, probeSandboxBlocked };
+}
+
 export function detectRepoIdentity(
   realRoot,
   { remoteName, externalRoot, externalDir, env = process.env, homeDir = os.homedir() } = {},
@@ -835,14 +896,8 @@ export function detectRepoIdentity(
     isLinkedWorktree = CASE_FOLD ? left.toLowerCase() !== right.toLowerCase() : left !== right;
   }
   const isBare = execGit(realRoot, ['rev-parse', '--is-bare-repository'])?.trim() === 'true';
-  let mainWorktreeRoot = null;
-  if (!isBare && gitCommonDir && path.basename(gitCommonDir).toLowerCase() === '.git') {
-    try {
-      mainWorktreeRoot = fs.realpathSync(path.dirname(gitCommonDir));
-    } catch {
-      mainWorktreeRoot = path.dirname(gitCommonDir);
-    }
-  }
+  const anchorInfo = resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare);
+  const { mainWorktreeRoot, bareRepoRoot } = anchorInfo;
   const enclosingSet = new Set([
     ...findEnclosingRepoRoots(gitTop),
     ...(mainWorktreeRoot ? findEnclosingRepoRoots(mainWorktreeRoot) : []),
@@ -872,7 +927,7 @@ export function detectRepoIdentity(
   let remoteAmbiguous = false;
   let candidateRepoIds = [];
   let probeSandboxBlocked = false;
-  let repoId = `local:${normalizePosixPath(gitTop)}`;
+  let repoId = `local:${normalizePosixPath(mainWorktreeRoot ?? bareRepoRoot ?? gitTop)}`;
 
   if (remoteName !== undefined) {
     if (!Object.hasOwn(remotes, remoteName)) {
@@ -996,6 +1051,8 @@ export function detectRepoIdentity(
           inferredHost: inferHostFromRepoId(repoId),
         };
       }
+    } else if (anchorInfo.probeSandboxBlocked) {
+      probeSandboxBlocked = true;
     }
   }
 
