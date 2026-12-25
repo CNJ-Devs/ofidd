@@ -58,6 +58,7 @@ Default canonical hierarchy (only add lower layers when genuinely needed):
 3. Standalone spec docs (e.g., under `docs/` or `references/`) — deep cross-cutting specifications linked from upper docs.
 
 - **Anti-policy-inflation**: A single bug or correction is not a trigger to append permanent rules to the canonical agent entrypoint. Fix recurring issues via clearer code, types, tests, or local Tier-2 context first; global policy additions require explicit agreement.
+- **Abstract, positive-first normative rules**: Express durable normative rules (policies, specs, governance rules, and agent skills) as concise, abstract principles specifying the desired contract rather than patching individual counterexamples into rule prose. When removing an unwanted carve-out or legacy behavior, delete it and close any remaining genuine gap positively, reserving explicit prohibitions for core safety, security, or fail-closed red lines.
 
 ## Single-Owner & Structural Rules
 
@@ -70,7 +71,7 @@ Default canonical hierarchy (only add lower layers when genuinely needed):
 
 1. **Non-inferable CLI entrypoints and manual runbooks** remain Tier 3 (cite the base config; list target deltas only).
 2. **Cross-language specifications** remain Tier 3 alongside optional single-language starter scripts (prune drifted snippets only).
-3. **Distributable agent skill or prompt bundles (e.g., `skills/*`)** retain self-contained runtime contracts and guardrails (audit internal deduplication and source drift only).
+3. **Distributable agent skill or prompt bundles (e.g., `skills/*`)** retain self-contained runtime contracts and guardrails (exempt from Tier-1 prose stripping; still subject to internal deduplication, source-drift, and concise rule-authoring checks).
 4. **Comment-free data formats and explicit example templates** (e.g., strict `.json`, lockfiles, `.env.example`, `*.example.*`) are exempt from comment and default-duplication rules.
 5. **Defense-in-depth critical invariants** may coexist as a Tier-3 macro red line plus a Tier-2 local inline comment beside the enforced site.
 6. **Test-locked documentation anchors (`TEST-LOCKED`)**: Headings, tool names, or flags asserted by automated tests stay intact unless paired with a test update.
