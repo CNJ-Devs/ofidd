@@ -61,7 +61,7 @@
       }
     },
     "repoId": {
-      "description": "Canonical normalized repository identity: lowercase [host/]<full-repo-path> for remote repositories (preserving nested subgroups and self-hosted hosts) or local:<realpath> for local-only repositories.",
+      "description": "Canonical normalized repository identity: lowercase [host/]<full-repo-path> for remote repositories (preserving nested subgroups and self-hosted hosts) or local:<realpath> for local-only repositories (using the primary checkout path, or bare repository / shared Git anchor, across linked Git worktrees).",
       "$ref": "#/$defs/repoId"
     },
     "host": {
