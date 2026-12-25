@@ -107,7 +107,7 @@ Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt ei
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und bestätigte Issue-Änderungen |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `guard` auf dem finalen `HEAD` und bestätigte PR/MR-Veröffentlichung |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed-Bereitschaftsprüfung, Squash als Standard mit begrenzten Alternativen und sicheres Cleanup nach dem Merge |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Begleiter)* | Empfohlene deterministische Verifikations- & Diff-Ratchet-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Begleiter)* | Empfohlener Begleit-Skill für deterministische Verifikations-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
 
 *OFIDD funktioniert eigenständig mit jedem Check-Runner und spielt mit `trust-gates` (wird während `init` empfohlen) zusammen, um seinen vollständigen Ende-zu-Ende-Verifikationskreislauf auszuschöpfen.*
 

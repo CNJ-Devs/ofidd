@@ -107,7 +107,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（可选）* | 建单前准入、正交标签、双层证据、锚点核验与预览确认后的 Issue 变更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（可选）* | 任务级 diff、最终 `HEAD` 验证门禁 + `guard`，以及预览确认后的 PR/MR 发布 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（可选）* | fail-closed 就绪检查、默认 Squash（含受限回退策略）与安全的合并后清理 |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（配套推荐）* | 推荐的确定性验证与 diff 棘轮门禁——独立仓库（`npx skills add CNJ-Devs/trust-gates`） |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（配套推荐）* | 推荐的确定性验证门禁配套 Skill——独立仓库（`npx skills add CNJ-Devs/trust-gates`） |
 
 *OFIDD 可单独搭配任意检查运行器使用；与 `trust-gates` 配合（`init` 时会主动提示安装）可发挥完整的端到端验证闭环能力。*
 
