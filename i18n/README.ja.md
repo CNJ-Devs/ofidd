@@ -107,7 +107,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、プレビュー確認付き変更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `guard`、プレビュー確認付き PR/MR 公開 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（任意）* | fail-closed の準備確認、Squash 優先（制限付きフォールバックあり）、安全なマージ後クリーンアップ |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（コンパニオン推奨）* | 推奨の決定論的検証・差分ラチェットゲート — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（コンパニオン推奨）* | 決定論的検証ゲート用の推奨コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
 
 *OFIDD は任意のチェックランナーと単独でも動作し、`trust-gates`（`init` 時に導入を案内）と組み合わせることで完全なエンドツーエンド検証ループを発揮します。*
 
