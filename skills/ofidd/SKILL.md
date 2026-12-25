@@ -7,9 +7,10 @@ description: >-
   @review-note and Issue-linked TODO(#id) code anchors, orthogonal Type × Status
   issue governance with two-layer evidence, verification gates,
   commit-locked PR and Git history evidence trails, untracked pre-code alignment,
-  project config and baseline digests (`.ofidd/config.json`), atomic template upgrades
+  project config and baseline digests (`.ofidd/config.json`), zero-footprint
+  external harness mode (`<external-dir>/config.json`), atomic template upgrades
   and setup repair, pre-commit/PR guard and rule-conflict checks, and
-  repo-wide audit cleanups. Use when bootstrapping, upgrading, or repairing a repo's OFIDD setup, writing
+  repo-wide audit cleanups. Use when bootstrapping, upgrading, or repairing a repo's OFIDD setup (in-repo or external mode), writing
   code/docs/issues, reviewing diffs or PRs, or auditing stale docs.
 ---
 
@@ -25,15 +26,15 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
 6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, governance-rule validity, and inspection criteria.
-7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, repository governance rules, rollback-check discovery, baseline digests, four-state setup lifecycle, and version upgrades.
+7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness mode (`<external-dir>/config.json`), repository governance rules, rollback-check discovery, baseline digests, setup lifecycle, and version upgrades.
 
 ## Playbooks
 
 | Playbook | When to Use |
 | :--- | :--- |
-| **[`init`](playbooks/init.md)** | Bootstrap an `uninitialized` repository for OFIDD (e.g., `AGENTS.md`, `.ofidd/`, templates, and labels) |
-| **[`upgrade`](playbooks/upgrade.md)** | Upgrade or switch an intact (`outdated`) repository's pinned OFIDD `ref` and templates atomically |
-| **[`repair`](playbooks/repair.md)** | Restore a `broken` OFIDD setup non-destructively |
+| **[`init`](playbooks/init.md)** | Bootstrap an `uninitialized` repository for OFIDD (in-repo default or zero-footprint external binding) |
+| **[`upgrade`](playbooks/upgrade.md)** | Upgrade or switch an intact (`outdated`) repository's pinned OFIDD `ref` (and in-repo templates) atomically |
+| **[`repair`](playbooks/repair.md)** | Restore a `broken` in-repo or external OFIDD setup non-destructively |
 | **[`write`](playbooks/write.md)** | Write code, inline comments, docs, and Issues without creating drift |
 | **[`guard`](playbooks/guard.md)** | Guard uncommitted or PR diffs before commit/merge |
 | **[`audit`](playbooks/audit.md)** | Audit a full repository read-only first (e.g., on brownfield adoption, major refactors/rule changes, or pre-release) and migrate stale docs |

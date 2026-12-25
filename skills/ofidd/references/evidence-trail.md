@@ -33,12 +33,13 @@ Verification gates are orthogonal to [Inspection Criteria](inspection-criteria.m
 Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Inspection Criteria](inspection-criteria.md)), and link or close related Issues in the PR/MR body.
 
 - **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, recovery proposals when required, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
+- **External mode on non-OFIDD repositories** ([Project Config & Sync](project-config.md)): Honor existing GitHub/GitLab PR/MR templates (including alternative native locations) with zero writes. When no repository template exists, apply [`pull_request_template.md`](../assets/templates/pull_request_template.md) purely at draft time (zero repo files) using upstream-natural phrasing — omitting OFIDD branding (e.g., replacing OFIDD-specific check wording with plain verification wording) and never leaking host-local or external workspace paths.
 
 ### Rollback and Recovery
 
 Use two layers to decide whether the PR/MR needs a reviewable recovery proposal.
 
-1. **Repository check** — A positive result from the optional [deterministic check](project-config.md#7-rollback-check-script) requires an explicit declaration. If the check matched a path but the entire change is provably safe to revert, a one-line justification suffices.
+1. **Repository check** — A positive result from the optional [deterministic check](project-config.md#8-rollback-check-script) requires an explicit declaration. If the check matched a path but the entire change is provably safe to revert, a one-line justification suffices.
 2. **Semantic review** — Even with a negative result or no check, require a plan whenever plain `git revert` cannot safely restore the pre-change state. Consider destructive changes, mutations to persisted or external state, and recovery steps that must run in order. Even additive changes can become unsafe to revert once new writes or consumers depend on them.
 
 When either layer triggers, complete **Rollback / Recovery** with the justification above or the recovery steps and preconditions for running the old version again. If downgrade is unsafe, declare **forward-fix only** and give the repair path. When neither triggers, remove the section and omit `git revert` boilerplate.
@@ -51,6 +52,7 @@ Pull Request and Merge Request threads live on the Git hosting platform. **Git c
 
 - **Content restraint (compact offline record)**: Never copy the full PR/MR body into the commit message, repeat linked Issue closures already tracked on the PR/MR, or enumerate changed files or intermediate commit chatter.
 - **`Refs:`**: Link the commit to the PR/MR that introduced it (`PR #<n>` or `MR !<n>`). The PR/MR body already links the Issues, completing the `Commit → PR/MR → Issue` chain. Use `None` when no PR/MR exists (e.g., initial repository setup).
+- **Upstream commit style precedence**: On non-OFIDD repositories in external mode ([Project Config & Sync](project-config.md)), documented or established repository commit conventions (e.g., `CONTRIBUTING.md`) override [`commit-message.md`](../assets/templates/commit-message.md) trailers while preserving concise, factual commit messages.
 
 ### Authoritative Recovery Record
 
@@ -79,6 +81,6 @@ Examples:
 
 ## 5. Boundaries
 
-- **One-off artifacts stay out of Git tracking**: Do not commit disposable verification outputs as tracked files (e.g., verification logs, gate receipts, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots).
+- **One-off artifacts stay out of Git tracking**: Do not commit disposable verification outputs as tracked files (e.g., verification logs, gate receipts, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots). In external mode ([Project Config & Sync](project-config.md)), keep receipts, temporary payload files, and external runner configs strictly outside the target worktree and `.git/` (preferring stdout-only output, stdin/structured API arguments, or `<external-dir>/runtime/`).
 - **Real test fixtures stay tracked**: Automated test fixtures intentionally exercised by the test suite are source code, not scratch evidence.
 - **Landed history stays immutable**: Never rewrite already-landed commits or edit merged PRs/MRs and closed Issues. Address missing historical evidence forward-only (e.g., via a comment or follow-up Issue when risk remains), updating only active open PRs/MRs and Issues.

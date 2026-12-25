@@ -112,9 +112,9 @@ function validateCheckResult(result) {
   return { required, reasons };
 }
 
-async function invokeCheck(realRoot, scriptPath, input) {
+async function invokeCheck(scriptRoot, scriptPath, input) {
   return withCapturedConsole(async () => {
-    const { state, absTarget } = inspectExistingTarget(realRoot, scriptPath);
+    const { state, absTarget } = inspectExistingTarget(scriptRoot, scriptPath);
     if (state !== 'file') throw new Error(`Unsafe rollback check: ${scriptPath} (${state})`);
     const mod = await import(pathToFileURL(absTarget).href);
     if (typeof mod.default !== 'function') throw new Error('Expected a default rollback-check function');
@@ -137,11 +137,12 @@ function stripHtmlComments(line, state) {
   });
 }
 
-function hasRecoveryNote(markdown) {
+function inspectRecoverySection(markdown) {
   let fence = null;
   let listContentIndent = 0;
   const commentState = { inComment: false };
   let inSection = false;
+  let hasHeading = false;
   for (let line of markdown.split(/\r\n?|\n/)) {
     const prefix = line.match(CONTAINER_PREFIX)[0];
     const depth = prefix.split('>').length - 1;
@@ -170,16 +171,23 @@ function hasRecoveryNote(markdown) {
 
     line = stripHtmlComments(line, commentState);
     if (!inSection) {
-      inSection = RECOVERY_HEADING.test(line);
+      if (RECOVERY_HEADING.test(line)) {
+        hasHeading = true;
+        inSection = true;
+      }
       continue;
     }
     if (NEXT_SECTION_HEADING.test(line)) break;
     const stripped = line.replace(CONTAINER_PREFIX, '');
     if (SUBHEADING.test(stripped)) continue;
     const content = stripped.replace(/\s/g, '');
-    if (content && !EMPTY_SCAFFOLDING.test(content)) return true;
+    if (content && !EMPTY_SCAFFOLDING.test(content)) return { hasHeading: true, hasNote: true };
   }
-  return false;
+  return { hasHeading, hasNote: false };
+}
+
+function hasRecoveryNote(markdown) {
+  return inspectRecoverySection(markdown).hasNote;
 }
 
 export async function runRollbackCheck(
@@ -190,14 +198,73 @@ export async function runRollbackCheck(
     targetRef,
     templatesDir = DEFAULT_TEMPLATES_DIR,
     recordedTemplatesDir,
+    inRepo = false,
+    external = false,
+    externalDir,
+    remote,
+    env = process.env,
+    homeDir,
   } = {},
 ) {
   if (head != null && base == null) throw new Error('--head requires --base');
   const normalizedFiles = files === undefined ? undefined : normalizeFilePaths(files);
   const realRoot = assertValidOutDir(repoDir);
-  const { state, reasons: setupReasons, config, rollbackCheckScript } = inspectSetup(realRoot, {
-    entrypoint, targetRef, templatesDir, recordedTemplatesDir,
+  const setup = inspectSetup(realRoot, {
+    entrypoint,
+    targetRef,
+    templatesDir,
+    recordedTemplatesDir,
+    inRepo,
+    external,
+    externalDir,
+    remote,
+    env,
+    ...(homeDir !== undefined ? { homeDir } : {}),
   });
+  const { activeMode, state, reasons: setupReasons, config, external: externalMeta, rollbackCheckScript } = setup;
+
+  if (activeMode === 'external') {
+    if (state === 'blocked') {
+      throw new Error(`sandbox_read_blocked: ${setupReasons.join(', ')}`);
+    }
+    if (['unsafe', 'invalid_json', 'schema_invalid', 'sandbox_blocked'].includes(config.external.status)) {
+      throw new Error(`${config.external.path}: ${config.external.status} (${config.external.errors.join('; ')})`);
+    }
+    if (state === 'broken') {
+      throw new Error(`broken_setup: ${setupReasons.join(', ')}`);
+    }
+    // Never execute rollback modules from an unbound/uninitialized external workspace.
+    if (config.external.status !== 'valid' || !setup.intact) {
+      return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
+    }
+    if (externalMeta.remoteAmbiguous) {
+      throw new Error('ambiguous_remote: pass --remote <name> to select the canonical binding');
+    }
+    const { path: scriptPath, status } = rollbackCheckScript;
+    if (status === 'sandbox_blocked' || status === 'missing' || status === 'unsafe') {
+      throw new Error(`${status}_rollback_check_script: ${scriptPath}`);
+    }
+    if (status === 'none') {
+      return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
+    }
+    const scriptRoot = assertValidOutDir(externalMeta.externalDir);
+    const { required, reasons } = await invokeCheck(scriptRoot, scriptPath, {
+      base: base ?? null, head: head ?? null, files: collectChangedFiles(realRoot, { base, head, files: normalizedFiles }),
+    });
+    // On external non-OFIDD repos, validate the OFIDD heading when present; otherwise defer
+    // upstream-native recovery heading validation to semantic review instead of false-failing.
+    let prBodyChecked = false;
+    let prBodyValid = null;
+    if (required && prBodyFile !== undefined) {
+      const recovery = inspectRecoverySection(fs.readFileSync(prBodyFile, 'utf8'));
+      if (recovery.hasHeading) {
+        prBodyChecked = true;
+        prBodyValid = recovery.hasNote;
+      }
+    }
+    return { configured: true, scriptPath, required, reasons, prBodyChecked, prBodyValid };
+  }
+
   for (const file of [config.main, config.local]) {
     if (['unsafe', 'invalid_json', 'schema_invalid'].includes(file.status)) {
       throw new Error(`${file.path}: ${file.status} (${file.errors.join('; ')})`);
@@ -227,8 +294,8 @@ export async function runRollbackCheck(
 
 const USAGE = `Usage: run-rollback-check.mjs [--repo <dir>] [--base <ref> [--head <ref>]] [--files-json <json-array>]
   [--pr-body-file <path>] [--entrypoint <relPath>] [--target-ref <ref>] [--templates-dir <dir>]
-  [--recorded-templates-dir <dir>] [-h|--help]
-Imports the repository check and calls its default export with { base, head, files } (Node.js >= 20).`;
+  [--recorded-templates-dir <dir>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>] [-h|--help]
+Imports the repository or external rollback check and calls its default export with { base, head, files } (Node.js >= 20).`;
 
 async function main() {
   let diagnostics = '';
@@ -247,6 +314,10 @@ async function main() {
         'target-ref': { type: 'string' },
         'templates-dir': { type: 'string' },
         'recorded-templates-dir': { type: 'string' },
+        'in-repo': { type: 'boolean', default: false },
+        external: { type: 'boolean', default: false },
+        'external-dir': { type: 'string' },
+        remote: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -263,6 +334,10 @@ async function main() {
       targetRef: values['target-ref'],
       templatesDir: values['templates-dir'],
       recordedTemplatesDir: values['recorded-templates-dir'],
+      inRepo: values['in-repo'],
+      external: values.external,
+      externalDir: values['external-dir'],
+      remote: values.remote,
     });
     if (diagnostics) process.stderr.write(diagnostics);
     console.log(JSON.stringify(result));
