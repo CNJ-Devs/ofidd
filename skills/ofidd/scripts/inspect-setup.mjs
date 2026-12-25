@@ -636,12 +636,10 @@ export function deriveRepoKey(repoId) {
   return `${makeSlug(slugSource, 40, 'repo')}-${digest}`;
 }
 
-export function deriveWorktreeBranchKey(worktreePath, branchOrDetached) {
+export function deriveWorktreeKey(worktreePath) {
   const normWt = normalizePosixPath(String(worktreePath ?? ''));
-  const normRef = String(branchOrDetached ?? 'unborn');
-  const seed = `${normWt}\0${normRef}`;
-  const digest = crypto.createHash('sha256').update(seed, 'utf8').digest('hex').slice(0, 12);
-  const slug = makeSlug(`${path.basename(normWt)}-${normRef}`, 40, 'worktree');
+  const digest = crypto.createHash('sha256').update(normWt, 'utf8').digest('hex').slice(0, 12);
+  const slug = makeSlug(path.basename(normWt), 40, 'worktree');
   return `${slug}-${digest}`;
 }
 
@@ -671,13 +669,14 @@ export function resolveExternalRoot({ env = process.env, homeDir = os.homedir() 
 export function resolveExternalPaths({
   repoId,
   worktreePath,
-  branchKey = 'unborn',
+  isLinkedWorktree = false,
   externalDir,
   env = process.env,
   homeDir = os.homedir(),
 } = {}) {
   const repoKey = deriveRepoKey(repoId);
-  const worktreeBranchKey = deriveWorktreeBranchKey(worktreePath ?? repoId, branchKey);
+  const linked = Boolean(isLinkedWorktree);
+  const worktreeKey = linked ? deriveWorktreeKey(worktreePath ?? repoId) : null;
 
   let source;
   let externalRoot = null;
@@ -692,17 +691,28 @@ export function resolveExternalPaths({
     resolvedExternalDir = path.join(externalRoot, 'projects', repoKey);
   }
 
-  const prepDir = path.join(resolvedExternalDir, 'prep');
+  const rootPrepDir = path.join(resolvedExternalDir, 'prep');
+  const rootRuntimeDir = path.join(resolvedExternalDir, 'runtime');
+  const worktreesDir = path.join(resolvedExternalDir, 'worktrees');
+  const worktreeDir = linked ? path.join(worktreesDir, worktreeKey) : null;
+  const ephemeralRoot = linked ? worktreeDir : resolvedExternalDir;
+  const prepDir = path.join(ephemeralRoot, 'prep');
+  const runtimeDir = path.join(ephemeralRoot, 'runtime');
   return {
     source,
     externalRoot,
     repoKey,
-    worktreeBranchKey,
+    isLinkedWorktree: linked,
+    worktreeKey,
     externalDir: resolvedExternalDir,
+    worktreesDir,
+    worktreeDir,
     configPath: path.join(resolvedExternalDir, 'config.json'),
+    rootPrepDir,
+    rootRuntimeDir,
     prepDir,
-    alignmentDir: path.join(prepDir, worktreeBranchKey),
-    runtimeDir: path.join(resolvedExternalDir, 'runtime'),
+    alignmentDir: prepDir,
+    runtimeDir,
   };
 }
 
@@ -788,12 +798,12 @@ export function detectRepoIdentity(
       gitTop: realRoot,
       gitDir: null,
       gitCommonDir: null,
+      isLinkedWorktree: false,
       mainWorktreeRoot: null,
       enclosingRepoRoots: findEnclosingRepoRoots(realRoot),
       hasHead: false,
       branch: null,
       detached: false,
-      branchKey: 'non-git',
       remotes: {},
       selectedRemote: null,
       remoteAmbiguous: false,
@@ -811,6 +821,19 @@ export function detectRepoIdentity(
   const rawCommonDir = execGit(realRoot, ['rev-parse', '--git-common-dir'])?.trim();
   const gitDir = rawGitDir ? path.resolve(realRoot, rawGitDir) : null;
   const gitCommonDir = rawCommonDir ? path.resolve(realRoot, rawCommonDir) : gitDir;
+  let isLinkedWorktree = false;
+  if (gitDir && gitCommonDir) {
+    let left;
+    let right;
+    try {
+      left = resolveCanonicalPath(gitDir);
+      right = resolveCanonicalPath(gitCommonDir);
+    } catch {
+      left = path.resolve(gitDir);
+      right = path.resolve(gitCommonDir);
+    }
+    isLinkedWorktree = CASE_FOLD ? left.toLowerCase() !== right.toLowerCase() : left !== right;
+  }
   const isBare = execGit(realRoot, ['rev-parse', '--is-bare-repository'])?.trim() === 'true';
   let mainWorktreeRoot = null;
   if (!isBare && gitCommonDir && path.basename(gitCommonDir).toLowerCase() === '.git') {
@@ -830,7 +853,6 @@ export function detectRepoIdentity(
   const hasHead = headSha !== null;
   const branch = execGit(realRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])?.trim() || null;
   const detached = hasHead && branch === null;
-  const branchKey = branch ? `branch:${branch}` : detached ? `detached:${headSha.slice(0, 12)}` : 'unborn';
 
   const remoteNames = (execGit(realRoot, ['remote']) ?? '')
     .split(/\r?\n/)
@@ -958,12 +980,12 @@ export function detectRepoIdentity(
           gitTop,
           gitDir,
           gitCommonDir,
+          isLinkedWorktree,
           mainWorktreeRoot,
           enclosingRepoRoots,
           hasHead,
           branch,
           detached,
-          branchKey,
           remotes,
           selectedRemote,
           remoteAmbiguous,
@@ -982,12 +1004,12 @@ export function detectRepoIdentity(
     gitTop,
     gitDir,
     gitCommonDir,
+    isLinkedWorktree,
     mainWorktreeRoot,
     enclosingRepoRoots,
     hasHead,
     branch,
     detached,
-    branchKey,
     remotes,
     selectedRemote,
     remoteAmbiguous,
@@ -1020,12 +1042,17 @@ function validateExternalDirSafety(targetDir, gitInfo, env = process.env, childD
   const baseCheck = checkDirComponentsSafety(targetDir);
   if (!baseCheck.safe) return baseCheck;
 
+  let firstUnsafeChild = null;
   for (const childDir of childDirs) {
     if (childDir !== undefined) {
       const childCheck = checkDirComponentsSafety(childDir);
-      if (!childCheck.safe) return childCheck;
+      if (!childCheck.safe) {
+        if (childCheck.sandboxBlocked) return childCheck;
+        if (!firstUnsafeChild) firstUnsafeChild = childCheck;
+      }
     }
   }
+  if (firstUnsafeChild) return firstUnsafeChild;
 
   let canonicalExt;
   try {
@@ -1728,12 +1755,15 @@ function inspectOptionalExternalFile(
   const key = normalizeCollisionKey(relPath, caseInsensitive);
   const prepKey = normalizeCollisionKey('prep', caseInsensitive);
   const runtimeKey = normalizeCollisionKey('runtime', caseInsensitive);
+  const worktreesKey = normalizeCollisionKey('worktrees', caseInsensitive);
   const collides =
     forbiddenKeys.has(key) ||
     key === prepKey ||
     key.startsWith(`${prepKey}/`) ||
     key === runtimeKey ||
-    key.startsWith(`${runtimeKey}/`);
+    key.startsWith(`${runtimeKey}/`) ||
+    key === worktreesKey ||
+    key.startsWith(`${worktreesKey}/`);
 
   if (collides) {
     return { path: relPath, source, status: 'unsafe', targetState: 'collision', symlinkPath: null };
@@ -1867,6 +1897,70 @@ function inspectRegularFilesInDir(dirPath) {
     }
   }
   if (sawIncomplete) return sawIncomplete;
+  return hasPresent ? 'present' : 'empty';
+}
+
+function inspectExternalPrepDrafts(extPaths) {
+  let hasPresent = false;
+  let sawBlocked = false;
+  let sawUnreadable = false;
+
+  const recordState = (state) => {
+    if (state === 'blocked') sawBlocked = true;
+    else if (state === 'unreadable') sawUnreadable = true;
+    else if (state === 'present') hasPresent = true;
+  };
+
+  // Covers primary prep/ and any legacy prep/<old-key>/ subdirectories.
+  recordState(inspectRegularFilesInDir(extPaths.rootPrepDir));
+
+  let wtSt;
+  try {
+    wtSt = fs.lstatSync(extPaths.worktreesDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      wtSt = null;
+    } else if (isAccessDeniedError(err)) {
+      sawBlocked = true;
+      wtSt = null;
+    } else {
+      sawUnreadable = true;
+      wtSt = null;
+    }
+  }
+
+  if (wtSt) {
+    if (wtSt.isSymbolicLink() || !wtSt.isDirectory()) {
+      sawUnreadable = true;
+    } else {
+      let names;
+      try {
+        names = fs.readdirSync(extPaths.worktreesDir);
+      } catch (err) {
+        if (isAccessDeniedError(err)) sawBlocked = true;
+        else sawUnreadable = true;
+        names = [];
+      }
+      for (const name of names) {
+        const entryPath = path.join(extPaths.worktreesDir, name);
+        let entrySt;
+        try {
+          entrySt = fs.lstatSync(entryPath);
+        } catch (err) {
+          if (err && err.code === 'ENOENT') continue;
+          if (isAccessDeniedError(err)) sawBlocked = true;
+          else sawUnreadable = true;
+          continue;
+        }
+        if (entrySt.isSymbolicLink() || !entrySt.isDirectory()) continue;
+        // Scan only each linked worktree's prep/ directory; ignore runtime/.
+        recordState(inspectRegularFilesInDir(path.join(entryPath, 'prep')));
+      }
+    }
+  }
+
+  if (sawBlocked) return 'blocked';
+  if (sawUnreadable) return 'unreadable';
   return hasPresent ? 'present' : 'empty';
 }
 
@@ -2100,6 +2194,7 @@ function resolveEffectiveExternalConfig(extConfig, gitInfo, extPaths, extRulesFi
     ref: extConfig.ref,
     repoId: extConfig.repoId,
     host: extConfig.host ?? gitInfo.inferredHost ?? null,
+    prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
     runtimeDir: extPaths.runtimeDir,
     skills: isPlainObject(extConfig.skills) ? { ...extConfig.skills } : {},
@@ -2174,22 +2269,30 @@ export function inspectSetup(
   const extPaths = resolveExternalPaths({
     repoId: gitInfo.repoId,
     worktreePath: gitInfo.gitTop,
-    branchKey: gitInfo.branchKey,
+    isLinkedWorktree: gitInfo.isLinkedWorktree,
     externalDir,
     env,
     homeDir,
   });
 
-  // Probe external safety & binding read-only. If only a child dir (e.g., prep/) is sandbox-blocked,
-  // still read config.json from the safe base dir so promotion/dormancy accurately reports prepDraftsState: 'blocked'.
+  // Probe external safety & binding read-only. Whenever the base external dir itself is safe,
+  // still read config.json so inspectExternalPrepDrafts detects child EACCES (blocked > broken).
   const baseExtSafety = validateExternalDirSafety(extPaths.externalDir, gitInfo, env);
+  const extChildDirs = [...new Set([
+    extPaths.rootPrepDir,
+    extPaths.rootRuntimeDir,
+    extPaths.worktreesDir,
+    extPaths.worktreeDir,
+    extPaths.prepDir,
+    extPaths.runtimeDir,
+  ].filter(Boolean))];
   const extSafety = validateExternalDirSafety(
     extPaths.externalDir,
     gitInfo,
     env,
-    [extPaths.prepDir, extPaths.alignmentDir, extPaths.runtimeDir],
+    extChildDirs,
   );
-  const canInspectExtConfig = extSafety.safe || (baseExtSafety.safe && extSafety.sandboxBlocked);
+  const canInspectExtConfig = baseExtSafety.safe;
   const extConfigInfo = canInspectExtConfig
     ? inspectExternalConfigFile(extPaths.externalDir, extPaths.configPath, externalSchema)
     : {
@@ -2284,7 +2387,7 @@ export function inspectSetup(
       extConfigInfo.status === 'valid' &&
       extConfigInfo.value.repoId === gitInfo.repoId,
   );
-  const prepDraftsState = matchingExternalBinding ? inspectRegularFilesInDir(extPaths.prepDir) : 'none';
+  const prepDraftsState = matchingExternalBinding ? inspectExternalPrepDrafts(extPaths) : 'none';
   const hasExternalPrepDrafts =
     prepDraftsState === 'present' ? true : prepDraftsState === 'empty' || prepDraftsState === 'none' ? false : null;
   const noneFile = { path: null, source: 'none', status: 'none' };
@@ -2299,8 +2402,11 @@ export function inspectSetup(
     source: extPaths.source,
     repoId: gitInfo.repoId,
     repoKey: extPaths.repoKey,
-    worktreeBranchKey: extPaths.worktreeBranchKey,
+    isLinkedWorktree: extPaths.isLinkedWorktree,
+    worktreeKey: extPaths.worktreeKey,
     externalDir: extPaths.externalDir,
+    worktreesDir: extPaths.worktreesDir,
+    worktreeDir: extPaths.worktreeDir,
     configPath: extPaths.configPath,
     prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
