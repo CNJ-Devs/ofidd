@@ -14,3 +14,12 @@ This repository is the canonical home of **Invariant-Driven Development (IDD)** 
 ## Verification Checks
 
 Before opening or updating a PR—and after any subsequent edits before merge—run all checks defined in [`.github/workflows/verify.yml`](.github/workflows/verify.yml) (the single source of truth for all automated repository checks) on the latest `HEAD`.
+
+## Interim Review Discipline *(Temporary)*
+
+*Temporary placeholder for this repository until a standalone review harness replaces it — delete this entire section when migrating.*
+
+- **Goal-bounded scope**: Judge review findings strictly by the linked Issue or pre-code alignment goal, stated contract/threat model, and explicit non-goals — neither by which files were touched nor by an arbitrary round cap.
+- **Full in-scope convergence**: Resolve every genuine in-scope defect (contract/rule violation, logic error, conflict, or redundancy) regardless of round count.
+- **Strict out-of-scope isolation**: Never absorb out-of-scope changes on touched files into the active PR; file unrelated bugs and worthwhile follow-ups as separate Issues (or obtain explicit owner approval before expanding scope), and dismiss hypothetical scenarios outside the stated threat model.
+- **Delegated independent reviews**: Supply the goal, in-scope boundaries, and non-goals up front, request separate in-scope vs. out-of-scope reporting, and keep review anchored on the original goal rather than pivoting onto incidental prior-round fixes.
