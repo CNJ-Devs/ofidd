@@ -8,8 +8,8 @@ description: >-
   issue governance with two-layer evidence, verification gates,
   commit-locked PR and Git history evidence trails, untracked pre-code alignment,
   project config and baseline digests (`.ofidd/config.json`), atomic template upgrades
-  and setup repair, pre-commit/PR drift-guard and rule-conflict checks, and
-  repo-wide drift-audit cleanups. Use when bootstrapping, upgrading, or repairing a repo's OFIDD setup, writing
+  and setup repair, pre-commit/PR guard and rule-conflict checks, and
+  repo-wide audit cleanups. Use when bootstrapping, upgrading, or repairing a repo's OFIDD setup, writing
   code/docs/issues, reviewing diffs or PRs, or auditing stale docs.
 ---
 
@@ -24,7 +24,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
 4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
-6. [Drift Rules](references/drift-rules.md) — Shared reading prerequisite, drift-check, and rule-consistency criteria for diff and full-repo reviews.
+6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, inspection, and rule-consistency criteria for diff and full-repo reviews.
 7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, repository governance rules, rollback-check discovery, baseline digests, four-state setup lifecycle, and version upgrades.
 
 ## Playbooks
@@ -35,8 +35,8 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 | **[`upgrade`](playbooks/upgrade.md)** | Upgrade or switch an intact (`outdated`) repository's pinned OFIDD `ref` and templates atomically |
 | **[`repair`](playbooks/repair.md)** | Restore a `broken` OFIDD setup non-destructively |
 | **[`write`](playbooks/write.md)** | Write code, inline comments, docs, and Issues without creating drift |
-| **[`drift-guard`](playbooks/drift-guard.md)** | Guard uncommitted or PR diffs before commit/merge |
-| **[`drift-audit`](playbooks/drift-audit.md)** | Audit a full repository read-only first (e.g., on brownfield adoption, major refactors/rule changes, or pre-release) and migrate stale docs |
+| **[`guard`](playbooks/guard.md)** | Guard uncommitted or PR diffs before commit/merge |
+| **[`audit`](playbooks/audit.md)** | Audit a full repository read-only first (e.g., on brownfield adoption, major refactors/rule changes, or pre-release) and migrate stale docs |
 
 ## Execution Rule
 

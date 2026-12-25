@@ -18,7 +18,7 @@
 ## Pre-Review Checks
 <!-- Check each box only when verified on final HEAD. If no verification gate applies, replace the first checkbox with `- N/A — <brief reason>` instead of ticking it blindly. -->
 - [ ] Passed applicable verification gates (recorded in `## Verification Evidence`)
-- [ ] Passed the OFIDD drift checks
+- [ ] Passed the OFIDD inspection checks
 
 ## Linked Issues
 <!-- One per line: `- Closes #<id>` when resolved, `- #<id> — <brief note>` when related/partial (stays open), or `- None`. -->

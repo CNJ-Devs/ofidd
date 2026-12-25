@@ -1,6 +1,6 @@
 # `repair` — Restore OFIDD Setup Integrity
 
-Load [Project Config & Sync](../references/project-config.md). Limit repairs strictly to OFIDD setup integrity (codebase or doc drift stays under [`drift-guard`](drift-guard.md) / [`drift-audit`](drift-audit.md)).
+Load [Project Config & Sync](../references/project-config.md). Limit repairs strictly to OFIDD setup integrity (codebase or doc drift stays under [`guard`](guard.md) / [`audit`](audit.md)).
 
 ## Workflow
 
@@ -22,4 +22,4 @@ Load [Project Config & Sync](../references/project-config.md). Limit repairs str
 
 4. **Verify**
    - On a **metadata-only repair**, skip template rendering and `--check`: re-run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 (passing `--target-ref <ref>` only when it matches the active renderer — confirming `intact: true`, `reasons: []`), run post-mutation validation per [Project Config & Sync](../references/project-config.md), and check relative links in modified docs. On **template/config recovery (or confirmed repair-and-upgrade)**, verify per [`init`](init.md) step 7 using the confirmed target `ref`'s renderer (treating preserved `equal` or `equal_to_target` templates as untouched under its `--check` skip rule, and ignoring retained obsolete `extra` files alongside unrelated ones).
-   - Offer [`drift-guard`](drift-guard.md) or [`drift-audit`](drift-audit.md) separately for unrelated code or doc drift noticed during inspection.
+   - Offer [`guard`](guard.md) or [`audit`](audit.md) separately for unrelated code or doc drift noticed during inspection.

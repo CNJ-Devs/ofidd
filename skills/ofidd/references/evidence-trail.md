@@ -22,11 +22,11 @@ Passing bar (tool- and runner-agnostic):
 - **Objective proof recorded**: Record the exact command(s) or gate runner invocation and observed outcome in the PR/MR body and default-branch commit `Evidence:`. Keep raw logs, receipts, and screenshots out of Git tracking (see Boundaries below).
 - **Explicit applicability**: Use `N/A` with a brief reason only when no verification gate applies.
 
-Verification gates are orthogonal to [Drift Rules](drift-rules.md): verification gates establish that the change satisfies its acceptance and safety criteria, while drift checks verify documentation, code-anchor, and tracking hygiene. Both are checked independently before review.
+Verification gates are orthogonal to [Inspection Criteria](inspection-criteria.md): verification gates establish that the change satisfies its acceptance and safety criteria, while inspection checks verify documentation, code-anchor, governance, and tracking hygiene. Both are checked independently before review.
 
 ## 2. PR/MR Description & Verification Proof
 
-Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Drift Rules](drift-rules.md)), and link or close related Issues in the PR/MR body.
+Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Inspection Criteria](inspection-criteria.md)), and link or close related Issues in the PR/MR body.
 
 - **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, recovery proposals when required, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
 

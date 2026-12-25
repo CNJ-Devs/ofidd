@@ -1,6 +1,6 @@
-# `drift-audit` — Whole-Repository Hygiene & Drift Audit
+# `audit` — Whole-Repository Hygiene & Governance Audit
 
-Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical references for exact rules and exemptions (including any active repository governance rules per [Project Config & Sync](../references/project-config.md)). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
+Load [Inspection Criteria](../references/inspection-criteria.md) and follow its linked canonical references for exact rules and exemptions (including any active repository governance rules per [Project Config & Sync](../references/project-config.md)). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
 
 **Default behavior: Read-only audit first.** Do not delete files or create or update Issues until the user confirms the triage table, unless cleanup execution was explicitly requested.
 
@@ -8,10 +8,10 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
 
 1. **Inventory & Read Context**
    - List tracked docs, agent entrypoints, repository rules, templates, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included).
-   - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Drift Rules](../references/drift-rules.md). When auditing a large repository in batches, run a cross-batch check for rule conflicts spanning batches so domain boundaries do not hide contradictions.
+   - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Inspection Criteria](../references/inspection-criteria.md). When auditing a large repository in batches, run a cross-batch check for rule conflicts spanning batches so domain boundaries do not hide contradictions.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
-   - Evaluate the inventory against the shared checks in [Drift Rules](../references/drift-rules.md), and assign each item an action:
+   - Evaluate the inventory against the shared checks in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
      - `DEDUP` — Duplicated rules or agent entrypoints; consolidate into the single canonical owner and replace extras with links (or a one-line pointer or symlink for host-required aliases).
@@ -34,5 +34,5 @@ Load [Drift Rules](../references/drift-rules.md) and follow its linked canonical
    - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
 
 4. **Post-Cleanup Verification**
-   - After applying approved cleanups, re-check the shared checks from [Drift Rules](../references/drift-rules.md) (including relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
+   - After applying approved cleanups, re-check the shared checks from [Inspection Criteria](../references/inspection-criteria.md) (including relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
    - Once cleanup checks pass and changes are ready to publish, offer the optional `ofidd-pr` skill (if installed) as the next step — never push or open a PR unprompted.

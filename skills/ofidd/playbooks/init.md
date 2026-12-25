@@ -13,7 +13,7 @@ Load [Project Config & Sync](../references/project-config.md), [Three-Tier Infor
    - Create the file if absent, or update it in place without duplicating existing commands or rules. Keep only active repository red lines, verification commands, and — if not already present — a brief OFIDD pointer (do **not** copy rules from `references/` into `AGENTS.md`):
 
    ```markdown
-   ## Documentation & Drift Rules (`ofidd`)
+   ## Documentation & Governance Rules (`ofidd`)
 
    This repository follows [OFIDD](https://github.com/CNJ-Devs/ofidd). When writing changes, updating docs, comments, or code anchors, managing Issues, preparing PR evidence, or checking for drift, load and follow the `ofidd` skill as the sole authoritative rule source. If it is not installed locally, install it (e.g., `npx skills add CNJ-Devs/ofidd`) or read the canonical specification under `skills/ofidd/` at the link above.
    ```
@@ -43,4 +43,4 @@ Load [Project Config & Sync](../references/project-config.md), [Three-Tier Infor
 
 7. **Verify**
    - Re-run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per step 1 (passing the same `--entrypoint <path>` if non-`AGENTS.md`, and `--target-ref <ref>` matching the active renderer — confirming `intact: true`, `reasons: []`, and `state: "up-to-date"`), run post-mutation validation per [Project Config & Sync](../references/project-config.md), and verify rendered templates: when no template is customized, opted out, or intentionally preserved untouched, run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --check .` to verify canonical LF byte parity — treating `missing`, `drifted`, or `symlinks` in its JSON output as failures and ignoring unrelated non-OFIDD `extra` files — and use `--out . --overwrite` only for pure line-ending drift; if any template is customized, opted out, or intentionally preserved untouched, skip `--check`, never run `--overwrite`, and validate YAML/Markdown syntax directly.
-   - If bootstrapping a brownfield repo with legacy docs, offer to run [`drift-audit`](drift-audit.md) next; once setup is complete, note that optional sibling skills (`ofidd-issue`, `ofidd-pr`, `ofidd-merge`) can be used when installed.
+   - If bootstrapping a brownfield repo with legacy docs, offer to run [`audit`](audit.md) next; once setup is complete, note that optional sibling skills (`ofidd-issue`, `ofidd-pr`, `ofidd-merge`) can be used when installed.
