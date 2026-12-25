@@ -77,9 +77,12 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 无需输入命令，直接用自然语言告诉你的 Agent：
 
-- **初始化仓库**——配置 `AGENTS.md`、`.ofidd/`、Issue/PR 模板与可选标签，不覆盖已有文件。
+- **初始化仓库**——配置 `AGENTS.md`、`.ofidd/`、Issue/PR 模板与可选标签，不覆盖已有文件（或使用外部模式在仓外绑定，目标仓库零痕迹）。
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **日常开发编写**——在实现改动的同时保持代码、行内注释、文档与 Issue 一致。
   ```text

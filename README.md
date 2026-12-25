@@ -75,9 +75,12 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 
 No commands needed — just ask your agent in plain language:
 
-- **Set up a repository** — configures `AGENTS.md`, `.ofidd/`, Issue/PR templates, and optional labels without overwriting existing files.
+- **Set up a repository** — configures `AGENTS.md`, `.ofidd/`, Issue/PR templates, and optional labels without overwriting existing files (or use external mode to bind out-of-repo with zero repository footprint).
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **Write changes drift-free** — keeps code, inline comments, docs, and Issues aligned as you build.
   ```text

@@ -77,9 +77,12 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 コマンド入力は不要です。自然な言葉でエージェントに指示してください：
 
-- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、`.ofidd/`、Issue/PR テンプレート、任意のラベルを構成します。
+- **リポジトリを初期セットアップする** — 既存ファイルを上書きせず、`AGENTS.md`、`.ofidd/`、Issue/PR テンプレート、任意のラベルを構成します（または外部モードでリポジトリ外にバインドし、対象リポジトリに痕跡を残しません）。
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **ドリフトなしで変更を実装する** — 実装に合わせてコード、インラインコメント、ドキュメント、Issue の整合を保ちます。
   ```text

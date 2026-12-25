@@ -77,9 +77,12 @@ Mantener especificaciones persistentes en prosa en paralelo al código (un patr�
 
 Sin comandos especiales — pídeselo a tu agente en lenguaje natural:
 
-- **Configurar un repositorio** — prepara `AGENTS.md`, `.ofidd/`, plantillas de Issue/PR y etiquetas opcionales sin sobrescribir archivos existentes.
+- **Configurar un repositorio** — prepara `AGENTS.md`, `.ofidd/`, plantillas de Issue/PR y etiquetas opcionales sin sobrescribir archivos existentes (o usa el modo externo para vincularlo fuera del repositorio sin dejar rastro en el repo objetivo).
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **Escribir cambios sin deriva** — mantiene alineados el código, los comentarios en línea, la documentación y los Issues mientras construyes.
   ```text

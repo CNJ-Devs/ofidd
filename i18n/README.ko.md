@@ -77,9 +77,12 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 별도의 명령어 없이 일상 언어로 에이전트에게 요청하세요:
 
-- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, `.ofidd/`, Issue/PR 템플릿, 선택적 라벨을 구성합니다.
+- **저장소 초기 설정** — 기존 파일을 덮어쓰지 않고 `AGENTS.md`, `.ofidd/`, Issue/PR 템플릿, 선택적 라벨을 구성합니다(또는 외부 모드로 저장소 밖에 바인딩해 대상 저장소에 흔적을 남기지 않습니다).
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **드리프트 없이 변경 구현** — 구현하면서 코드, 인라인 주석, 문서, Issue가 서로 어긋나지 않게 맞춥니다.
   ```text

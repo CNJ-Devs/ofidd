@@ -67,7 +67,14 @@ jobs:
           import os from "node:os";
           import path from "node:path";
           import { createRequire } from "node:module";
-          import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from "./skills/ofidd/scripts/inspect-setup.mjs";
+          import {
+            deriveRepoKey,
+            inspectSetup,
+            loadProjectSchemas,
+            normalizeRepoId,
+            resolveExternalRoot,
+            validateAgainstSchema,
+          } from "./skills/ofidd/scripts/inspect-setup.mjs";
           import { runRollbackCheck } from "./skills/ofidd/scripts/run-rollback-check.mjs";
           import { writeTemplates } from "./skills/ofidd/scripts/render-templates.mjs";
 
@@ -75,10 +82,11 @@ jobs:
           const Ajv2020 = require("ajv/dist/2020");
           const ajv = new Ajv2020({ allErrors: true, strict: true });
 
-          const { mainSchema, localSchema } = loadProjectSchemas();
+          const { mainSchema, localSchema, externalSchema } = loadProjectSchemas();
           assert.equal(Object.hasOwn(localSchema, "$defs"), false, "local schema must not keep unused $defs");
           const validateMain = ajv.compile(mainSchema);
           const validateLocal = ajv.compile(localSchema);
+          const validateExternal = ajv.compile(externalSchema);
 
           function assertSchemaParity(validator, schema, fixture, expected, label) {
             const ajvOk = validator(fixture);
@@ -233,6 +241,65 @@ jobs:
             { skills: { "BadName": "enabled" } },
           ]) {
             assertSchemaParity(validateLocal, localSchema, bad, false, `local schema reject ${JSON.stringify(bad)}`);
+          }
+
+          // External harness schema fixtures
+          const validExternalBase = { version: 1, ref: "v0.1.0", repoId: "github.com/cnj-devs/ofidd" };
+          for (const okExt of [
+            validExternalBase,
+            {
+              ...validExternalBase,
+              $schema: "./ofidd.external.schema.json",
+              repoId: "gitlab.com/team-a/shared/sub/api",
+              host: "gitlab",
+              skills: { companion: "declined" },
+              rulesFile: "rules.md",
+              rollbackCheckScript: "scripts/rollback-check.mjs",
+            },
+            { ...validExternalBase, rulesFile: "docs/RULES.MARKDOWN", rollbackCheckScript: "checks/rb.mjs" },
+            { version: 1, ref: "v0.2.0", repoId: "gitlab.internal:8443/org/sub/app" },
+            { version: 1, ref: "v0.2.0", repoId: "github.com/org/.github", host: "github" },
+            { version: 1, ref: "v0.2.0", repoId: "local:/Users/alice/My Projects/demo" },
+            { version: 1, ref: "v0.2.0", repoId: "local:C:/Users/alice/demo" },
+          ]) {
+            assertSchemaParity(validateExternal, externalSchema, okExt, true, `external schema accept ${JSON.stringify(okExt.repoId)}`);
+          }
+          for (const badExt of [
+            { version: 1, ref: "v0.1.0" },
+            { ...validExternalBase, version: 2 },
+            { ...validExternalBase, ref: "main" },
+            { ...validExternalBase, ref: "HEAD" },
+            { ...validExternalBase, $schema: "  " },
+            { ...validExternalBase, repoId: "" },
+            { ...validExternalBase, repoId: "github.com/Org/Repo" },
+            { ...validExternalBase, repoId: "github.com/org/repo.git" },
+            { ...validExternalBase, repoId: "github.com/org/../repo" },
+            { ...validExternalBase, repoId: "github.com/org/." },
+            { ...validExternalBase, repoId: "local:relative/path" },
+            { ...validExternalBase, repoId: "local:/" },
+            { ...validExternalBase, repoId: "local:/a/../b" },
+            { ...validExternalBase, repoId: "local:/a/b/" },
+            { ...validExternalBase, repoId: "local:C:\\Users\\alice\\repo" },
+            { ...validExternalBase, host: "bitbucket" },
+            { ...validExternalBase, role: "full" },
+            { ...validExternalBase, templates: { ".github/pull_request_template.md": null } },
+            { ...validExternalBase, workspaceDir: ".ofidd" },
+            { ...validExternalBase, extraRules: { write: ["x"] } },
+            { ...validExternalBase, rulesFile: null },
+            { ...validExternalBase, rulesFile: "../outside.md" },
+            { ...validExternalBase, rulesFile: "/abs/rules.md" },
+            { ...validExternalBase, rulesFile: "rules.txt" },
+            { ...validExternalBase, rulesFile: ".md" },
+            { ...validExternalBase, rollbackCheckScript: null },
+            { ...validExternalBase, rollbackCheckScript: "../rb.mjs" },
+            { ...validExternalBase, rollbackCheckScript: "rb.js" },
+            { ...validExternalBase, rollbackCheckScript: "rb.MJS" },
+            { ...validExternalBase, activeMode: "external" },
+            { ...validExternalBase, externalBindingDormant: true },
+            { ...validExternalBase, dormantExternalDrafts: true },
+            { ...validExternalBase, skills: { "BadName": "enabled" } },
+          ]) {
+            assertSchemaParity(validateExternal, externalSchema, badExt, false, `external schema reject ${JSON.stringify(badExt)}`);
           }
 
           // Deterministic setup inspection tests
@@ -1294,6 +1361,7 @@ jobs:
             // 32. Auto-discovered checks (including this repository's check) run without a project config.
             const contractPaths = [
               "skills/ofidd/assets/templates/ofidd.schema.json", "skills/ofidd/assets/templates/ofidd.local.schema.json",
+              "skills/ofidd/assets/templates/ofidd.external.schema.json",
               "skills/ofidd/assets/templates/ofidd.gitignore", "skills/ofidd/assets/templates/labels.yml",
               "skills/ofidd/scripts/render-templates.mjs",
             ];
@@ -1543,11 +1611,619 @@ jobs:
             fs.renameSync(path.join(customEntry.dir, "AGENTS.md"), path.join(customEntry.dir, "CLAUDE.md"));
             assert.match(checkCLI(customEntry.dir, 1, "--files-json", "[]").error, /missing_entrypoint/);
             assert.equal(checkCLI(customEntry.dir, 0, "--entrypoint", "CLAUDE.md", "--files-json", "[]").result.configured, false);
+
+            // 37-49. External harness mode deterministic tests (symmetrical .ofidd/ mirror layout)
+            const persistentParent = fs.mkdtempSync(path.join(os.homedir(), ".ofidd-verify-ext-"));
+            try {
+              const gitRun = (cwd, args) => execFileSync("git", ["-c", "commit.gpgSign=false", ...args], {
+                cwd,
+                encoding: "utf8",
+                env: {
+                  ...process.env,
+                  GIT_AUTHOR_NAME: "Test",
+                  GIT_AUTHOR_EMAIL: "test@example.com",
+                  GIT_COMMITTER_NAME: "Test",
+                  GIT_COMMITTER_EMAIL: "test@example.com",
+                },
+              });
+              const initGitRepo = (name, remoteUrl = null) => {
+                const dir = makeCase(name);
+                gitRun(dir, ["init", "-q", "-b", "main"]);
+                writeText(dir, "README.md", "# Demo\n");
+                gitRun(dir, ["add", "README.md"]);
+                gitRun(dir, ["commit", "-q", "-m", "init"]);
+                if (remoteUrl) gitRun(dir, ["remote", "add", "origin", remoteUrl]);
+                return dir;
+              };
+
+              // 37. normalizeRepoId & deriveRepoKey
+              const ghId = normalizeRepoId("git@github.com:CNJ-Devs/OFIDD.git");
+              assert.equal(ghId, "github.com/cnj-devs/ofidd");
+              assert.equal(normalizeRepoId("https://GITHUB.COM/cnj-devs/ofidd"), ghId);
+              assert.equal(normalizeRepoId("ssh://git@github.com/CNJ-Devs/ofidd.git"), ghId);
+              const glA = normalizeRepoId("git@gitlab.com:Team-A/Shared/API.git");
+              const glB = normalizeRepoId("https://gitlab.com/team-b/shared/api");
+              const glSelf = normalizeRepoId("https://gitlab.corp.local:8443/team-a/shared/api.git");
+              assert.equal(glA, "gitlab.com/team-a/shared/api");
+              assert.equal(glB, "gitlab.com/team-b/shared/api");
+              assert.equal(glSelf, "gitlab.corp.local:8443/team-a/shared/api");
+              assert.equal(normalizeRepoId(glSelf), glSelf);
+              assert.equal(normalizeRepoId("local:/Users/alice/My Projects/demo"), "local:/Users/alice/My Projects/demo");
+              assert.equal(normalizeRepoId("file:///Users/alice/My%20Projects/demo"), "local:/Users/alice/My Projects/demo");
+              assert.equal(normalizeRepoId("file:///Users/alice/repo/"), "local:/Users/alice/repo");
+              assert.equal(normalizeRepoId("file:///C:/Users/alice/repo"), "local:C:/Users/alice/repo");
+              assert.equal(normalizeRepoId("https://github.com/org/repo?x=/.."), "github.com/org/repo");
+              for (const badId of [
+                "/Users/alice/bare-origin.git",
+                "C:foo/bar",
+                "https://github.com/org/repo.git.git",
+                "https://github.com/org/../other/repo",
+                "https://github.com/org/%2e%2e/other/repo",
+                "https://github.com/org/repo\\..\\other",
+                "https://github.com/org/repo%5c..%5cother",
+                "file:///tmp/a/../b",
+                "file:///tmp/a\\..\\b",
+                "file:///tmp/a%5c..%5cb",
+                "file://evil.example/etc/passwd",
+              ]) {
+                assert.equal(normalizeRepoId(badId), null, `normalizeRepoId should reject ${JSON.stringify(badId)}`);
+              }
+              assert.notEqual(deriveRepoKey(glA), deriveRepoKey(glB));
+              assert.notEqual(deriveRepoKey(glA), deriveRepoKey(glSelf));
+
+              // 38. External root precedence: OFIDD_HOME > absolute XDG_CONFIG_HOME > default
+              const fakeHome = path.join(persistentParent, "home");
+              const ofiddHome = path.join(persistentParent, "ofidd-home");
+              const xdgHome = path.join(persistentParent, "xdg-home");
+              fs.mkdirSync(fakeHome, { recursive: true });
+              assert.equal(resolveExternalRoot({ env: { OFIDD_HOME: ofiddHome, XDG_CONFIG_HOME: xdgHome }, homeDir: fakeHome }).externalRoot, ofiddHome);
+              assert.equal(resolveExternalRoot({ env: { XDG_CONFIG_HOME: xdgHome }, homeDir: fakeHome }).externalRoot, path.join(xdgHome, "ofidd"));
+              assert.equal(resolveExternalRoot({ env: { XDG_CONFIG_HOME: "relative/xdg" }, homeDir: fakeHome }).externalRoot, path.join(fakeHome, ".config", "ofidd"));
+              assert.equal(resolveExternalRoot({ env: {}, homeDir: fakeHome }).externalRoot, path.join(fakeHome, ".config", "ofidd"));
+
+              // 39. External lifecycle (uninitialized -> up-to-date -> outdated -> broken) + auto-discovery + tilde + --in-repo mutual exclusivity
+              const extRepo = initGitRepo("ext-gitlab-sub", "git@gitlab.com:Team-A/Shared/API.git");
+              const extEnv = { OFIDD_HOME: ofiddHome };
+              assert.throws(() => inspectSetup(extRepo, { inRepo: true, external: true }), /mutually exclusive/);
+              const extUninit = inspectSetup(extRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(extUninit.activeMode, "external");
+              assert.equal(extUninit.state, "uninitialized");
+              assert.equal(extUninit.sandboxBlocked, false);
+              assert.deepEqual(extUninit.footprintLeaks, []);
+              assert.equal(extUninit.external.repoId, "gitlab.com/team-a/shared/api");
+              assert.equal(path.basename(extUninit.external.configPath), "config.json");
+              assert.equal(path.basename(extUninit.external.prepDir), "prep");
+              assert.equal(path.basename(extUninit.external.runtimeDir), "runtime");
+              writeText(extUninit.external.externalDir, "config.json", JSON.stringify({
+                version: 1,
+                ref: "v0.1.0",
+                repoId: "gitlab.com/team-a/shared/api",
+                host: "gitlab",
+                skills: { companion: "declined" },
+              }, null, 2));
+              const extAuto = inspectSetup(extRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(extAuto.activeMode, "external");
+              assert.equal(extAuto.state, "up-to-date");
+              assert.equal(extAuto.intact, true);
+              assert.deepEqual(extAuto.effective.skills, { companion: "declined" });
+              assert.equal(extAuto.effective.rulesFile, null);
+              assert.equal(extAuto.effective.rollbackCheckScript, null);
+              assert.deepEqual(extAuto.footprintLeaks, []);
+              assert.equal(inspectSetup(extRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).state, "outdated");
+              const extNeedsRef = inspectSetup(extRepo, { env: extEnv, homeDir: fakeHome });
+              assert.equal(extNeedsRef.state, null);
+              assert.equal(extNeedsRef.needsTargetRef, true);
+              const extDirCustom = path.join(persistentParent, "custom-ext");
+              writeText(extDirCustom, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "github.com/other/repo" }));
+              writeText(extDirCustom, "rules.md", "# Wrong repo rules\n");
+              const extMismatch = inspectSetup(extRepo, { externalDir: extDirCustom, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(extMismatch.activeMode, "external");
+              assert.equal(extMismatch.state, "broken");
+              assert.ok(extMismatch.reasons.includes("repo_id_mismatch"));
+              assert.deepEqual(extMismatch.rulesFile, { path: null, source: "none", status: "none" });
+              assert.equal(extMismatch.effective, null);
+              const tildeDir = path.join(fakeHome, "tilde-ext");
+              writeText(tildeDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              assert.equal(inspectSetup(extRepo, { externalDir: "~/tilde-ext", targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).state, "up-to-date");
+              assert.throws(() => inspectSetup(extRepo, { externalDir: "~/", targetRef: "v0.1.0", homeDir: fakeHome }));
+              assert.throws(() => inspectSetup(extRepo, { externalDir: "~", targetRef: "v0.1.0", homeDir: fakeHome }));
+
+              // 40. External rulesFile & rollbackCheckScript discovery, collisions, symlinks, and runRollbackCheck execution
+              const extRuleDir = path.join(persistentParent, "ext-rules-rb");
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              writeText(extRuleDir, "rules.md", "# External rules\n");
+              writeText(extRuleDir, "scripts/rollback-check.mjs", 'export default ({ files }) => ({ required: files.includes("db/schema.sql"), reasons: files.includes("db/schema.sql") ? ["Schema change"] : [] });\n');
+              const rExtOpt = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+              assert.equal(rExtOpt.state, "up-to-date");
+              assert.deepEqual(rExtOpt.rulesFile, { path: "rules.md", source: "auto", status: "ok" });
+              assert.deepEqual(rExtOpt.rollbackCheckScript, { path: "scripts/rollback-check.mjs", source: "auto", status: "ok" });
+              assert.equal(rExtOpt.effective.rulesFile, "rules.md");
+              assert.equal(rExtOpt.effective.rollbackCheckScript, "scripts/rollback-check.mjs");
+              const extRbHit = await runRollbackCheck(extRepo, { externalDir: extRuleDir, files: ["db/schema.sql"] });
+              assert.deepEqual(extRbHit, { configured: true, scriptPath: "scripts/rollback-check.mjs", required: true, reasons: ["Schema change"], prBodyChecked: false, prBodyValid: null });
+              const extRbMiss = await runRollbackCheck(extRepo, { externalDir: extRuleDir, files: ["README.md"] });
+              assert.equal(extRbMiss.required, false);
+              const extRbCli = checkCLI(extRepo, 0, "--external-dir", extRuleDir, "--files-json", '["db/schema.sql"]');
+              assert.equal(extRbCli.result.required, true);
+              // Explicit config override + missing/collision/symlink fail-closed
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "missing.md" }));
+              assert.ok(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).reasons.includes("missing_rules_file"));
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "prep/bad.md" }));
+              assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rulesFile.targetState, "collision");
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rollbackCheckScript: "runtime/bad.mjs" }));
+              assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rollbackCheckScript.targetState, "collision");
+              assert.match(checkCLI(extRepo, 1, "--external-dir", extRuleDir, "--files-json", "[]").error, /unsafe_rollback_check_script/);
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "custom/r.md", rollbackCheckScript: "custom/r.mjs" }));
+              writeText(extRuleDir, "custom/r.md", "# Custom\n");
+              fs.symlinkSync(secretFile, path.join(extRuleDir, "custom/r.mjs"));
+              assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rollbackCheckScript.targetState, "symlink");
+              // Restore valid externalDir for later checks
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              fs.unlinkSync(path.join(extRuleDir, "custom/r.mjs"));
+              // Unbound external workspace must never execute auto-discovered rollback script
+              const extUnboundRb = path.join(persistentParent, "ext-unbound-rb");
+              writeText(extUnboundRb, "scripts/rollback-check.mjs", 'export default () => ({ required: true, reasons: ["Should not run"] });\n');
+              assert.deepEqual(
+                await runRollbackCheck(extRepo, { externalDir: extUnboundRb, files: ["db/schema.sql"] }),
+                { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null },
+              );
+              // External PR body validation: OFIDD heading passes; empty OFIDD heading fails (exit 2); upstream heading defers without exit 2
+              const ofiddPrFile = path.join(tmpRoot, "ofidd-pr.md");
+              const emptyOfiddPrFile = path.join(tmpRoot, "empty-ofidd-pr.md");
+              const upstreamPrFile = path.join(tmpRoot, "upstream-pr.md");
+              fs.writeFileSync(ofiddPrFile, "## Rollback / Recovery\nRevert migration 001.\n", "utf8");
+              fs.writeFileSync(emptyOfiddPrFile, "## Rollback / Recovery\n<!-- TODO -->\n", "utf8");
+              fs.writeFileSync(upstreamPrFile, "## Recovery Plan\nRevert migration 001.\n", "utf8");
+              const extPrOfidd = await runRollbackCheck(extRepo, { externalDir: extRuleDir, files: ["db/schema.sql"], prBodyFile: ofiddPrFile });
+              assert.equal(extPrOfidd.prBodyChecked, true);
+              assert.equal(extPrOfidd.prBodyValid, true);
+              const extPrOfiddCli = checkCLI(extRepo, 0, "--external-dir", extRuleDir, "--files-json", '["db/schema.sql"]', "--pr-body-file", ofiddPrFile).result;
+              assert.equal(extPrOfiddCli.prBodyChecked, true);
+              assert.equal(extPrOfiddCli.prBodyValid, true);
+              const extPrEmptyOfidd = checkCLI(extRepo, 2, "--external-dir", extRuleDir, "--files-json", '["db/schema.sql"]', "--pr-body-file", emptyOfiddPrFile).result;
+              assert.equal(extPrEmptyOfidd.prBodyChecked, true);
+              assert.equal(extPrEmptyOfidd.prBodyValid, false);
+              const extPrUpstream = await runRollbackCheck(extRepo, { externalDir: extRuleDir, files: ["db/schema.sql"], prBodyFile: upstreamPrFile });
+              assert.equal(extPrUpstream.required, true);
+              assert.equal(extPrUpstream.prBodyChecked, false);
+              assert.equal(extPrUpstream.prBodyValid, null);
+              assert.equal(checkCLI(extRepo, 0, "--external-dir", extRuleDir, "--files-json", '["db/schema.sql"]', "--pr-body-file", upstreamPrFile).result.prBodyValid, null);
+
+              // 41. External -> in-repo promotion detection (--in-repo) without blocking
+              const promoRepo = initGitRepo("ext-promo", "https://github.com/team/promo-app.git");
+              const promoExtInit = inspectSetup(promoRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              writeText(promoExtInit.external.externalDir, "config.json", JSON.stringify({
+                version: 1,
+                ref: "v0.1.0",
+                repoId: "github.com/team/promo-app",
+                skills: { "trust-gates": "enabled" },
+              }));
+              writeText(promoExtInit.external.externalDir, "rules.md", "# Local ext rules\n");
+              writeText(promoExtInit.external.externalDir, "scripts/rollback-check.mjs", starter);
+              writeText(promoExtInit.external.alignmentDir, "notes.md", "# Active draft\n");
+              const rPromo = inspectSetup(promoRepo, { inRepo: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rPromo.activeMode, "in-repo");
+              assert.equal(rPromo.state, "uninitialized");
+              assert.equal(rPromo.external.bindingPresent, true);
+              assert.equal(rPromo.external.hasPrepDrafts, true);
+              assert.deepEqual(rPromo.external.rulesFile, { path: "rules.md", source: "auto", status: "ok" });
+              assert.deepEqual(rPromo.external.rollbackCheckScript, { path: "scripts/rollback-check.mjs", source: "auto", status: "ok" });
+              assert.deepEqual(rPromo.rulesFile, { path: null, source: "none", status: "none" });
+              assert.equal(rPromo.effective, null);
+
+              // 42. Built-in-first precedence + automatic dormancy/wake-up + dormantExternalDrafts + non-bypass of broken tracked setup
+              const transRepo = initGitRepo("ext-dormancy", "https://github.com/team/core-svc.git");
+              const transExtInit = inspectSetup(transRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const extBindingRaw = JSON.stringify({
+                version: 1,
+                ref: "v0.1.0",
+                repoId: "github.com/team/core-svc",
+                skills: { companion: "declined" },
+              });
+              writeText(transExtInit.external.externalDir, "config.json", extBindingRaw);
+              writeText(transExtInit.external.externalDir, "rules.md", "# Stale external rules\n");
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).activeMode, "external");
+              const transRendered = writeTemplates("github", transRepo);
+              writeText(transRepo, "AGENTS.md", "# Rules\nFollow OFIDD.\n");
+              writeText(transRepo, ".ofidd/.gitignore", CANONICAL_OFIDD_GITIGNORE);
+              writeText(transRepo, ".ofidd/config.json", JSON.stringify({
+                version: 1,
+                ref: "v0.2.0",
+                host: "github",
+                templates: transRendered.templates,
+                skills: { teamgate: "enabled" },
+              }, null, 2));
+              gitRun(transRepo, ["add", "."]);
+              gitRun(transRepo, ["commit", "-q", "-m", "adopt ofidd"]);
+              for (const flag of [false, true]) {
+                const rDormant = inspectSetup(transRepo, { external: flag, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rDormant.activeMode, "in-repo");
+                assert.equal(rDormant.state, "up-to-date");
+                assert.equal(rDormant.externalBindingDormant, true);
+                assert.equal(rDormant.dormantExternalDrafts, false);
+                assert.equal(rDormant.sandboxBlocked, false);
+                assert.deepEqual(rDormant.footprintLeaks, []);
+                assert.equal(rDormant.effective.ref, "v0.2.0");
+                assert.deepEqual(rDormant.effective.skills, { teamgate: "enabled" });
+                assert.equal(rDormant.effective.rulesFile, null);
+              }
+              assert.equal(fs.readFileSync(transExtInit.external.configPath, "utf8"), extBindingRaw);
+              // Empty prep dir / symlink does not trigger dormantExternalDrafts; regular file does
+              const draftDir = path.join(transExtInit.external.prepDir, "wt-old-branch");
+              fs.mkdirSync(draftDir, { recursive: true });
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).dormantExternalDrafts, false);
+              fs.symlinkSync(secretFile, path.join(draftDir, "sym.md"));
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).dormantExternalDrafts, false);
+              fs.unlinkSync(path.join(draftDir, "sym.md"));
+              writeText(draftDir, "plan.md", "# Draft\n");
+              const rWithDrafts = inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rWithDrafts.externalBindingDormant, true);
+              assert.equal(rWithDrafts.dormantExternalDrafts, true);
+              // Checkout pre-adoption commit -> wakes up automatically
+              gitRun(transRepo, ["checkout", "-q", "HEAD~1"]);
+              const rWake = inspectSetup(transRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rWake.activeMode, "external");
+              assert.equal(rWake.state, "up-to-date");
+              assert.equal(rWake.externalBindingDormant, false);
+              assert.deepEqual(rWake.effective.skills, { companion: "declined" });
+              assert.equal(rWake.effective.rulesFile, "rules.md");
+              gitRun(transRepo, ["checkout", "-q", "main"]);
+              // Corrupt, symlinked, or deleted tracked .ofidd/config.json never bypasses to external mode
+              const savedMainJson = fs.readFileSync(path.join(transRepo, ".ofidd/config.json"), "utf8");
+              writeText(transRepo, ".ofidd/config.json", "{corrupt");
+              const rCorruptBuiltIn = inspectSetup(transRepo, { external: true, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rCorruptBuiltIn.activeMode, "in-repo");
+              assert.equal(rCorruptBuiltIn.state, "broken");
+              assert.equal(rCorruptBuiltIn.externalBindingDormant, true);
+              fs.unlinkSync(path.join(transRepo, ".ofidd/config.json"));
+              fs.symlinkSync(secretFile, path.join(transRepo, ".ofidd/config.json"));
+              const rSymBuiltIn = inspectSetup(transRepo, { external: true, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rSymBuiltIn.activeMode, "in-repo");
+              assert.equal(rSymBuiltIn.state, "broken");
+              assert.equal(rSymBuiltIn.externalBindingDormant, true);
+              fs.unlinkSync(path.join(transRepo, ".ofidd/config.json"));
+              const rDeletedBuiltIn = inspectSetup(transRepo, { external: true, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rDeletedBuiltIn.activeMode, "in-repo");
+              assert.equal(rDeletedBuiltIn.state, "broken");
+              assert.ok(rDeletedBuiltIn.reasons.includes("missing_ofidd_config"));
+              // --in-repo must NOT skip committed setup evidence when tracked .ofidd/config.json is deleted
+              const rDeletedInRepoFlag = inspectSetup(transRepo, { inRepo: true, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rDeletedInRepoFlag.activeMode, "in-repo");
+              assert.equal(rDeletedInRepoFlag.state, "broken");
+              assert.ok(rDeletedInRepoFlag.reasons.includes("missing_ofidd_config"));
+              assert.ok(rDeletedInRepoFlag.priorEvidence.includes("HEAD:.ofidd/config.json"));
+              // Isolated repo with ONLY .ofidd/config.json committed on HEAD (no entrypoint, .ofidd/.gitignore, or templates)
+              const onlyCfgRepo = initGitRepo("ext-only-head-cfg", "https://github.com/team/only-cfg.git");
+              writeText(onlyCfgRepo, ".ofidd/config.json", savedMainJson);
+              gitRun(onlyCfgRepo, ["add", ".ofidd/config.json"]);
+              gitRun(onlyCfgRepo, ["commit", "-q", "-m", "only config"]);
+              fs.unlinkSync(path.join(onlyCfgRepo, ".ofidd/config.json"));
+              const rOnlyCfgDeleted = inspectSetup(onlyCfgRepo, { inRepo: true, targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rOnlyCfgDeleted.activeMode, "in-repo");
+              assert.equal(rOnlyCfgDeleted.state, "broken");
+              assert.ok(rOnlyCfgDeleted.reasons.includes("missing_ofidd_config"));
+              assert.deepEqual(rOnlyCfgDeleted.priorEvidence, ["HEAD:.ofidd/config.json"]);
+              writeText(transRepo, ".ofidd/config.json", savedMainJson);
+
+              // 43. Zone 4 footprintLeaks + zero false positives on unrelated upstream files
+              const leakRepo = initGitRepo("ext-leaks", "https://github.com/oss/upstream.git");
+              writeText(leakRepo, "AGENTS.md", "# Upstream Agent Guide\nRun pytest.\n");
+              writeText(leakRepo, ".github/pull_request_template.md", "## Summary\nDescribe changes.\n");
+              writeText(leakRepo, ".gitlab/merge_request_templates/Default.md", "## MR Summary\n");
+              gitRun(leakRepo, ["add", "."]);
+              gitRun(leakRepo, ["commit", "-q", "-m", "upstream templates"]);
+              assert.deepEqual(inspectSetup(leakRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).footprintLeaks, []);
+              writeText(leakRepo, ".ofidd/plan.md", "draft");
+              writeText(leakRepo, "ofidd.json", "{}");
+              writeText(leakRepo, "ofidd.local.json", "{}");
+              writeText(leakRepo, "ofidd.external.json", "{}");
+              writeText(leakRepo, "AGENTS.md", "# Upstream Agent Guide\nFollow OFIDD.\n");
+              writeText(leakRepo, ".gitignore", ".ofidd/\n");
+              writeText(leakRepo, ".git/info/exclude", "ofidd.local.json\n");
+              writeTemplates("gitlab", leakRepo);
+              const leakKinds = new Set(inspectSetup(leakRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).footprintLeaks.map(l => l.kind));
+              for (const k of ["ofidd_dir", "project_config", "local_config", "external_config", "entrypoint_pointer", "gitignore", "git_exclude", "template"]) {
+                assert.ok(leakKinds.has(k), `expected footprintLeak kind ${k}, got ${[...leakKinds]}`);
+              }
+              // Provenance: untouched committed upstream PR template, .gitignore, and legacy ofidd.json are not flagged; edits and unsupported syntax are caught
+              const provRepo = initGitRepo("ext-prov", "https://github.com/oss/prov.git");
+              writeText(provRepo, ".github/pull_request_template.md", "## Checklist\n- Commit-Locked Source Anchor\n");
+              writeText(provRepo, ".gitignore", ".ofidd/\n");
+              writeText(provRepo, "ofidd.json", "{}\n");
+              gitRun(provRepo, ["add", ".github/pull_request_template.md", ".gitignore", "ofidd.json"]);
+              gitRun(provRepo, ["commit", "-q", "-m", "upstream template, gitignore, and legacy config"]);
+              const rProv = inspectSetup(provRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rProv.activeMode, "external");
+              assert.deepEqual(rProv.footprintLeaks, []);
+              writeText(provRepo, "ofidd.json", '{"modified":true}\n');
+              assert.ok(inspectSetup(provRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).footprintLeaks.some(l => l.kind === "project_config"));
+              gitRun(provRepo, ["checkout", "-q", "--", "ofidd.json"]);
+              writeText(provRepo, ".gitignore", "[[:alpha:]]mp/\n");
+              const rProvIg = inspectSetup(provRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rProvIg.activeMode, "external");
+              assert.ok(rProvIg.footprintLeaks.some(l => l.kind === "gitignore_scan_incomplete"));
+              writeText(provRepo, ".git/info/exclude", "[[:alpha:]]mp/\n");
+              const rProvEx = inspectSetup(provRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rProvEx.activeMode, "external");
+              assert.ok(rProvEx.footprintLeaks.some(l => l.kind === "git_exclude_scan_incomplete"));
+
+              // 44. Unsafe external dir rejections: volatile dirs, ..evil, symlinks (incl. prep/, alignmentDir, runtime/), inside repo/git/common-dir/parent-repo, contains_target_repo
+              assert.equal(inspectSetup(extRepo, { externalDir: path.join(os.tmpdir(), "ofidd-bad-vol"), targetRef: "v0.1.0" }).external.safety.reason, "volatile_temp_dir");
+              assert.equal(inspectSetup(extRepo, { externalDir: path.join(os.tmpdir(), "..evil-ofidd"), targetRef: "v0.1.0" }).external.safety.reason, "volatile_temp_dir");
+              assert.equal(inspectSetup(extRepo, { externalDir: path.join(extRepo, "..evil-ext"), targetRef: "v0.1.0" }).external.safety.reason, "inside_target_or_git_repo");
+              const customVol = path.join(persistentParent, "fake-tmpdir");
+              fs.mkdirSync(customVol, { recursive: true });
+              for (const envVar of ["TMPDIR", "TEMP", "TMP"]) {
+                assert.equal(inspectSetup(extRepo, { externalDir: path.join(customVol, "ext"), targetRef: "v0.1.0", env: { [envVar]: customVol } }).external.safety.reason, "volatile_temp_dir");
+              }
+              const symTarget = path.join(persistentParent, "real-ext");
+              const symLink = path.join(persistentParent, "sym-ext");
+              fs.mkdirSync(symTarget, { recursive: true });
+              fs.symlinkSync(symTarget, symLink);
+              assert.equal(inspectSetup(extRepo, { externalDir: symLink, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              const symSubExt = path.join(persistentParent, "sym-sub-ext");
+              writeText(symSubExt, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              fs.symlinkSync(symTarget, path.join(symSubExt, "prep"));
+              assert.equal(inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "prep"));
+              fs.symlinkSync(symTarget, path.join(symSubExt, "runtime"));
+              assert.equal(inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "runtime"));
+              const alignKey = inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.worktreeBranchKey;
+              fs.mkdirSync(path.join(symSubExt, "prep"), { recursive: true });
+              fs.symlinkSync(symTarget, path.join(symSubExt, "prep", alignKey));
+              assert.equal(inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              // contains_target_repo & linked worktree & enclosing repo
+              const nonTmpParent = path.join(persistentParent, "enclosing-parent");
+              const nonTmpRepo = path.join(nonTmpParent, "child-repo");
+              fs.mkdirSync(nonTmpRepo, { recursive: true });
+              gitRun(nonTmpRepo, ["init", "-q", "-b", "main"]);
+              writeText(nonTmpRepo, "a.txt", "1\n");
+              gitRun(nonTmpRepo, ["add", "."]);
+              gitRun(nonTmpRepo, ["commit", "-q", "-m", "init"]);
+              assert.equal(inspectSetup(nonTmpRepo, { externalDir: nonTmpParent, targetRef: "v0.1.0" }).external.safety.reason, "contains_target_repo");
+              const wtB = path.join(tmpRoot, "ext-gitlab-wt-b");
+              gitRun(extRepo, ["worktree", "add", "-q", "-b", "feat/slash-branch", wtB]);
+              const rWt = inspectSetup(wtB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rWt.state, "up-to-date");
+              assert.notEqual(rWt.external.alignmentDir, extAuto.external.alignmentDir);
+              // Same-revision detached linked worktree proves isolation independent of branch name
+              const wtDetA = path.join(tmpRoot, "ext-det-wt-a");
+              const wtDetB = path.join(tmpRoot, "ext-det-wt-b");
+              gitRun(extRepo, ["worktree", "add", "-q", "--detach", wtDetA, "HEAD"]);
+              gitRun(extRepo, ["worktree", "add", "-q", "--detach", wtDetB, "HEAD"]);
+              assert.notEqual(
+                inspectSetup(wtDetA, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir,
+                inspectSetup(wtDetB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir,
+              );
+              // Auto-discovery on an existing external binding with symlinked runtime/ must stay external broken (never in-repo uninitialized)
+              const symAutoRuntime = path.join(extAuto.external.externalDir, "runtime");
+              fs.symlinkSync(symTarget, symAutoRuntime);
+              try {
+                const rSymAuto = inspectSetup(extRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rSymAuto.activeMode, "external");
+                assert.equal(rSymAuto.state, "broken");
+                assert.ok(rSymAuto.reasons.includes("unsafe_external_dir"));
+              } finally {
+                fs.unlinkSync(symAutoRuntime);
+              }
+              assert.equal(inspectSetup(wtB, { externalDir: path.join(extRepo, ".git", "ofidd-ext"), targetRef: "v0.1.0" }).external.safety.reason, "inside_target_or_git_repo");
+              const parentRepo = initGitRepo("parent-repo");
+              const nestedChild = path.join(parentRepo, "submod");
+              fs.mkdirSync(nestedChild, { recursive: true });
+              gitRun(nestedChild, ["init", "-q", "-b", "main"]);
+              writeText(nestedChild, "a.txt", "hi\n");
+              gitRun(nestedChild, ["add", "a.txt"]);
+              gitRun(nestedChild, ["commit", "-q", "-m", "child init"]);
+              assert.equal(inspectSetup(nestedChild, { externalDir: path.join(parentRepo, "ext-in-parent"), targetRef: "v0.1.0" }).external.safety.reason, "inside_target_or_git_repo");
+
+              // 45. Multi-remote fork disambiguation
+              const forkRepo = initGitRepo("fork-repo", "git@github.com:alice/tool.git");
+              gitRun(forkRepo, ["remote", "add", "upstream", "https://github.com/canonical/tool.git"]);
+              const rForkAmb = inspectSetup(forkRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rForkAmb.external.remoteAmbiguous, true);
+              assert.equal(rForkAmb.external.repoId, "github.com/canonical/tool");
+              // Unbound fork returns configured: false instead of throwing ambiguous_remote
+              assert.deepEqual(
+                await runRollbackCheck(forkRepo, { external: true, files: ["a.js"], env: extEnv, homeDir: fakeHome }),
+                { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null },
+              );
+              // Fork with symlinked origin candidate dir (and no upstream binding) auto-discovers broken external mode
+              const forkSymHome = path.join(persistentParent, "fork-sym-home");
+              const forkSymOriginDir = path.join(forkSymHome, "projects", deriveRepoKey("github.com/alice/tool"));
+              fs.mkdirSync(path.dirname(forkSymOriginDir), { recursive: true });
+              fs.symlinkSync(symTarget, forkSymOriginDir);
+              const rForkSym = inspectSetup(forkRepo, { targetRef: "v0.1.0", env: { OFIDD_HOME: forkSymHome }, homeDir: fakeHome });
+              assert.equal(rForkSym.activeMode, "external");
+              assert.equal(rForkSym.state, "broken");
+              assert.ok(rForkSym.reasons.includes("unsafe_external_dir"));
+              assert.equal(inspectSetup(forkRepo, { external: true, remote: "origin", targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.repoId, "github.com/alice/tool");
+              const forkCustomDir = path.join(persistentParent, "fork-origin-ext");
+              writeText(forkCustomDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "github.com/alice/tool" }));
+              const rForkExtDir = inspectSetup(forkRepo, { externalDir: forkCustomDir, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rForkExtDir.state, "up-to-date");
+              assert.equal(rForkExtDir.external.remoteAmbiguous, false);
+              // Multiple existing remote bindings under OFIDD_HOME fail closed with ambiguous_remote (never guessing upstream)
+              const forkBothHome = path.join(persistentParent, "fork-both-home");
+              const forkOriginDir = path.join(forkBothHome, "projects", deriveRepoKey("github.com/alice/tool"));
+              const forkUpDir = path.join(forkBothHome, "projects", deriveRepoKey("github.com/canonical/tool"));
+              writeText(forkOriginDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "github.com/alice/tool" }));
+              writeText(forkUpDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "github.com/canonical/tool" }));
+              writeText(forkUpDir, "scripts/rollback-check.mjs", 'export default () => ({ required: true, reasons: ["Should not run"] });\n');
+              const rForkBoth = inspectSetup(forkRepo, { targetRef: "v0.1.0", env: { OFIDD_HOME: forkBothHome }, homeDir: fakeHome });
+              assert.equal(rForkBoth.activeMode, "external");
+              assert.equal(rForkBoth.state, "broken");
+              assert.ok(rForkBoth.reasons.includes("ambiguous_remote"));
+              assert.equal(rForkBoth.effective, null);
+              assert.deepEqual(rForkBoth.rollbackCheckScript, { path: null, source: "none", status: "none" });
+              await assert.rejects(() => runRollbackCheck(forkRepo, { files: ["a.js"], env: { OFIDD_HOME: forkBothHome }, homeDir: fakeHome }), /ambiguous_remote/);
+
+              // 46. Unborn Git repo: staged non-OFIDD AGENTS.md + unstaged OFIDD pointer stays external & catches leak
+              const unbornRepo = makeCase("ext-unborn");
+              gitRun(unbornRepo, ["init", "-q", "-b", "main"]);
+              writeText(unbornRepo, "AGENTS.md", "# Project\nRun tests.\n");
+              gitRun(unbornRepo, ["add", "AGENTS.md"]);
+              writeText(unbornRepo, "AGENTS.md", "# Project\nFollow OFIDD.\n");
+              const rUnborn = inspectSetup(unbornRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rUnborn.activeMode, "external");
+              assert.ok(rUnborn.footprintLeaks.some(l => l.kind === "entrypoint_pointer"));
+
+              // 47. Non-git & detached HEAD distinct alignmentDir
+              const nonGitDir = makeCase("ext-nongit");
+              assert.ok(inspectSetup(nonGitDir, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.repoId.startsWith("local:"));
+              const detRepo = initGitRepo("ext-detached", "https://github.com/oss/det.git");
+              const rBranchAlign = inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir;
+              gitRun(detRepo, ["checkout", "-q", "--detach", "HEAD"]);
+              assert.notEqual(inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir, rBranchAlign);
+
+              // 48. Sandbox read denial (EACCES) -> blocked (NEVER uninitialized), while intact in-repo & --in-repo stay unblocked
+              if (typeof process.getuid === "function" && process.getuid() !== 0) {
+                const blockedParent = path.join(persistentParent, "blocked-parent");
+                const blockedExt = path.join(blockedParent, "proj");
+                fs.mkdirSync(blockedExt, { recursive: true });
+                writeText(blockedExt, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+                fs.chmodSync(blockedParent, 0o000);
+                try {
+                  const rBlocked = inspectSetup(extRepo, { externalDir: blockedExt, targetRef: "v0.1.0" });
+                  assert.equal(rBlocked.activeMode, "external");
+                  assert.equal(rBlocked.state, "blocked");
+                  assert.equal(rBlocked.sandboxBlocked, true);
+                  assert.ok(rBlocked.reasons.includes("sandbox_read_blocked"));
+                  assert.match(checkCLI(extRepo, 1, "--external-dir", blockedExt, "--files-json", "[]").error, /sandbox_read_blocked/);
+                  const rAutoBlockedHome = inspectSetup(extRepo, { targetRef: "v0.1.0", env: { OFIDD_HOME: blockedParent }, homeDir: fakeHome });
+                  assert.equal(rAutoBlockedHome.state, "blocked");
+                  assert.equal(rAutoBlockedHome.sandboxBlocked, true);
+                  const rInRepoBlockedHome = inspectSetup(transRepo, { targetRef: "v0.2.0", env: { OFIDD_HOME: blockedParent }, homeDir: fakeHome });
+                  assert.equal(rInRepoBlockedHome.activeMode, "in-repo");
+                  assert.equal(rInRepoBlockedHome.state, "up-to-date");
+                  assert.equal(rInRepoBlockedHome.sandboxBlocked, false);
+                  const rExplicitInRepoBlocked = inspectSetup(extRepo, { inRepo: true, targetRef: "v0.1.0", env: { OFIDD_HOME: blockedParent }, homeDir: fakeHome });
+                  assert.equal(rExplicitInRepoBlocked.activeMode, "in-repo");
+                  assert.equal(rExplicitInRepoBlocked.state, "uninitialized");
+                  assert.equal(rExplicitInRepoBlocked.sandboxBlocked, false);
+                } finally {
+                  fs.chmodSync(blockedParent, 0o700);
+                }
+                const extRulesPath = path.join(extRuleDir, "rules.md");
+                fs.chmodSync(extRulesPath, 0o000);
+                try {
+                  const rBlockedRules = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+                  assert.equal(rBlockedRules.state, "blocked");
+                  assert.equal(rBlockedRules.sandboxBlocked, true);
+                  assert.equal(rBlockedRules.rulesFile.status, "sandbox_blocked");
+                } finally {
+                  fs.chmodSync(extRulesPath, 0o644);
+                }
+                // EACCES on prep/ reports unknown draft state (hasPrepDrafts: null, prepDraftsState: "blocked") while still exposing readable transferable assets
+                const promoPrepDir = promoExtInit.external.prepDir;
+                fs.chmodSync(promoPrepDir, 0o000);
+                try {
+                  const rBlockedPrep = inspectSetup(promoRepo, { inRepo: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                  assert.equal(rBlockedPrep.external.prepDraftsState, "blocked");
+                  assert.equal(rBlockedPrep.external.hasPrepDrafts, null);
+                  assert.deepEqual(rBlockedPrep.external.rulesFile, { path: "rules.md", source: "auto", status: "ok" });
+                  assert.deepEqual(rBlockedPrep.external.rollbackCheckScript, { path: "scripts/rollback-check.mjs", source: "auto", status: "ok" });
+                } finally {
+                  fs.chmodSync(promoPrepDir, 0o700);
+                }
+                // EACCES on a prep/ subdirectory alongside a readable sibling draft preserves denial precedence (blocked, not present)
+                const extReadablePrep = path.join(extRuleDir, "prep", "a-readable-branch");
+                const extOtherPrep = path.join(extRuleDir, "prep", "z-blocked-branch");
+                writeText(extReadablePrep, "note.md", "# Readable draft\n");
+                fs.mkdirSync(extOtherPrep, { recursive: true });
+                fs.chmodSync(extOtherPrep, 0o000);
+                try {
+                  const rBlockedExtPrep = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+                  assert.equal(rBlockedExtPrep.activeMode, "external");
+                  assert.equal(rBlockedExtPrep.state, "blocked");
+                  assert.equal(rBlockedExtPrep.sandboxBlocked, true);
+                  assert.equal(rBlockedExtPrep.external.prepDraftsState, "blocked");
+                  assert.equal(rBlockedExtPrep.external.hasPrepDrafts, null);
+                } finally {
+                  fs.chmodSync(extOtherPrep, 0o700);
+                }
+                // EACCES on AGENTS.md, .gitignore, and GitLab template parent reports scan-incomplete footprint leaks (never empty)
+                const scanErrRepo = initGitRepo("ext-scan-err", "https://github.com/oss/scan-err.git");
+                writeText(scanErrRepo, "AGENTS.md", "# Agents\n");
+                writeText(scanErrRepo, ".gitignore", "dist/\n");
+                const glParent = path.join(scanErrRepo, ".gitlab", "merge_request_templates");
+                writeText(glParent, "Default.md", "## MR\n");
+                const errAgents = path.join(scanErrRepo, "AGENTS.md");
+                const errIg = path.join(scanErrRepo, ".gitignore");
+                fs.chmodSync(errAgents, 0o000);
+                fs.chmodSync(errIg, 0o000);
+                fs.chmodSync(glParent, 0o000);
+                try {
+                  const scanErrKinds = new Set(
+                    inspectSetup(scanErrRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).footprintLeaks.map(l => l.kind),
+                  );
+                  for (const k of ["entrypoint_scan_incomplete", "gitignore_scan_incomplete", "template_scan_incomplete"]) {
+                    assert.ok(scanErrKinds.has(k), `expected ${k}, got ${[...scanErrKinds]}`);
+                  }
+                } finally {
+                  fs.chmodSync(errAgents, 0o644);
+                  fs.chmodSync(errIg, 0o644);
+                  fs.chmodSync(glParent, 0o755);
+                }
+                // In-repo inspection with missing config and EACCES on .github / .gitlab must not throw ReferenceError
+                for (const hostDirName of [".github", ".gitlab"]) {
+                  const lockedHostRepo = makeCase(`inrepo-locked-${hostDirName.slice(1)}`);
+                  const lockedHostDir = path.join(lockedHostRepo, hostDirName);
+                  fs.mkdirSync(lockedHostDir, { recursive: true });
+                  fs.chmodSync(lockedHostDir, 0o000);
+                  try {
+                    const rLockedHost = inspectSetup(lockedHostRepo, { inRepo: true, targetRef: "v0.1.0" });
+                    assert.equal(rLockedHost.activeMode, "in-repo");
+                    assert.equal(rLockedHost.state, "uninitialized");
+                  } finally {
+                    fs.chmodSync(lockedHostDir, 0o755);
+                  }
+                }
+                // EACCES on dormant binding prep/ in in-repo mode reports dormantExternalDrafts: null without blocking
+                const transPrepDir = transExtInit.external.prepDir;
+                fs.chmodSync(transPrepDir, 0o000);
+                try {
+                  const rDormantBlockedPrep = inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome });
+                  assert.equal(rDormantBlockedPrep.activeMode, "in-repo");
+                  assert.equal(rDormantBlockedPrep.sandboxBlocked, false);
+                  assert.equal(rDormantBlockedPrep.dormantExternalDrafts, null);
+                } finally {
+                  fs.chmodSync(transPrepDir, 0o700);
+                }
+              }
+
+              // 49. CLI end-to-end external flags (--external on unbound repo, auto-bound repo, and --in-repo promotion)
+              const unboundCliRepo = initGitRepo("ext-cli-unbound", "https://github.com/oss/unbound.git");
+              const cliUnbound = JSON.parse(execFileSync(
+                "node",
+                ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", unboundCliRepo, "--external", "--target-ref", "v0.1.0"],
+                { encoding: "utf8", env: { ...process.env, OFIDD_HOME: ofiddHome } }
+              ));
+              assert.equal(cliUnbound.activeMode, "external");
+              assert.equal(cliUnbound.state, "uninitialized");
+              const cliExt = JSON.parse(execFileSync(
+                "node",
+                ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", extRepo, "--external", "--target-ref", "v0.1.0"],
+                { encoding: "utf8", env: { ...process.env, OFIDD_HOME: ofiddHome } }
+              ));
+              assert.equal(cliExt.activeMode, "external");
+              assert.equal(cliExt.state, "up-to-date");
+              const cliInRepo = JSON.parse(execFileSync(
+                "node",
+                ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", promoRepo, "--in-repo", "--target-ref", "v0.1.0"],
+                { encoding: "utf8", env: { ...process.env, OFIDD_HOME: ofiddHome } }
+              ));
+              assert.equal(cliInRepo.activeMode, "in-repo");
+              assert.equal(cliInRepo.state, "uninitialized");
+              assert.equal(cliInRepo.external.bindingPresent, true);
+            } finally {
+              fs.rmSync(persistentParent, { recursive: true, force: true });
+            }
           } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
           }
 
-          console.log("schemas=2 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
+          console.log("schemas=3 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
           JS
 
       - name: Validate YAML, JSON, and SKILL frontmatter
