@@ -1692,8 +1692,11 @@ jobs:
               assert.deepEqual(extUninit.footprintLeaks, []);
               assert.equal(extUninit.external.repoId, "gitlab.com/team-a/shared/api");
               assert.equal(path.basename(extUninit.external.configPath), "config.json");
-              assert.equal(path.basename(extUninit.external.prepDir), "prep");
-              assert.equal(path.basename(extUninit.external.runtimeDir), "runtime");
+              assert.equal(extUninit.external.isLinkedWorktree, false);
+              assert.equal(extUninit.external.worktreeKey, null);
+              assert.equal(extUninit.external.prepDir, path.join(extUninit.external.externalDir, "prep"));
+              assert.equal(extUninit.external.alignmentDir, extUninit.external.prepDir);
+              assert.equal(extUninit.external.runtimeDir, path.join(extUninit.external.externalDir, "runtime"));
               writeText(extUninit.external.externalDir, "config.json", JSON.stringify({
                 version: 1,
                 ref: "v0.1.0",
@@ -1751,6 +1754,11 @@ jobs:
               writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "prep/bad.md" }));
               assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rulesFile.targetState, "collision");
               writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rollbackCheckScript: "runtime/bad.mjs" }));
+              assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rollbackCheckScript.targetState, "collision");
+              assert.match(checkCLI(extRepo, 1, "--external-dir", extRuleDir, "--files-json", "[]").error, /unsafe_rollback_check_script/);
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "worktrees/wt/bad.md" }));
+              assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rulesFile.targetState, "collision");
+              writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rollbackCheckScript: "worktrees/wt/bad.mjs" }));
               assert.equal(inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" }).rollbackCheckScript.targetState, "collision");
               assert.match(checkCLI(extRepo, 1, "--external-dir", extRuleDir, "--files-json", "[]").error, /unsafe_rollback_check_script/);
               writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "custom/r.md", rollbackCheckScript: "custom/r.mjs" }));
@@ -1848,6 +1856,15 @@ jobs:
                 assert.equal(rDormant.effective.rulesFile, null);
               }
               assert.equal(fs.readFileSync(transExtInit.external.configPath, "utf8"), extBindingRaw);
+              // Files under worktrees/*/runtime/ do not trigger dormantExternalDrafts; legacy prep/<old>/ and worktrees/*/prep/ do
+              const wtRuntimeOnlyDir = path.join(transExtInit.external.worktreesDir, "wt-runtime-only", "runtime");
+              writeText(wtRuntimeOnlyDir, "receipt.json", "{}\n");
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).dormantExternalDrafts, false);
+              const wtLinkedPrepDir = path.join(transExtInit.external.worktreesDir, "wt-linked-draft", "prep");
+              writeText(wtLinkedPrepDir, "notes.md", "# Linked draft\n");
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).dormantExternalDrafts, true);
+              fs.unlinkSync(path.join(wtLinkedPrepDir, "notes.md"));
+              assert.equal(inspectSetup(transRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).dormantExternalDrafts, false);
               // Empty prep dir / symlink does not trigger dormantExternalDrafts; regular file does
               const draftDir = path.join(transExtInit.external.prepDir, "wt-old-branch");
               fs.mkdirSync(draftDir, { recursive: true });
@@ -1947,7 +1964,7 @@ jobs:
               assert.equal(rProvEx.activeMode, "external");
               assert.ok(rProvEx.footprintLeaks.some(l => l.kind === "git_exclude_scan_incomplete"));
 
-              // 44. Unsafe external dir rejections: volatile dirs, ..evil, symlinks (incl. prep/, alignmentDir, runtime/), inside repo/git/common-dir/parent-repo, contains_target_repo
+              // 44. Unsafe external dir rejections: volatile dirs, ..evil, symlinks (incl. prep/, runtime/, worktrees/, and linked slots), inside repo/git/common-dir/parent-repo, contains_target_repo
               assert.equal(inspectSetup(extRepo, { externalDir: path.join(os.tmpdir(), "ofidd-bad-vol"), targetRef: "v0.1.0" }).external.safety.reason, "volatile_temp_dir");
               assert.equal(inspectSetup(extRepo, { externalDir: path.join(os.tmpdir(), "..evil-ofidd"), targetRef: "v0.1.0" }).external.safety.reason, "volatile_temp_dir");
               assert.equal(inspectSetup(extRepo, { externalDir: path.join(extRepo, "..evil-ext"), targetRef: "v0.1.0" }).external.safety.reason, "inside_target_or_git_repo");
@@ -1969,10 +1986,9 @@ jobs:
               fs.symlinkSync(symTarget, path.join(symSubExt, "runtime"));
               assert.equal(inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
               fs.unlinkSync(path.join(symSubExt, "runtime"));
-              const alignKey = inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.worktreeBranchKey;
-              fs.mkdirSync(path.join(symSubExt, "prep"), { recursive: true });
-              fs.symlinkSync(symTarget, path.join(symSubExt, "prep", alignKey));
+              fs.symlinkSync(symTarget, path.join(symSubExt, "worktrees"));
               assert.equal(inspectSetup(extRepo, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "worktrees"));
               // contains_target_repo & linked worktree & enclosing repo
               const nonTmpParent = path.join(persistentParent, "enclosing-parent");
               const nonTmpRepo = path.join(nonTmpParent, "child-repo");
@@ -1986,16 +2002,80 @@ jobs:
               gitRun(extRepo, ["worktree", "add", "-q", "-b", "feat/slash-branch", wtB]);
               const rWt = inspectSetup(wtB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
               assert.equal(rWt.state, "up-to-date");
+              assert.equal(rWt.external.isLinkedWorktree, true);
+              assert.ok(rWt.external.worktreeKey);
+              assert.equal(rWt.external.externalDir, extAuto.external.externalDir);
+              assert.equal(rWt.external.configPath, extAuto.external.configPath);
+              assert.equal(rWt.external.prepDir, path.join(extAuto.external.worktreesDir, rWt.external.worktreeKey, "prep"));
+              assert.equal(rWt.external.alignmentDir, rWt.external.prepDir);
+              assert.equal(rWt.external.runtimeDir, path.join(extAuto.external.worktreesDir, rWt.external.worktreeKey, "runtime"));
+              assert.notEqual(rWt.external.prepDir, extAuto.external.prepDir);
               assert.notEqual(rWt.external.alignmentDir, extAuto.external.alignmentDir);
-              // Same-revision detached linked worktree proves isolation independent of branch name
+              assert.notEqual(rWt.external.runtimeDir, extAuto.external.runtimeDir);
+              // Active external mode: subdirectory invocation returns identical worktree paths, runtime/ ignored for prepDraftsState, shared rulesFile/rollbackCheckScript resolve identically
+              const wtBSub = path.join(wtB, "sub", "dir");
+              fs.mkdirSync(wtBSub, { recursive: true });
+              const rWtSub = inspectSetup(wtBSub, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rWtSub.external.worktreeKey, rWt.external.worktreeKey);
+              assert.equal(rWtSub.external.prepDir, rWt.external.prepDir);
+              assert.equal(rWtSub.external.alignmentDir, rWt.external.alignmentDir);
+              assert.equal(rWtSub.external.runtimeDir, rWt.external.runtimeDir);
+              const activeRtOnly = path.join(rWt.external.runtimeDir, "receipt.json");
+              writeText(rWt.external.runtimeDir, "receipt.json", "{}\n");
+              try {
+                const rWtRt = inspectSetup(wtB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rWtRt.external.prepDraftsState, "empty");
+                assert.equal(rWtRt.external.hasPrepDrafts, false);
+              } finally {
+                fs.unlinkSync(activeRtOnly);
+              }
+              const rWtRule = inspectSetup(wtB, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+              assert.equal(rWtRule.state, "up-to-date");
+              assert.equal(rWtRule.effective.rulesFile, "rules.md");
+              assert.equal(rWtRule.effective.rollbackCheckScript, "scripts/rollback-check.mjs");
+              // Non-directory regular file at <external-dir>/worktrees fails closed as unsafe_external_dir
+              const nonDirWtExt = path.join(persistentParent, "non-dir-wt-ext");
+              writeText(nonDirWtExt, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              writeText(nonDirWtExt, "worktrees", "not a directory\n");
+              const rNonDirWt = inspectSetup(extRepo, { externalDir: nonDirWtExt, targetRef: "v0.1.0" });
+              assert.equal(rNonDirWt.state, "broken");
+              assert.ok(rNonDirWt.reasons.includes("unsafe_external_dir"));
+              // unreadable > present precedence in inspectExternalPrepDrafts (symlink at worktrees/a/prep alongside readable root draft)
+              const unreadExt = path.join(persistentParent, "unread-drafts-ext");
+              writeText(unreadExt, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              writeText(path.join(unreadExt, "prep"), "draft.md", "# Root draft\n");
+              fs.mkdirSync(path.join(unreadExt, "worktrees", "a"), { recursive: true });
+              fs.symlinkSync(symTarget, path.join(unreadExt, "worktrees", "a", "prep"));
+              const rUnreadDraft = inspectSetup(extRepo, { externalDir: unreadExt, targetRef: "v0.1.0" });
+              assert.equal(rUnreadDraft.external.prepDraftsState, "unreadable");
+              assert.equal(rUnreadDraft.external.hasPrepDrafts, null);
+              // Symlinked linked-worktree slot, prep/, and runtime/ fail closed
+              const wtBKey = rWt.external.worktreeKey;
+              fs.mkdirSync(path.join(symSubExt, "worktrees"), { recursive: true });
+              fs.symlinkSync(symTarget, path.join(symSubExt, "worktrees", wtBKey));
+              assert.equal(inspectSetup(wtB, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "worktrees", wtBKey));
+              fs.mkdirSync(path.join(symSubExt, "worktrees", wtBKey), { recursive: true });
+              fs.symlinkSync(symTarget, path.join(symSubExt, "worktrees", wtBKey, "prep"));
+              assert.equal(inspectSetup(wtB, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "worktrees", wtBKey, "prep"));
+              fs.symlinkSync(symTarget, path.join(symSubExt, "worktrees", wtBKey, "runtime"));
+              assert.equal(inspectSetup(wtB, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "worktrees", wtBKey, "runtime"));
+              fs.symlinkSync(symTarget, path.join(symSubExt, "runtime"));
+              assert.equal(inspectSetup(wtB, { externalDir: symSubExt, targetRef: "v0.1.0" }).external.safety.reason, "symlink_external_dir");
+              fs.unlinkSync(path.join(symSubExt, "runtime"));
+              // Same-revision detached linked worktrees isolate both prep/ and runtime/
               const wtDetA = path.join(tmpRoot, "ext-det-wt-a");
               const wtDetB = path.join(tmpRoot, "ext-det-wt-b");
               gitRun(extRepo, ["worktree", "add", "-q", "--detach", wtDetA, "HEAD"]);
               gitRun(extRepo, ["worktree", "add", "-q", "--detach", wtDetB, "HEAD"]);
-              assert.notEqual(
-                inspectSetup(wtDetA, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir,
-                inspectSetup(wtDetB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir,
-              );
+              const rDetA = inspectSetup(wtDetA, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const rDetB = inspectSetup(wtDetB, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.notEqual(rDetA.external.worktreeKey, rDetB.external.worktreeKey);
+              assert.notEqual(rDetA.external.prepDir, rDetB.external.prepDir);
+              assert.notEqual(rDetA.external.alignmentDir, rDetB.external.alignmentDir);
+              assert.notEqual(rDetA.external.runtimeDir, rDetB.external.runtimeDir);
               // Auto-discovery on an existing external binding with symlinked runtime/ must stay external broken (never in-repo uninitialized)
               const symAutoRuntime = path.join(extAuto.external.externalDir, "runtime");
               fs.symlinkSync(symTarget, symAutoRuntime);
@@ -2068,13 +2148,35 @@ jobs:
               assert.equal(rUnborn.activeMode, "external");
               assert.ok(rUnborn.footprintLeaks.some(l => l.kind === "entrypoint_pointer"));
 
-              // 47. Non-git & detached HEAD distinct alignmentDir
+              // 47. Non-git, primary detached HEAD, and linked-worktree branch/detach stability
               const nonGitDir = makeCase("ext-nongit");
-              assert.ok(inspectSetup(nonGitDir, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.repoId.startsWith("local:"));
+              const rNonGit = inspectSetup(nonGitDir, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.ok(rNonGit.external.repoId.startsWith("local:"));
+              assert.equal(rNonGit.external.isLinkedWorktree, false);
+              assert.equal(rNonGit.external.worktreeKey, null);
+              assert.equal(rNonGit.external.prepDir, path.join(rNonGit.external.externalDir, "prep"));
+              assert.equal(rNonGit.external.runtimeDir, path.join(rNonGit.external.externalDir, "runtime"));
               const detRepo = initGitRepo("ext-detached", "https://github.com/oss/det.git");
-              const rBranchAlign = inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir;
+              const rDetPrimaryBefore = inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
               gitRun(detRepo, ["checkout", "-q", "--detach", "HEAD"]);
-              assert.notEqual(inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).external.alignmentDir, rBranchAlign);
+              const rDetPrimaryAfter = inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rDetPrimaryAfter.external.isLinkedWorktree, false);
+              assert.equal(rDetPrimaryAfter.external.prepDir, rDetPrimaryBefore.external.prepDir);
+              assert.equal(rDetPrimaryAfter.external.runtimeDir, rDetPrimaryBefore.external.runtimeDir);
+              const wtStable = path.join(tmpRoot, "ext-det-stable");
+              gitRun(detRepo, ["worktree", "add", "-q", "-b", "feat/stable-a", wtStable, "HEAD"]);
+              const rStableBefore = inspectSetup(wtStable, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rStableBefore.external.isLinkedWorktree, true);
+              gitRun(wtStable, ["branch", "-m", "feat/stable-b"]);
+              const rStableRenamed = inspectSetup(wtStable, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rStableRenamed.external.worktreeKey, rStableBefore.external.worktreeKey);
+              assert.equal(rStableRenamed.external.prepDir, rStableBefore.external.prepDir);
+              assert.equal(rStableRenamed.external.runtimeDir, rStableBefore.external.runtimeDir);
+              gitRun(wtStable, ["checkout", "-q", "--detach", "HEAD"]);
+              const rStableDetached = inspectSetup(wtStable, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rStableDetached.external.worktreeKey, rStableBefore.external.worktreeKey);
+              assert.equal(rStableDetached.external.prepDir, rStableBefore.external.prepDir);
+              assert.equal(rStableDetached.external.runtimeDir, rStableBefore.external.runtimeDir);
 
               // 48. Sandbox read denial (EACCES) -> blocked (NEVER uninitialized), while intact in-repo & --in-repo stay unblocked
               if (typeof process.getuid === "function" && process.getuid() !== 0) {
@@ -2141,6 +2243,65 @@ jobs:
                   assert.equal(rBlockedExtPrep.external.hasPrepDrafts, null);
                 } finally {
                   fs.chmodSync(extOtherPrep, 0o700);
+                }
+                // EACCES on worktrees/z-blocked/prep alongside readable root draft preserves denial precedence (blocked, not present)
+                const extWtBlockedPrep = path.join(extRuleDir, "worktrees", "z-blocked", "prep");
+                fs.mkdirSync(extWtBlockedPrep, { recursive: true });
+                fs.chmodSync(extWtBlockedPrep, 0o000);
+                try {
+                  const rBlockedWtPrep = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+                  assert.equal(rBlockedWtPrep.activeMode, "external");
+                  assert.equal(rBlockedWtPrep.state, "blocked");
+                  assert.equal(rBlockedWtPrep.sandboxBlocked, true);
+                  assert.equal(rBlockedWtPrep.external.prepDraftsState, "blocked");
+                  assert.equal(rBlockedWtPrep.external.hasPrepDrafts, null);
+                } finally {
+                  fs.chmodSync(extWtBlockedPrep, 0o700);
+                }
+                // EACCES on worktrees/<wtBKey>/prep from linked worktree wtB
+                const extWtBBlockedPrep = path.join(extRuleDir, "worktrees", wtBKey, "prep");
+                fs.mkdirSync(extWtBBlockedPrep, { recursive: true });
+                fs.chmodSync(extWtBBlockedPrep, 0o000);
+                try {
+                  const rBlockedWtBPrep = inspectSetup(wtB, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+                  assert.equal(rBlockedWtBPrep.activeMode, "external");
+                  assert.equal(rBlockedWtBPrep.state, "blocked");
+                  assert.equal(rBlockedWtBPrep.sandboxBlocked, true);
+                  assert.equal(rBlockedWtBPrep.external.prepDraftsState, "blocked");
+                  assert.equal(rBlockedWtBPrep.external.hasPrepDrafts, null);
+                } finally {
+                  fs.chmodSync(extWtBBlockedPrep, 0o700);
+                }
+                // EACCES on worktrees/ itself alongside readable root draft preserves denial precedence from both primary and linked worktree
+                const extWtRoot = path.join(extRuleDir, "worktrees");
+                fs.chmodSync(extWtRoot, 0o000);
+                try {
+                  for (const targetRepo of [extRepo, wtB]) {
+                    const rBlockedWtRoot = inspectSetup(targetRepo, { externalDir: extRuleDir, targetRef: "v0.1.0" });
+                    assert.equal(rBlockedWtRoot.activeMode, "external");
+                    assert.equal(rBlockedWtRoot.state, "blocked");
+                    assert.equal(rBlockedWtRoot.sandboxBlocked, true);
+                    assert.equal(rBlockedWtRoot.external.prepDraftsState, "blocked");
+                    assert.equal(rBlockedWtRoot.external.hasPrepDrafts, null);
+                  }
+                } finally {
+                  fs.chmodSync(extWtRoot, 0o700);
+                }
+                // Symlink on root prep/ must NOT mask EACCES on worktrees/ (blocked > broken from both primary and linked worktree)
+                const maskExtDir = path.join(persistentParent, "mask-symlink-eacces");
+                writeText(maskExtDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+                fs.symlinkSync(symTarget, path.join(maskExtDir, "prep"));
+                fs.mkdirSync(path.join(maskExtDir, "worktrees"), { recursive: true });
+                fs.chmodSync(path.join(maskExtDir, "worktrees"), 0o000);
+                try {
+                  for (const targetRepo of [extRepo, wtB]) {
+                    const rMasked = inspectSetup(targetRepo, { externalDir: maskExtDir, targetRef: "v0.1.0" });
+                    assert.equal(rMasked.activeMode, "external");
+                    assert.equal(rMasked.state, "blocked");
+                    assert.equal(rMasked.sandboxBlocked, true);
+                  }
+                } finally {
+                  fs.chmodSync(path.join(maskExtDir, "worktrees"), 0o700);
                 }
                 // EACCES on AGENTS.md, .gitignore, and GitLab template parent reports scan-incomplete footprint leaks (never empty)
                 const scanErrRepo = initGitRepo("ext-scan-err", "https://github.com/oss/scan-err.git");
