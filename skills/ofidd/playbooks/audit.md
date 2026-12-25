@@ -9,6 +9,7 @@ Load [Inspection Criteria](../references/inspection-criteria.md) and follow its 
 1. **Inventory & Read Context**
    - List tracked docs, agent entrypoints, repository rules, templates, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included).
    - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Inspection Criteria](../references/inspection-criteria.md). When auditing a large repository in batches, run a cross-batch check for rule conflicts spanning batches so domain boundaries do not hide contradictions.
+   - Validate active repository governance rules per [Inspection Criteria](../references/inspection-criteria.md): if discovery fails or the active governance rules fail closed, stop before evaluating the rest of the repository against untrusted rules, and report only the invalid governance-rule findings to fix first (via confirmed cleanup when repairing them is in scope, or via a separate Issue/PR) before re-running the audit.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
    - Evaluate the inventory against the shared checks in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:

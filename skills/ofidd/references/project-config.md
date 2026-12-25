@@ -27,7 +27,7 @@ Compare the normalized content of each managed template on disk against the base
 ## 3. Non-Destructive Sync
 
 - **Templates**: Never silently overwrite a file whose normalized content differs from the rendered baseline; ask the owner to merge, replace, skip, or opt out (`null` in `templates`).
-- **Repository Rules Entrypoint**: Setup operations (`init`, `upgrade`, and `repair`) never create, overwrite, or modify the repository rules entrypoint (configured `rulesFile` or `.ofidd/rules.md`) or linked rule docs, and preserve valid `rulesFile` configuration in `.ofidd/config.json`.
+- **Repository Rules Entrypoint**: Setup operations (initialization, upgrade, and repair) never create, overwrite, or modify the repository rules entrypoint (configured `rulesFile` or `.ofidd/rules.md`) or linked rule docs, and preserve valid `rulesFile` configuration in `.ofidd/config.json`.
 - **Rollback Check**: Preserve valid `rollbackCheckScript` configuration. Setup operations never create automatically, overwrite, or modify the repository check. An owner may separately opt in to the starter per §7.
 - **Labels**: Create missing OFIDD labels from [`labels.yml`](../assets/templates/labels.yml) and skip identical ones. Ask before changing a customized OFIDD label and never touch unrelated project labels. On `github`, pass hex colors without a leading `#`. On `gitlab`, prefix hex colors with `#` (e.g., `"#D73A4A"`) and keep single-colon `type:*` and `status:*` names for Free-tier compatibility.
 - **Atomic Writes & Rollback**: Save the original state of affected files outside Git tracking before mutating, fail closed on unsafe targets or parent directories, roll back partial changes on failure, and remove temporary backups after verification or rollback.
@@ -67,4 +67,4 @@ A repository may track one deterministic check for [rollback and recovery eviden
 
 Fail closed as `broken` if the declared file is missing or the selected file is unsafe per §1, unreadable, gitignored, or collides with the canonical agent entrypoint, configured or default rules file, or OFIDD-managed or reserved paths.
 
-The owner may copy and adapt [`rollback-check.mjs`](../assets/templates/rollback-check.mjs) on demand, including by explicit choice during `init`. The starter is never rendered, installed automatically, or included in `templates` digests.
+The owner may copy and adapt [`rollback-check.mjs`](../assets/templates/rollback-check.mjs) on demand, including by explicit choice during initial setup. The starter is never rendered, installed automatically, or included in `templates` digests.

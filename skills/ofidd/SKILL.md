@@ -24,7 +24,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
 4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
-6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, inspection, and rule-consistency criteria for diff and full-repo reviews.
+6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, governance-rule validity, and inspection criteria.
 7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, repository governance rules, rollback-check discovery, baseline digests, four-state setup lifecycle, and version upgrades.
 
 ## Playbooks

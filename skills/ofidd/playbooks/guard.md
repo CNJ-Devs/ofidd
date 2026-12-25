@@ -12,7 +12,7 @@ Load [Inspection Criteria](../references/inspection-criteria.md) and follow its 
    - Evaluate the artifacts in scope against the shared checks in [Inspection Criteria](../references/inspection-criteria.md).
 
 3. **Output Verdict**
-   - Evaluate verdicts in priority order: return `INVALID RULES` if repository governance rules discovery fails or the active governance rules fail closed per [Inspection Criteria](../references/inspection-criteria.md) (following its remediation scope rule); otherwise return `CHANGES REQUESTED` if any in-scope finding has severity `block`; otherwise return `PASS`. Use `block` for rule violations and `warn` for non-blocking observations, and report any `UNVERIFIED (offline)` remote Issue checks explicitly.
+   - Evaluate verdicts in priority order: return `INVALID RULES` if repository governance rules discovery fails or the active governance rules fail closed per [Inspection Criteria](../references/inspection-criteria.md) (fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running); otherwise return `CHANGES REQUESTED` if any in-scope finding has severity `block`; otherwise return `PASS`. Use `block` for rule violations and `warn` for non-blocking observations, and report any `UNVERIFIED (offline)` remote Issue checks explicitly.
    - Omit non-issues and list only concrete, actionable findings in one table:
 
    ```markdown

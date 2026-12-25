@@ -1,19 +1,19 @@
-Owns: Context-first reading prerequisite and shared inspection criteria (including rule-consistency checks) for diff checks and whole-repository audits.
+Owns: Context-first reading prerequisite, repository governance-rule validity, and shared inspection criteria (including rule-consistency checks) across inspection scopes.
 Excludes: Playbook execution steps and underlying rule definitions (see the sibling docs under references/).
 Recheck when: Adding, removing, or changing a shared inspection-check category or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Inspection Criteria
 
-Both pre-commit/PR diff checks and whole-repository audits evaluate code, docs, and workflows against the prerequisite and shared checks below. Apply each check to the artifacts in scope, and resolve exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md): if neither `rulesFile` is declared nor `.ofidd/rules.md` exists, skip cleanly; if discovery fails or an active governance entrypoint or its linked rule docs contain a broken or untracked link, an undeclared contradiction against core rules, or a demonstrable internal contradiction within the active governance ruleset (after resolving explicit precedence or exemptions), fail closed (invalid governance rules) — fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running. Otherwise follow the active entrypoint's extensions (including linked tracked rule docs) and explicitly declared overrides.
+Evaluate code, docs, and workflows in scope against the prerequisite and shared checks below, resolving exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md): if neither `rulesFile` is declared nor `.ofidd/rules.md` exists, skip cleanly; if discovery fails or an active governance entrypoint or its linked rule docs contain a broken or untracked link, an undeclared contradiction against core rules, or a demonstrable internal contradiction within the active governance ruleset (after resolving explicit precedence or exemptions), fail closed (invalid governance rules) — never trust or silently bypass an invalid governance ruleset when evaluating other artifacts. Otherwise follow the active entrypoint's extensions (including linked tracked rule docs) and explicitly declared overrides.
 
 ## Prerequisite: Context-First Reading
 
 Before judging whether a comment, doc section, or config note is redundant or drifted — or whether a code or config change leaves docs stale — read its surrounding implementation, callers, typed schemas, infra configs, and affected docs. Never evaluate a line or diff hunk in isolation.
 
-When a diff touches tracked normative docs or rules (e.g., agent entrypoints, repository rules, Tier-3 policy or invariant docs, or operational runbooks — not ordinary code, schema, or config changes, whose doc sync is handled by Check 2):
+When inspecting a bounded change (e.g., a diff or PR) that touches tracked normative docs or rules (e.g., agent entrypoints, repository rules, Tier-3 policy or invariant docs, or operational runbooks — not ordinary code, schema, or config changes, whose doc sync is handled by Check 2):
 - **Intra-file**: Read compact modified normative docs in full; for oversized brownfield docs (e.g., >~400 lines), read the touched sections alongside definitions, exceptions, and lifecycle transitions.
-- **Cross-file**: In diff checks, follow explicit outbound links and inbound references (searching for the modified filename or anchor) rather than sweeping whole directories, and do not rely on doc headers as a complete cross-file index. Exhaustive cross-domain sweeps belong to whole-repository audits.
-- **Diff scope**: In diff checks, `block` only rule conflicts introduced or modified by hunks in the active diff (invalid repository governance rules or failed governance discovery always fail closed per above); report other pre-existing unrelated conflicts as `warn` or route them to a separate Issue per Scope Isolation ([Issue Governance](issue-governance.md)).
+- **Cross-file**: Follow explicit outbound links and inbound references (searching for the modified filename or anchor) rather than sweeping whole directories, and do not rely on doc headers as a complete cross-file index (full-corpus cross-domain sweeps apply to full-scope inspections).
+- **Change-scoped attribution**: Treat only rule conflicts introduced or modified by the change in scope as `block` (invalid repository governance rules or failed governance discovery always fail closed per above); classify pre-existing unrelated conflicts as `warn` (leaving disposition to Scope Isolation in [Issue Governance](issue-governance.md)).
 
 ## Shared Checks
 
@@ -44,7 +44,7 @@ Whenever a deterministic rollback check runs (including local diffs), block chec
 
 ### 6. Single-Owner & Doc Headers
 
-Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).
+Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, caller-neutral one-way dependency boundaries, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).
 
 ### 7. Rule Consistency
 
