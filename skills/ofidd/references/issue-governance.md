@@ -54,3 +54,10 @@ Before creating any Issue (especially during automated or agent-assisted workflo
 ## Closing Issues
 
 When a PR resolves an Issue, close it under the PR's **Linked Issues** section (see [Evidence Trail](evidence-trail.md)) and clean up any associated `TODO(#id)` / `FIXME(#id)` anchors.
+
+## External Mode on Non-OFIDD Repositories
+
+On repositories without built-in OFIDD governance ([Project Config & Sync](project-config.md)), keep Pre-Issue Admission Gates, outcome-first restraint, and commit-locked source anchors while adapting repository-facing format to upstream conventions:
+
+- **Templates**: Honor existing GitHub/GitLab Issue templates and config (e.g., `.github/ISSUE_TEMPLATE/`, `config.yml`, `.gitlab/issue_templates/`) with zero writes. When absent, apply OFIDD template structure purely at draft time (zero repo files) using upstream-natural phrasing — omitting `(status:ready)` / `Type × Status` jargon, GitLab `/label ~"type:..."` quick actions, and any external workspace paths.
+- **Labels**: Never create or sync OFIDD labels on non-OFIDD repositories; reuse matching existing repository labels when permitted (or omit labels) without blocking on missing `type:*` or `status:*` labels.

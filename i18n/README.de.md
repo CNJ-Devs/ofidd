@@ -77,9 +77,12 @@ Wer dauerhafte Prosa-Spezifikationen parallel zum Code pflegt (ein Muster, das u
 
 Keine Befehle nötig — sprich deinen Agenten einfach in natürlicher Sprache an:
 
-- **Repository einrichten** — richtet `AGENTS.md`, `.ofidd/`, Issue-/PR-Templates und optionale Labels ein, ohne bestehende Dateien zu überschreiben.
+- **Repository einrichten** — richtet `AGENTS.md`, `.ofidd/`, Issue-/PR-Templates und optionale Labels ein, ohne bestehende Dateien zu überschreiben (oder nutze den externen Modus für eine Bindung außerhalb des Repositories ohne Spuren im Ziel-Repo).
   ```text
   Initialize ofidd in this repository.
+  ```
+  ```text
+  Initialize ofidd in external mode for this repository.
   ```
 - **Änderungen driftfrei umsetzen** — hält Code, Inline-Kommentare, Docs und Issues während der Entwicklung synchron.
   ```text

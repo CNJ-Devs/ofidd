@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -18,6 +20,9 @@ import {
 
 const DEFAULT_RULES_FILE = '.ofidd/rules.md';
 const DEFAULT_ROLLBACK_CHECK = '.ofidd/scripts/rollback-check.mjs';
+const DEFAULT_EXTERNAL_RULES_FILE = 'rules.md';
+const DEFAULT_EXTERNAL_ROLLBACK_CHECK = 'scripts/rollback-check.mjs';
+const MACOS_SYSTEM_ALIAS_ROOTS = ['/tmp', '/var', '/etc'];
 
 const KNOWN_SCHEMA_KEYWORDS = new Set([
   '$schema',
@@ -213,6 +218,7 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   return {
     mainSchema: loadOne('ofidd.schema.json'),
     localSchema: loadOne('ofidd.local.schema.json'),
+    externalSchema: loadOne('ofidd.external.schema.json'),
   };
 }
 
@@ -423,10 +429,696 @@ function detectCaseInsensitive(realRoot) {
   return res.status === 0 && res.stdout.trim().toLowerCase() === 'true';
 }
 
+function isAccessDeniedError(err) {
+  return Boolean(err && (err.code === 'EACCES' || err.code === 'EPERM'));
+}
+
+function normalizePosixPath(p) {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+}
+
+function expandHomePath(rawPath, homeDir = os.homedir()) {
+  if (typeof rawPath !== 'string') {
+    throw new Error('Path must be a non-empty string');
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0') || /^~(?:[\\/]+\.?)*$/.test(trimmed)) {
+    throw new Error(`Invalid external directory path: ${JSON.stringify(rawPath)}`);
+  }
+  if (trimmed.startsWith('~/') || (process.platform === 'win32' && trimmed.startsWith('~\\'))) {
+    const expanded = path.join(homeDir, trimmed.slice(2));
+    if (path.resolve(expanded) === path.resolve(homeDir)) {
+      throw new Error(`Invalid external directory path: ${JSON.stringify(rawPath)}`);
+    }
+    return expanded;
+  }
+  return trimmed;
+}
+
+function normalizeMacSystemAlias(absPath) {
+  if (process.platform !== 'darwin') return absPath;
+  const lower = absPath.toLowerCase();
+  for (const root of MACOS_SYSTEM_ALIAS_ROOTS) {
+    if (lower === root || lower.startsWith(`${root}${path.sep}`)) {
+      try {
+        return fs.realpathSync(root) + absPath.slice(root.length);
+      } catch {
+        return absPath;
+      }
+    }
+  }
+  return absPath;
+}
+
+function resolveCanonicalPath(absPath) {
+  const resolved = normalizeMacSystemAlias(path.resolve(absPath));
+  const tail = [];
+  let cur = resolved;
+  while (true) {
+    try {
+      const real = fs.realpathSync(cur);
+      return tail.length > 0 ? path.join(real, ...tail) : real;
+    } catch (err) {
+      if (isAccessDeniedError(err)) throw err;
+      const parent = path.dirname(cur);
+      if (parent === cur) return resolved;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function isSameOrInside(candidate, baseDir) {
+  const c = CASE_FOLD ? candidate.toLowerCase() : candidate;
+  const b = CASE_FOLD ? baseDir.toLowerCase() : baseDir;
+  const rel = path.relative(b, c);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
+}
+
+function execGit(cwd, args) {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function makeSlug(text, maxLen = 40, fallback = 'repo') {
+  const slug = String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen)
+    .replace(/-+$/, '');
+  return slug || fallback;
+}
+
+export function normalizeRepoId(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(trimmed)) return null;
+
+  if (trimmed.startsWith('local:')) {
+    const localBody = trimmed.slice('local:'.length);
+    if (!localBody || localBody.includes('\\') || /[\s/]$/.test(localBody)) return null;
+    const normalized = normalizePosixPath(localBody);
+    if (normalized === '/' || !/^(?:\/|[A-Za-z]:\/)/.test(normalized)) return null;
+    if (/(?:^|\/)\.\.?(?:\/|$)|\/\//.test(normalized)) return null;
+    return `local:${normalized}`;
+  }
+
+  if (/\s/.test(trimmed)) return null;
+
+  let hostPart = null;
+  let repoPath = null;
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    const rawAfterScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const rawBeforeQuery = rawAfterScheme.split(/[?#]/, 1)[0];
+    if (rawBeforeQuery.includes('\\') || /%5c/i.test(rawBeforeQuery)) return null;
+    const slashIdx = rawBeforeQuery.indexOf('/');
+    const rawPathOnly = slashIdx >= 0 ? rawBeforeQuery.slice(slashIdx) : '';
+    if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(rawPathOnly)) return null;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol === 'file:') {
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') return null;
+      try {
+        let fsPath = decodeURIComponent(parsed.pathname);
+        if (!fsPath) return null;
+        if (/(?:^|\/)\.\.?(?:\/|$)/.test(fsPath)) return null;
+        if (/^\/[A-Za-z]:\//.test(fsPath)) {
+          fsPath = fsPath.slice(1);
+        }
+        fsPath = fsPath.replace(/\/+$/, '') || '/';
+        return normalizeRepoId(`local:${fsPath}`);
+      } catch {
+        return null;
+      }
+    }
+    if (!parsed.hostname) return null;
+    const hostLower = parsed.hostname.toLowerCase();
+    const defaultPort =
+      (parsed.protocol === 'https:' && parsed.port === '443') ||
+      (parsed.protocol === 'http:' && parsed.port === '80') ||
+      (parsed.protocol === 'ssh:' && parsed.port === '22') ||
+      (parsed.protocol === 'git:' && parsed.port === '9418');
+    hostPart = parsed.port && !defaultPort ? `${hostLower}:${parsed.port}` : hostLower;
+    repoPath = parsed.pathname;
+  } else {
+    // Reject raw POSIX absolute paths and Windows drive paths from remote URLs.
+    if (trimmed.startsWith('/') || /^[A-Za-z]:/.test(trimmed)) return null;
+
+    // Already-normalized host:port/path (idempotent).
+    const hostPortMatch = trimmed.match(/^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:[0-9]+)\/([^\\]+)$/);
+    if (hostPortMatch) {
+      hostPart = hostPortMatch[1].toLowerCase();
+      repoPath = hostPortMatch[2];
+    } else {
+      // SCP-like SSH syntax: [user@]host:org/sub/repo.git
+      const scpMatch = trimmed.match(/^(?:[^@/:]+@)?([A-Za-z0-9][A-Za-z0-9._-]*):([^\\]+)$/);
+      if (scpMatch) {
+        hostPart = scpMatch[1].toLowerCase();
+        repoPath = scpMatch[2];
+      } else if (!trimmed.includes(':') && trimmed.includes('/')) {
+        const cleaned = trimmed.replace(/\/+$/g, '').replace(/\.git$/i, '');
+        if (/\.git$/i.test(cleaned)) return null;
+        const parts = cleaned.split('/').map(s => s.toLowerCase());
+        if (parts.length < 2 || parts.some(s => !s || s === '.' || s === '..' || !/^[a-z0-9._+-]+$/.test(s))) {
+          return null;
+        }
+        if (!/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/.test(parts[0])) return null;
+        return parts.join('/');
+      } else {
+        return null;
+      }
+    }
+  }
+
+  const cleanedPath = String(repoPath ?? '')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '');
+  if (/\.git$/i.test(cleanedPath)) return null;
+  const segments = cleanedPath.split('/').map(s => s.toLowerCase());
+  if (
+    !hostPart ||
+    !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]+)?$/.test(hostPart) ||
+    segments.length < 2 ||
+    segments.some(s => !s || s === '.' || s === '..' || !/^[a-z0-9._+-]+$/.test(s))
+  ) {
+    return null;
+  }
+  return `${hostPart}/${segments.join('/')}`;
+}
+
+function inferHostFromRepoId(repoId) {
+  if (typeof repoId !== 'string' || repoId.startsWith('local:')) return null;
+  const host = repoId.split('/', 1)[0].split(':', 1)[0];
+  if (host === 'github.com') return 'github';
+  if (host === 'gitlab.com') return 'gitlab';
+  return null;
+}
+
+export function deriveRepoKey(repoId) {
+  if (typeof repoId !== 'string' || !repoId.trim()) {
+    throw new Error('repoId must be a non-empty string');
+  }
+  const digest = crypto.createHash('sha256').update(repoId, 'utf8').digest('hex').slice(0, 12);
+  const slugSource = repoId.startsWith('local:') ? path.basename(repoId.slice('local:'.length)) : repoId;
+  return `${makeSlug(slugSource, 40, 'repo')}-${digest}`;
+}
+
+export function deriveWorktreeBranchKey(worktreePath, branchOrDetached) {
+  const normWt = normalizePosixPath(String(worktreePath ?? ''));
+  const normRef = String(branchOrDetached ?? 'unborn');
+  const seed = `${normWt}\0${normRef}`;
+  const digest = crypto.createHash('sha256').update(seed, 'utf8').digest('hex').slice(0, 12);
+  const slug = makeSlug(`${path.basename(normWt)}-${normRef}`, 40, 'worktree');
+  return `${slug}-${digest}`;
+}
+
+export function resolveExternalRoot({ env = process.env, homeDir = os.homedir() } = {}) {
+  if (typeof env?.OFIDD_HOME === 'string' && env.OFIDD_HOME.trim()) {
+    return {
+      source: 'env_ofidd_home',
+      externalRoot: path.resolve(expandHomePath(env.OFIDD_HOME, homeDir)),
+    };
+  }
+  if (typeof env?.XDG_CONFIG_HOME === 'string' && env.XDG_CONFIG_HOME.trim()) {
+    const rawXdg = env.XDG_CONFIG_HOME.trim();
+    // Per XDG Base Directory Specification, ignore relative XDG_CONFIG_HOME values.
+    if (path.isAbsolute(rawXdg) && !rawXdg.includes('\0')) {
+      return {
+        source: 'env_xdg',
+        externalRoot: path.join(path.resolve(rawXdg), 'ofidd'),
+      };
+    }
+  }
+  return {
+    source: 'default_xdg',
+    externalRoot: path.join(path.resolve(homeDir), '.config', 'ofidd'),
+  };
+}
+
+export function resolveExternalPaths({
+  repoId,
+  worktreePath,
+  branchKey = 'unborn',
+  externalDir,
+  env = process.env,
+  homeDir = os.homedir(),
+} = {}) {
+  const repoKey = deriveRepoKey(repoId);
+  const worktreeBranchKey = deriveWorktreeBranchKey(worktreePath ?? repoId, branchKey);
+
+  let source;
+  let externalRoot = null;
+  let resolvedExternalDir;
+  if (externalDir !== undefined) {
+    source = 'cli';
+    resolvedExternalDir = path.resolve(expandHomePath(externalDir, homeDir));
+  } else {
+    const resolved = resolveExternalRoot({ env, homeDir });
+    source = resolved.source;
+    externalRoot = resolved.externalRoot;
+    resolvedExternalDir = path.join(externalRoot, 'projects', repoKey);
+  }
+
+  const prepDir = path.join(resolvedExternalDir, 'prep');
+  return {
+    source,
+    externalRoot,
+    repoKey,
+    worktreeBranchKey,
+    externalDir: resolvedExternalDir,
+    configPath: path.join(resolvedExternalDir, 'config.json'),
+    prepDir,
+    alignmentDir: path.join(prepDir, worktreeBranchKey),
+    runtimeDir: path.join(resolvedExternalDir, 'runtime'),
+  };
+}
+
+function findEnclosingRepoRoots(gitTop) {
+  const roots = [];
+  let cur = path.dirname(gitTop);
+  while (cur && cur !== path.dirname(cur)) {
+    try {
+      const dotGit = path.join(cur, '.git');
+      const st = fs.lstatSync(dotGit);
+      if (st.isDirectory() || st.isFile()) {
+        roots.push(cur);
+      }
+    } catch {
+      // ignore missing or unreadable unrelated ancestor
+    }
+    cur = path.dirname(cur);
+  }
+  return roots;
+}
+
+function checkDirComponentsSafety(targetDir) {
+  const normalizedTarget = normalizeMacSystemAlias(path.resolve(targetDir));
+  const parsed = path.parse(normalizedTarget);
+  const relTail = normalizedTarget.slice(parsed.root.length);
+  const parts = relTail.split(path.sep).filter(Boolean);
+
+  let cur = parsed.root;
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i]);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        break;
+      }
+      if (isAccessDeniedError(err)) {
+        return {
+          safe: false,
+          sandboxBlocked: true,
+          reason: 'sandbox_read_blocked',
+          error: `Permission denied accessing external directory "${cur}": ${err.message}`,
+        };
+      }
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'unsafe_external_dir',
+        error: `Cannot inspect external directory "${cur}": ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    if (st.isSymbolicLink()) {
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'symlink_external_dir',
+        symlinkPath: cur,
+        error: `External directory path must not traverse or target a symbolic link: ${cur}`,
+      };
+    }
+    if (!st.isDirectory()) {
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'non_directory_external_dir',
+        error: `External directory path contains non-directory component: ${cur}`,
+      };
+    }
+  }
+  return { safe: true, normalizedTarget };
+}
+
+export function detectRepoIdentity(
+  realRoot,
+  { remoteName, externalRoot, externalDir, env = process.env, homeDir = os.homedir() } = {},
+) {
+  const insideWorkTree = execGit(realRoot, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';
+  if (!insideWorkTree) {
+    const repoId = `local:${normalizePosixPath(realRoot)}`;
+    return {
+      isGitRepo: false,
+      gitTop: realRoot,
+      gitDir: null,
+      gitCommonDir: null,
+      mainWorktreeRoot: null,
+      enclosingRepoRoots: findEnclosingRepoRoots(realRoot),
+      hasHead: false,
+      branch: null,
+      detached: false,
+      branchKey: 'non-git',
+      remotes: {},
+      selectedRemote: null,
+      remoteAmbiguous: false,
+      ambiguousBoundRepoIds: [],
+      candidateRepoIds: [],
+      probeSandboxBlocked: false,
+      repoId,
+      inferredHost: null,
+    };
+  }
+
+  const rawTop = execGit(realRoot, ['rev-parse', '--show-toplevel'])?.trim();
+  const gitTop = rawTop ? fs.realpathSync(rawTop) : realRoot;
+  const rawGitDir = execGit(realRoot, ['rev-parse', '--git-dir'])?.trim();
+  const rawCommonDir = execGit(realRoot, ['rev-parse', '--git-common-dir'])?.trim();
+  const gitDir = rawGitDir ? path.resolve(realRoot, rawGitDir) : null;
+  const gitCommonDir = rawCommonDir ? path.resolve(realRoot, rawCommonDir) : gitDir;
+  const isBare = execGit(realRoot, ['rev-parse', '--is-bare-repository'])?.trim() === 'true';
+  let mainWorktreeRoot = null;
+  if (!isBare && gitCommonDir && path.basename(gitCommonDir).toLowerCase() === '.git') {
+    try {
+      mainWorktreeRoot = fs.realpathSync(path.dirname(gitCommonDir));
+    } catch {
+      mainWorktreeRoot = path.dirname(gitCommonDir);
+    }
+  }
+  const enclosingSet = new Set([
+    ...findEnclosingRepoRoots(gitTop),
+    ...(mainWorktreeRoot ? findEnclosingRepoRoots(mainWorktreeRoot) : []),
+  ]);
+  const enclosingRepoRoots = [...enclosingSet];
+
+  const headSha = execGit(realRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim() || null;
+  const hasHead = headSha !== null;
+  const branch = execGit(realRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])?.trim() || null;
+  const detached = hasHead && branch === null;
+  const branchKey = branch ? `branch:${branch}` : detached ? `detached:${headSha.slice(0, 12)}` : 'unborn';
+
+  const remoteNames = (execGit(realRoot, ['remote']) ?? '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .sort();
+  const remotes = {};
+  for (const name of remoteNames) {
+    const rawUrl = execGit(realRoot, ['remote', 'get-url', name])?.trim() || null;
+    const normalized = rawUrl ? normalizeRepoId(rawUrl) : null;
+    if (normalized) {
+      remotes[name] = { rawUrl, repoId: normalized, host: inferHostFromRepoId(normalized) };
+    }
+  }
+
+  let selectedRemote = null;
+  let remoteAmbiguous = false;
+  let candidateRepoIds = [];
+  let probeSandboxBlocked = false;
+  let repoId = `local:${normalizePosixPath(gitTop)}`;
+
+  if (remoteName !== undefined) {
+    if (!Object.hasOwn(remotes, remoteName)) {
+      throw new Error(`Remote "${remoteName}" not found or has no normalizable URL`);
+    }
+    selectedRemote = remoteName;
+    repoId = remotes[remoteName].repoId;
+  } else {
+    const uniqueByRepoId = new Map();
+    for (const [name, info] of Object.entries(remotes)) {
+      if (!uniqueByRepoId.has(info.repoId)) {
+        uniqueByRepoId.set(info.repoId, name);
+      }
+    }
+    candidateRepoIds = [...uniqueByRepoId.keys()].sort();
+    if (uniqueByRepoId.size === 1) {
+      repoId = candidateRepoIds[0];
+      selectedRemote = Object.hasOwn(remotes, 'upstream')
+        ? 'upstream'
+        : Object.hasOwn(remotes, 'origin')
+          ? 'origin'
+          : uniqueByRepoId.get(repoId);
+    } else if (uniqueByRepoId.size > 1) {
+      let disambiguated = false;
+      if (externalDir !== undefined) {
+        const resolvedExtDir = path.resolve(expandHomePath(externalDir, homeDir));
+        const dirCheck = checkDirComponentsSafety(resolvedExtDir);
+        if (dirCheck.sandboxBlocked) {
+          probeSandboxBlocked = true;
+        } else if (dirCheck.safe) {
+          try {
+            const realExtDir = fs.realpathSync(dirCheck.normalizedTarget);
+            const inspected = inspectExistingTarget(realExtDir, 'config.json');
+            if (inspected.state === 'file') {
+              const parsed = JSON.parse(readFileNoFollowVerified(realExtDir, 'config.json'));
+              if (isPlainObject(parsed) && typeof parsed.repoId === 'string' && uniqueByRepoId.has(parsed.repoId)) {
+                repoId = parsed.repoId;
+                selectedRemote = uniqueByRepoId.get(repoId);
+                disambiguated = true;
+              }
+            }
+          } catch (err) {
+            if (isAccessDeniedError(err)) {
+              probeSandboxBlocked = true;
+            }
+          }
+        }
+        if (!disambiguated) {
+          remoteAmbiguous = true;
+          const validRemoteNames = Object.keys(remotes).sort();
+          selectedRemote = Object.hasOwn(remotes, 'upstream')
+            ? 'upstream'
+            : Object.hasOwn(remotes, 'origin')
+              ? 'origin'
+              : validRemoteNames[0];
+          repoId = remotes[selectedRemote].repoId;
+        }
+      } else {
+        const probeRoot = externalRoot ?? resolveExternalRoot({ env, homeDir }).externalRoot;
+        const boundRemotes = [];
+        for (const [name, info] of Object.entries(remotes)) {
+          const candidateDir = path.join(probeRoot, 'projects', deriveRepoKey(info.repoId));
+          const dirCheck = checkDirComponentsSafety(candidateDir);
+          if (dirCheck.sandboxBlocked) {
+            probeSandboxBlocked = true;
+            continue;
+          }
+          if (!dirCheck.safe) {
+            const isCandidateArtifact =
+              (dirCheck.symlinkPath && isSameOrInside(dirCheck.symlinkPath, candidateDir)) ||
+              (dirCheck.reason === 'non_directory_external_dir' &&
+                checkDirComponentsSafety(path.dirname(candidateDir)).safe);
+            if (isCandidateArtifact && !boundRemotes.some(b => b.repoId === info.repoId)) {
+              boundRemotes.push({ name, repoId: info.repoId });
+            }
+            continue;
+          }
+          const candidateCfg = path.join(candidateDir, 'config.json');
+          try {
+            fs.lstatSync(candidateCfg);
+            if (!boundRemotes.some(b => b.repoId === info.repoId)) {
+              boundRemotes.push({ name, repoId: info.repoId });
+            }
+          } catch (err) {
+            if (isAccessDeniedError(err)) {
+              probeSandboxBlocked = true;
+            }
+          }
+        }
+        if (boundRemotes.length === 1 && !probeSandboxBlocked) {
+          selectedRemote = boundRemotes[0].name;
+          repoId = boundRemotes[0].repoId;
+        } else {
+          remoteAmbiguous = true;
+          const validRemoteNames = Object.keys(remotes).sort();
+          selectedRemote = Object.hasOwn(remotes, 'upstream')
+            ? 'upstream'
+            : Object.hasOwn(remotes, 'origin')
+              ? 'origin'
+              : validRemoteNames[0];
+          repoId = remotes[selectedRemote].repoId;
+        }
+        return {
+          isGitRepo: true,
+          gitTop,
+          gitDir,
+          gitCommonDir,
+          mainWorktreeRoot,
+          enclosingRepoRoots,
+          hasHead,
+          branch,
+          detached,
+          branchKey,
+          remotes,
+          selectedRemote,
+          remoteAmbiguous,
+          ambiguousBoundRepoIds: boundRemotes.length > 1 ? boundRemotes.map(b => b.repoId).sort() : [],
+          candidateRepoIds,
+          probeSandboxBlocked,
+          repoId,
+          inferredHost: inferHostFromRepoId(repoId),
+        };
+      }
+    }
+  }
+
+  return {
+    isGitRepo: true,
+    gitTop,
+    gitDir,
+    gitCommonDir,
+    mainWorktreeRoot,
+    enclosingRepoRoots,
+    hasHead,
+    branch,
+    detached,
+    branchKey,
+    remotes,
+    selectedRemote,
+    remoteAmbiguous,
+    ambiguousBoundRepoIds: [],
+    candidateRepoIds,
+    probeSandboxBlocked,
+    repoId,
+    inferredHost: inferHostFromRepoId(repoId),
+  };
+}
+
+function getVolatileDirs(env = process.env) {
+  const candidates = [os.tmpdir(), env?.TMPDIR, env?.TEMP, env?.TMP];
+  if (process.platform !== 'win32') {
+    candidates.push('/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp');
+  }
+  const resolved = new Set();
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    try {
+      resolved.add(resolveCanonicalPath(raw.trim()));
+    } catch {
+      resolved.add(path.resolve(raw.trim()));
+    }
+  }
+  return [...resolved];
+}
+
+function validateExternalDirSafety(targetDir, gitInfo, env = process.env, childDirs = []) {
+  const baseCheck = checkDirComponentsSafety(targetDir);
+  if (!baseCheck.safe) return baseCheck;
+
+  for (const childDir of childDirs) {
+    if (childDir !== undefined) {
+      const childCheck = checkDirComponentsSafety(childDir);
+      if (!childCheck.safe) return childCheck;
+    }
+  }
+
+  let canonicalExt;
+  try {
+    canonicalExt = resolveCanonicalPath(baseCheck.normalizedTarget);
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return {
+        safe: false,
+        sandboxBlocked: true,
+        reason: 'sandbox_read_blocked',
+        error: `Permission denied resolving external directory "${targetDir}": ${err.message}`,
+      };
+    }
+    return {
+      safe: false,
+      sandboxBlocked: false,
+      reason: 'unsafe_external_dir',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  const repoBoundPaths = [gitInfo.gitTop, gitInfo.gitDir, gitInfo.gitCommonDir, gitInfo.mainWorktreeRoot]
+    .filter(Boolean)
+    .map(p => {
+      try {
+        return resolveCanonicalPath(p);
+      } catch {
+        return path.resolve(p);
+      }
+    });
+
+  const forbidden = [
+    ...repoBoundPaths,
+    ...(gitInfo.enclosingRepoRoots ?? []).map(p => {
+      try {
+        return resolveCanonicalPath(p);
+      } catch {
+        return path.resolve(p);
+      }
+    }),
+  ];
+
+  for (const forb of forbidden) {
+    if (isSameOrInside(canonicalExt, forb)) {
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'inside_target_or_git_repo',
+        error: `External directory "${targetDir}" must reside outside target worktree, .git, main checkout, and enclosing repositories`,
+      };
+    }
+  }
+
+  for (const boundPath of repoBoundPaths) {
+    if (isSameOrInside(boundPath, canonicalExt)) {
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'contains_target_repo',
+        error: `External directory "${targetDir}" must not enclose the target repository or its .git directory`,
+      };
+    }
+  }
+
+  for (const vol of getVolatileDirs(env)) {
+    if (isSameOrInside(canonicalExt, vol)) {
+      return {
+        safe: false,
+        sandboxBlocked: false,
+        reason: 'volatile_temp_dir',
+        error: `External directory "${targetDir}" must persist across sessions and not reside in a volatile temporary directory (${vol})`,
+      };
+    }
+  }
+
+  return { safe: true, sandboxBlocked: false, reason: null, canonicalDir: canonicalExt };
+}
+
 function safeInspectExistingTarget(realRoot, relPath) {
   try {
     return inspectExistingTarget(realRoot, relPath);
   } catch {
+    return { state: 'unreadable', symlinkPath: null };
+  }
+}
+
+function safeInspectExternalTarget(realRoot, relPath) {
+  try {
+    return inspectExistingTarget(realRoot, relPath);
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return { state: 'sandbox_blocked', symlinkPath: null, error: err.message };
+    }
     return { state: 'unreadable', symlinkPath: null };
   }
 }
@@ -484,6 +1176,107 @@ function inspectConfigFile(realRoot, relPath, schema) {
     };
   }
   return { status: 'valid', path: relPath, valid: true, value: parsed, errors: [] };
+}
+
+function inspectExternalConfigFile(extDir, configPath, externalSchema) {
+  let realExtDir;
+  try {
+    realExtDir = fs.realpathSync(extDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { status: 'missing', path: configPath, valid: false, value: null, errors: [] };
+    }
+    if (isAccessDeniedError(err)) {
+      return {
+        status: 'sandbox_blocked',
+        path: configPath,
+        valid: false,
+        value: null,
+        errors: [`Permission denied inspecting ${configPath}: ${err.message}`],
+      };
+    }
+    return {
+      status: 'unsafe',
+      path: configPath,
+      valid: false,
+      value: null,
+      errors: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+
+  const inspected = safeInspectExternalTarget(realExtDir, 'config.json');
+  if (inspected.state === 'missing') {
+    return { status: 'missing', path: configPath, valid: false, value: null, errors: [] };
+  }
+  if (inspected.state === 'sandbox_blocked') {
+    return {
+      status: 'sandbox_blocked',
+      path: configPath,
+      valid: false,
+      value: null,
+      errors: [`Permission denied inspecting ${configPath}: ${inspected.error}`],
+    };
+  }
+  if (inspected.state !== 'file') {
+    return {
+      status: 'unsafe',
+      path: configPath,
+      targetState: inspected.state,
+      symlinkPath: inspected.symlinkPath ?? null,
+      valid: false,
+      value: null,
+      errors: [`${configPath} must be a regular non-symlink file (${inspected.state})`],
+    };
+  }
+
+  let raw;
+  try {
+    raw = readFileNoFollowVerified(realExtDir, 'config.json');
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return {
+        status: 'sandbox_blocked',
+        path: configPath,
+        valid: false,
+        value: null,
+        errors: [`Permission denied reading ${configPath}: ${err.message}`],
+      };
+    }
+    return {
+      status: 'unsafe',
+      path: configPath,
+      targetState: 'unreadable',
+      valid: false,
+      value: null,
+      errors: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return {
+      status: 'invalid_json',
+      path: configPath,
+      valid: false,
+      value: null,
+      errors: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+
+  const validation = validateAgainstSchema(parsed, externalSchema);
+  if (!validation.valid) {
+    return {
+      status: 'schema_invalid',
+      path: configPath,
+      valid: false,
+      value: null,
+      errors: validation.errors,
+    };
+  }
+
+  return { status: 'valid', path: configPath, valid: true, value: parsed, errors: [] };
 }
 
 function inspectEntrypointFile(realRoot, entrypoint) {
@@ -922,6 +1715,74 @@ function inspectOptionalFile(
   return { path: relPath, source, status: 'ok' };
 }
 
+function inspectOptionalExternalFile(
+  extDir,
+  configuredPath,
+  defaultPath,
+  { forbiddenPaths = new Set(), caseInsensitive = false } = {},
+) {
+  const isConfigured = typeof configuredPath === 'string';
+  const relPath = isConfigured ? configuredPath : defaultPath;
+  const source = isConfigured ? 'config' : 'auto';
+  const forbiddenKeys = new Set([...forbiddenPaths].map(p => normalizeCollisionKey(p, caseInsensitive)));
+  const key = normalizeCollisionKey(relPath, caseInsensitive);
+  const prepKey = normalizeCollisionKey('prep', caseInsensitive);
+  const runtimeKey = normalizeCollisionKey('runtime', caseInsensitive);
+  const collides =
+    forbiddenKeys.has(key) ||
+    key === prepKey ||
+    key.startsWith(`${prepKey}/`) ||
+    key === runtimeKey ||
+    key.startsWith(`${runtimeKey}/`);
+
+  if (collides) {
+    return { path: relPath, source, status: 'unsafe', targetState: 'collision', symlinkPath: null };
+  }
+
+  let realExtDir;
+  try {
+    realExtDir = fs.realpathSync(extDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return isConfigured
+        ? { path: relPath, source, status: 'missing' }
+        : { path: null, source: 'none', status: 'none' };
+    }
+    if (isAccessDeniedError(err)) {
+      return { path: relPath, source, status: 'sandbox_blocked', targetState: 'sandbox_blocked', symlinkPath: null };
+    }
+    return { path: relPath, source, status: 'unsafe', targetState: 'unreadable', symlinkPath: null };
+  }
+
+  const inspected = safeInspectExternalTarget(realExtDir, relPath);
+  if (inspected.state === 'missing') {
+    return isConfigured
+      ? { path: relPath, source, status: 'missing' }
+      : { path: null, source: 'none', status: 'none' };
+  }
+  if (inspected.state === 'sandbox_blocked') {
+    return { path: relPath, source, status: 'sandbox_blocked', targetState: 'sandbox_blocked', symlinkPath: null };
+  }
+  if (inspected.state !== 'file') {
+    return {
+      path: relPath,
+      source,
+      status: 'unsafe',
+      targetState: inspected.state,
+      symlinkPath: inspected.symlinkPath ?? null,
+    };
+  }
+  try {
+    readFileNoFollowVerified(realExtDir, relPath);
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return { path: relPath, source, status: 'sandbox_blocked', targetState: 'sandbox_blocked', symlinkPath: null };
+    }
+    return { path: relPath, source, status: 'unsafe', targetState: 'unreadable', symlinkPath: null };
+  }
+  return { path: relPath, source, status: 'ok' };
+}
+
 function detectPriorEvidence(realRoot, localConfigInfo, entrypointInfo, ofiddGitignoreInfo, templatesDir) {
   const evidence = [];
   if (localConfigInfo.status !== 'missing') {
@@ -955,6 +1816,316 @@ function detectPriorEvidence(realRoot, localConfigInfo, entrypointInfo, ofiddGit
   return evidence;
 }
 
+function isFileCommittedOnHead(gitInfo, relPath) {
+  if (!gitInfo.isGitRepo || !gitInfo.hasHead) return false;
+  return execGit(gitInfo.gitTop, ['cat-file', '-t', `HEAD:${relPath}`])?.trim() === 'blob';
+}
+
+function readFileOnHead(gitInfo, relPath) {
+  if (!gitInfo.isGitRepo || !gitInfo.hasHead) return null;
+  return execGit(gitInfo.gitTop, ['cat-file', 'blob', `HEAD:${relPath}`]);
+}
+
+function inspectRegularFilesInDir(dirPath) {
+  let st;
+  try {
+    st = fs.lstatSync(dirPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return 'empty';
+    if (isAccessDeniedError(err)) return 'blocked';
+    return 'unreadable';
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return 'unreadable';
+
+  let names;
+  try {
+    names = fs.readdirSync(dirPath);
+  } catch (err) {
+    return isAccessDeniedError(err) ? 'blocked' : 'unreadable';
+  }
+  let hasPresent = false;
+  let sawIncomplete = null;
+  for (const name of names) {
+    const childPath = path.join(dirPath, name);
+    let childSt;
+    try {
+      childSt = fs.lstatSync(childPath);
+    } catch (err) {
+      sawIncomplete = sawIncomplete === 'blocked' || isAccessDeniedError(err) ? 'blocked' : 'unreadable';
+      continue;
+    }
+    if (childSt.isSymbolicLink()) continue;
+    if (childSt.isFile()) {
+      hasPresent = true;
+      continue;
+    }
+    if (childSt.isDirectory()) {
+      const sub = inspectRegularFilesInDir(childPath);
+      if (sub === 'present') hasPresent = true;
+      else if (sub === 'blocked') sawIncomplete = 'blocked';
+      else if (sub === 'unreadable' && sawIncomplete !== 'blocked') sawIncomplete = 'unreadable';
+    }
+  }
+  if (sawIncomplete) return sawIncomplete;
+  return hasPresent ? 'present' : 'empty';
+}
+
+function hasExistingExternalArtifact(extPaths, extSafety) {
+  // Distinguish an actually-present unsafe binding (e.g., symlinked externalDir, prep/, or runtime/)
+  // from an uninitialized repo whose non-existent default root happens to sit under a volatile dir.
+  if (extSafety.symlinkPath) {
+    if (isSameOrInside(extSafety.symlinkPath, extPaths.externalDir)) return true;
+  }
+  try {
+    fs.lstatSync(extPaths.externalDir);
+    return true;
+  } catch (err) {
+    if (isAccessDeniedError(err)) return true;
+    return false;
+  }
+}
+
+function isSameNormalizedAsHead(gitInfo, relPath, content) {
+  if (!gitInfo.isGitRepo || !gitInfo.hasHead) return false;
+  const headContent = readFileOnHead(gitInfo, relPath);
+  if (headContent === null) return false;
+  return computeNormalizedSha256(headContent) === computeNormalizedSha256(content);
+}
+
+const OFIDD_GITIGNORE_RE = /(?:^|\/)(?:\.ofidd|ofidd\.json|ofidd\.local\.json|ofidd\.external\.json)(?:$|\/)/i;
+
+function hasOfiddGitignoreRules(rules) {
+  return rules.some(r => !r.negated && OFIDD_GITIGNORE_RE.test(r.raw));
+}
+
+export function scanFootprintLeaks(
+  realRoot,
+  {
+    templatesDir = DEFAULT_TEMPLATES_DIR,
+    entrypoint = 'AGENTS.md',
+    gitInfo = null,
+  } = {},
+) {
+  const leaks = [];
+  const info = gitInfo ?? detectRepoIdentity(realRoot);
+
+  // 1. In-repo .ofidd directory (or symlink/file at .ofidd)
+  try {
+    fs.lstatSync(path.join(realRoot, '.ofidd'));
+    leaks.push({
+      kind: 'ofidd_dir',
+      path: '.ofidd',
+      detail: 'In-repo ".ofidd" path must not exist in target repository in external mode',
+    });
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      leaks.push({
+        kind: 'ofidd_dir_scan_incomplete',
+        path: '.ofidd',
+        detail: `Could not inspect .ofidd during footprint scan: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  // 2. Legacy/misplaced OFIDD config files in target repository root (skip untouched upstream files matching HEAD)
+  for (const [relPath, kind, detail] of [
+    ['ofidd.json', 'project_config', 'In-repo ofidd.json must not exist in target repository'],
+    ['ofidd.local.json', 'local_config', 'In-repo ofidd.local.json must not exist in target repository'],
+    ['ofidd.external.json', 'external_config', 'External binding config must reside outside the target repository'],
+  ]) {
+    const inspected = safeInspectExistingTarget(realRoot, relPath);
+    if (inspected.state === 'missing') continue;
+    if (inspected.state === 'unreadable') {
+      leaks.push({
+        kind: `${kind}_scan_incomplete`,
+        path: relPath,
+        detail: `Could not inspect ${relPath} during footprint scan`,
+      });
+      continue;
+    }
+    if (inspected.state === 'file') {
+      try {
+        const content = readFileNoFollowVerified(realRoot, relPath);
+        if (isSameNormalizedAsHead(info, relPath, content)) continue;
+      } catch (err) {
+        leaks.push({
+          kind: `${kind}_scan_incomplete`,
+          path: relPath,
+          detail: `Could not inspect ${relPath} during footprint scan: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        continue;
+      }
+    }
+    leaks.push({ kind, path: relPath, detail });
+  }
+
+  // 3. Entrypoint OFIDD pointer (skip untouched upstream file matching HEAD; flag inaccessible targets)
+  const epInspected = safeInspectExistingTarget(realRoot, entrypoint);
+  if (epInspected.state === 'unreadable') {
+    leaks.push({
+      kind: 'entrypoint_scan_incomplete',
+      path: entrypoint,
+      detail: `Could not inspect ${entrypoint} during footprint scan`,
+    });
+  } else if (epInspected.state === 'file') {
+    try {
+      const epContent = readFileNoFollowVerified(realRoot, entrypoint);
+      if (/\bofidd\b/i.test(epContent) && !isSameNormalizedAsHead(info, entrypoint, epContent)) {
+        leaks.push({
+          kind: 'entrypoint_pointer',
+          path: entrypoint,
+          detail: `OFIDD pointer found in ${entrypoint}`,
+        });
+      }
+    } catch (err) {
+      leaks.push({
+        kind: 'entrypoint_scan_incomplete',
+        path: entrypoint,
+        detail: `Could not inspect ${entrypoint}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  // 4. .gitignore OFIDD entries (skip untouched upstream file matching HEAD; flag incomplete scans)
+  const igInspected = safeInspectExistingTarget(realRoot, '.gitignore');
+  if (igInspected.state === 'unreadable') {
+    leaks.push({
+      kind: 'gitignore_scan_incomplete',
+      path: '.gitignore',
+      detail: 'Could not inspect .gitignore during footprint scan',
+    });
+  } else if (igInspected.state === 'file') {
+    try {
+      const igContent = readFileNoFollowVerified(realRoot, '.gitignore');
+      if (!isSameNormalizedAsHead(info, '.gitignore', igContent)) {
+        const igRules = parseGitignoreRules(igContent);
+        if (hasOfiddGitignoreRules(igRules)) {
+          leaks.push({
+            kind: 'gitignore',
+            path: '.gitignore',
+            detail: 'OFIDD entries found in .gitignore',
+          });
+        }
+      }
+    } catch (err) {
+      leaks.push({
+        kind: 'gitignore_scan_incomplete',
+        path: '.gitignore',
+        detail: `Could not parse .gitignore during footprint scan: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  // 5. .git/info/exclude OFIDD entries (resolved via gitCommonDir for linked worktrees; flag incomplete scans)
+  if (info.isGitRepo && info.gitCommonDir) {
+    const excludeAbs = path.join(info.gitCommonDir, 'info', 'exclude');
+    let excludePresent = false;
+    try {
+      const st = fs.lstatSync(excludeAbs);
+      excludePresent = true;
+      if (st.isFile() && !st.isSymbolicLink()) {
+        const realInfoDir = fs.realpathSync(path.join(info.gitCommonDir, 'info'));
+        const exContent = readFileNoFollowVerified(realInfoDir, 'exclude');
+        const exRules = parseGitignoreRules(exContent);
+        if (hasOfiddGitignoreRules(exRules)) {
+          leaks.push({
+            kind: 'git_exclude',
+            path: '.git/info/exclude',
+            detail: 'OFIDD entries found in .git/info/exclude',
+          });
+        }
+      } else {
+        leaks.push({
+          kind: 'git_exclude_scan_incomplete',
+          path: '.git/info/exclude',
+          detail: '.git/info/exclude is not a regular non-symlink file',
+        });
+      }
+    } catch (err) {
+      if (excludePresent || (err && err.code !== 'ENOENT')) {
+        leaks.push({
+          kind: 'git_exclude_scan_incomplete',
+          path: '.git/info/exclude',
+          detail: `Could not parse .git/info/exclude during footprint scan: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+  }
+
+  // 6. Copied OFIDD templates (.github/ and .gitlab/) — skip untouched upstream files matching HEAD
+  for (const host of VALID_HOSTS) {
+    const manifest = buildManifest(host, templatesDir);
+    for (const [relPath, expectedDigest] of Object.entries(manifest.templates)) {
+      const inspected = safeInspectExistingTarget(realRoot, relPath);
+      if (inspected.state === 'unreadable') {
+        leaks.push({
+          kind: 'template_scan_incomplete',
+          path: relPath,
+          detail: `Could not inspect ${relPath} during footprint scan`,
+        });
+        continue;
+      }
+      if (inspected.state !== 'file') continue;
+      let content;
+      try {
+        content = readFileNoFollowVerified(realRoot, relPath);
+      } catch (err) {
+        leaks.push({
+          kind: 'template_scan_incomplete',
+          path: relPath,
+          detail: `Could not inspect ${relPath}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        continue;
+      }
+      if (isSameNormalizedAsHead(info, relPath, content)) continue;
+      if (
+        computeNormalizedSha256(content) === expectedDigest ||
+        /\bOFIDD\b|Commit-Locked Source Anchor/i.test(content)
+      ) {
+        leaks.push({
+          kind: 'template',
+          path: relPath,
+          detail: `OFIDD template artifact detected at ${relPath}`,
+        });
+      }
+    }
+  }
+
+  return leaks.sort((a, b) => a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind));
+}
+
+function resolveEffectiveExternalConfig(extConfig, gitInfo, extPaths, extRulesFileInfo, extRollbackCheckScriptInfo) {
+  return {
+    version: extConfig.version,
+    ref: extConfig.ref,
+    repoId: extConfig.repoId,
+    host: extConfig.host ?? gitInfo.inferredHost ?? null,
+    alignmentDir: extPaths.alignmentDir,
+    runtimeDir: extPaths.runtimeDir,
+    skills: isPlainObject(extConfig.skills) ? { ...extConfig.skills } : {},
+    rulesFile: extRulesFileInfo.status === 'ok' ? extRulesFileInfo.path : null,
+    rollbackCheckScript: extRollbackCheckScriptInfo.status === 'ok' ? extRollbackCheckScriptInfo.path : null,
+  };
+}
+
+function inspectExternalOptionalFiles(extDir, extConfigInfo, repoId, caseInsensitive) {
+  const none = { path: null, source: 'none', status: 'none' };
+  const isMismatched = extConfigInfo.status === 'valid' && extConfigInfo.value.repoId !== repoId;
+  if (isMismatched) {
+    return { extRulesFileInfo: none, extRollbackCheckScriptInfo: none };
+  }
+  const { rulesFile, rollbackCheckScript } = extConfigInfo.status === 'valid' ? extConfigInfo.value : {};
+  const extRulesFileInfo = inspectOptionalExternalFile(extDir, rulesFile, DEFAULT_EXTERNAL_RULES_FILE, {
+    caseInsensitive,
+    forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
+  });
+  const extRollbackCheckScriptInfo = inspectOptionalExternalFile(extDir, rollbackCheckScript, DEFAULT_EXTERNAL_ROLLBACK_CHECK, {
+    caseInsensitive,
+    forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile].filter(Boolean),
+  });
+  return { extRulesFileInfo, extRollbackCheckScriptInfo };
+}
+
 export function inspectSetup(
   repoDir,
   {
@@ -962,10 +2133,20 @@ export function inspectSetup(
     templatesDir = DEFAULT_TEMPLATES_DIR,
     recordedTemplatesDir,
     entrypoint = 'AGENTS.md',
+    inRepo = false,
+    external = false,
+    externalDir,
+    remote,
+    env = process.env,
+    homeDir = os.homedir(),
   } = {},
 ) {
+  if (inRepo && external) {
+    throw new Error('--in-repo and --external are mutually exclusive');
+  }
+
   const realRoot = assertValidOutDir(repoDir);
-  const { mainSchema, localSchema } = loadProjectSchemas(templatesDir);
+  const { mainSchema, localSchema, externalSchema } = loadProjectSchemas(templatesDir);
 
   const entrypointValidation = validateAgainstSchema(entrypoint, mainSchema.$defs.repoRelPath, mainSchema, 'entrypoint');
   if (!entrypointValidation.valid) {
@@ -980,6 +2161,62 @@ export function inspectSetup(
   }
 
   const caseInsensitive = detectCaseInsensitive(realRoot);
+  const explicitExternal = Boolean(external) || externalDir !== undefined;
+  const resolvedRootInfo = externalDir === undefined ? resolveExternalRoot({ env, homeDir }) : null;
+  const gitInfo = detectRepoIdentity(realRoot, {
+    remoteName: remote,
+    externalRoot: resolvedRootInfo?.externalRoot,
+    externalDir,
+    env,
+    homeDir,
+  });
+
+  const extPaths = resolveExternalPaths({
+    repoId: gitInfo.repoId,
+    worktreePath: gitInfo.gitTop,
+    branchKey: gitInfo.branchKey,
+    externalDir,
+    env,
+    homeDir,
+  });
+
+  // Probe external safety & binding read-only. If only a child dir (e.g., prep/) is sandbox-blocked,
+  // still read config.json from the safe base dir so promotion/dormancy accurately reports prepDraftsState: 'blocked'.
+  const baseExtSafety = validateExternalDirSafety(extPaths.externalDir, gitInfo, env);
+  const extSafety = validateExternalDirSafety(
+    extPaths.externalDir,
+    gitInfo,
+    env,
+    [extPaths.prepDir, extPaths.alignmentDir, extPaths.runtimeDir],
+  );
+  const canInspectExtConfig = extSafety.safe || (baseExtSafety.safe && extSafety.sandboxBlocked);
+  const extConfigInfo = canInspectExtConfig
+    ? inspectExternalConfigFile(extPaths.externalDir, extPaths.configPath, externalSchema)
+    : {
+        status: extSafety.sandboxBlocked ? 'sandbox_blocked' : 'unsafe',
+        path: extPaths.configPath,
+        valid: false,
+        value: null,
+        errors: [extSafety.error],
+      };
+
+  const extSandboxBlocked = Boolean(
+    extSafety.sandboxBlocked || extConfigInfo.status === 'sandbox_blocked' || gitInfo.probeSandboxBlocked,
+  );
+  const hasUnsafeExistingExternalBinding = !extSafety.safe && !extSandboxBlocked && hasExistingExternalArtifact(extPaths, extSafety);
+  const hasMultipleExistingExternalBindings = Boolean(
+    gitInfo.remoteAmbiguous && Array.isArray(gitInfo.ambiguousBoundRepoIds) && gitInfo.ambiguousBoundRepoIds.length > 1,
+  );
+  const hasExistingExternalBinding =
+    extConfigInfo.status === 'valid' ||
+    extConfigInfo.status === 'invalid_json' ||
+    extConfigInfo.status === 'schema_invalid' ||
+    (extSafety.safe && extConfigInfo.status === 'unsafe') ||
+    hasUnsafeExistingExternalBinding ||
+    hasMultipleExistingExternalBindings;
+  const externalRequestedOrFound = !inRepo && (explicitExternal || hasExistingExternalBinding || extSandboxBlocked);
+
+  // Always inspect in-repo setup surface first (built-in-first precedence)
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
   const localInfo = inspectConfigFile(realRoot, '.ofidd/config.local.json', localSchema);
   const entrypointKey = normalizeCollisionKey(entrypoint, caseInsensitive);
@@ -1012,6 +2249,183 @@ export function inspectSetup(
     ...(rootGitignoreInfo.symlinkPath ? { symlinkPath: rootGitignoreInfo.symlinkPath } : {}),
     ignoresOfiddTracked: rootGitignoreInfo.ignoresOfiddTracked,
   };
+
+  // Determine whether target repo has a built-in in-repo OFIDD setup.
+  // Always collect committed HEAD (or staged unborn) evidence on Git repos so --in-repo never skips
+  // repair of a deleted tracked setup, and external mode still catches newly written/staged local leaks.
+  let hasBuiltInSetup = false;
+  const builtInSignals = [];
+  if (gitInfo.isGitRepo) {
+    if (gitInfo.hasHead) {
+      if (isFileCommittedOnHead(gitInfo, '.ofidd/config.json')) builtInSignals.push('HEAD:.ofidd/config.json');
+      if (isFileCommittedOnHead(gitInfo, '.ofidd/.gitignore')) builtInSignals.push('HEAD:.ofidd/.gitignore');
+      const headEntrypoint = readFileOnHead(gitInfo, entrypoint);
+      if (headEntrypoint !== null && /\bofidd\b/i.test(headEntrypoint)) builtInSignals.push(`HEAD:${entrypoint}`);
+    } else {
+      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/config.json'])?.trim() === 'blob') {
+        builtInSignals.push(':.ofidd/config.json');
+      }
+      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/.gitignore'])?.trim() === 'blob') {
+        builtInSignals.push(':.ofidd/.gitignore');
+      }
+      const stagedEpBlob = execGit(gitInfo.gitTop, ['cat-file', 'blob', `:${entrypoint}`]);
+      if (stagedEpBlob !== null && /\bofidd\b/i.test(stagedEpBlob)) builtInSignals.push(`:${entrypoint}`);
+    }
+  }
+  if (!inRepo && externalRequestedOrFound && gitInfo.isGitRepo) {
+    hasBuiltInSetup = builtInSignals.length > 0;
+  } else {
+    hasBuiltInSetup = mainInfo.status !== 'missing' || entrypointInfo.hasPointer || builtInSignals.length > 0;
+  }
+
+  const matchingExternalBinding = Boolean(
+    canInspectExtConfig &&
+      !hasMultipleExistingExternalBindings &&
+      extConfigInfo.status === 'valid' &&
+      extConfigInfo.value.repoId === gitInfo.repoId,
+  );
+  const prepDraftsState = matchingExternalBinding ? inspectRegularFilesInDir(extPaths.prepDir) : 'none';
+  const hasExternalPrepDrafts =
+    prepDraftsState === 'present' ? true : prepDraftsState === 'empty' || prepDraftsState === 'none' ? false : null;
+  const noneFile = { path: null, source: 'none', status: 'none' };
+  const extOptionalFiles =
+    canInspectExtConfig &&
+      !hasMultipleExistingExternalBindings &&
+      ((!hasBuiltInSetup && externalRequestedOrFound) || matchingExternalBinding)
+      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, caseInsensitive)
+      : { extRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile };
+
+  const publicExternalMeta = {
+    source: extPaths.source,
+    repoId: gitInfo.repoId,
+    repoKey: extPaths.repoKey,
+    worktreeBranchKey: extPaths.worktreeBranchKey,
+    externalDir: extPaths.externalDir,
+    configPath: extPaths.configPath,
+    prepDir: extPaths.prepDir,
+    alignmentDir: extPaths.alignmentDir,
+    runtimeDir: extPaths.runtimeDir,
+    remoteAmbiguous: gitInfo.remoteAmbiguous,
+    ambiguousBoundRepoIds: gitInfo.ambiguousBoundRepoIds ?? [],
+    candidateRepoIds: gitInfo.candidateRepoIds,
+    bindingPresent: matchingExternalBinding,
+    prepDraftsState,
+    hasPrepDrafts: hasExternalPrepDrafts,
+    rulesFile: extOptionalFiles.extRulesFileInfo,
+    rollbackCheckScript: extOptionalFiles.extRollbackCheckScriptInfo,
+    config: extConfigInfo,
+    safety: {
+      safe: extSafety.safe,
+      sandboxBlocked: extSafety.sandboxBlocked,
+      reason: extSafety.reason,
+      ...(extSafety.symlinkPath ? { symlinkPath: extSafety.symlinkPath } : {}),
+      ...(extSafety.error ? { error: extSafety.error } : {}),
+    },
+  };
+
+  // External harness mode branch (only when --in-repo is not requested and no built-in in-repo setup exists)
+  if (!inRepo && !hasBuiltInSetup && externalRequestedOrFound) {
+    const footprintLeaks = scanFootprintLeaks(realRoot, { templatesDir, entrypoint, gitInfo });
+    const { extRulesFileInfo, extRollbackCheckScriptInfo } = extOptionalFiles;
+    const anyExtSandboxBlocked = Boolean(
+      extSandboxBlocked ||
+        extRulesFileInfo.status === 'sandbox_blocked' ||
+        extRollbackCheckScriptInfo.status === 'sandbox_blocked' ||
+        prepDraftsState === 'blocked',
+    );
+
+    const reasons = new Set();
+    let state;
+    let intact = false;
+    let needsTargetRef = false;
+    let extEffective = null;
+
+    if (anyExtSandboxBlocked) {
+      reasons.add('sandbox_read_blocked');
+      state = 'blocked';
+    } else if (hasMultipleExistingExternalBindings) {
+      reasons.add('ambiguous_remote');
+      state = 'broken';
+    } else if (!extSafety.safe) {
+      reasons.add('unsafe_external_dir');
+      state = 'broken';
+    } else {
+      if (extRulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
+      else if (extRulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
+      if (extRollbackCheckScriptInfo.status === 'missing') reasons.add('missing_rollback_check_script');
+      else if (extRollbackCheckScriptInfo.status === 'unsafe') reasons.add('unsafe_rollback_check_script');
+
+      if (extConfigInfo.status === 'missing') {
+        state = reasons.size > 0 ? 'broken' : 'uninitialized';
+      } else if (extConfigInfo.status !== 'valid') {
+        if (extConfigInfo.status === 'unsafe') reasons.add('unsafe_external_config');
+        else if (extConfigInfo.status === 'invalid_json') reasons.add('invalid_external_json');
+        else if (extConfigInfo.status === 'schema_invalid') reasons.add('schema_invalid_external_config');
+        state = 'broken';
+      } else {
+        const extCfg = extConfigInfo.value;
+        if (extCfg.repoId !== gitInfo.repoId) {
+          reasons.add('repo_id_mismatch');
+        }
+        if (gitInfo.remoteAmbiguous) {
+          reasons.add('ambiguous_remote');
+        }
+        if (reasons.size > 0) {
+          state = 'broken';
+        } else {
+          intact = true;
+          extEffective = resolveEffectiveExternalConfig(
+            extCfg,
+            gitInfo,
+            extPaths,
+            extRulesFileInfo,
+            extRollbackCheckScriptInfo,
+          );
+          if (targetRef === undefined) {
+            state = null;
+            needsTargetRef = true;
+          } else if (extCfg.ref !== targetRef) {
+            state = 'outdated';
+          } else {
+            state = 'up-to-date';
+          }
+        }
+      }
+    }
+
+    return {
+      activeMode: 'external',
+      externalBindingDormant: false,
+      dormantExternalDrafts: false,
+      sandboxBlocked: anyExtSandboxBlocked,
+      footprintLeaks,
+      state,
+      intact,
+      needsTargetRef,
+      priorEvidence: [],
+      reasons: [...reasons],
+      recordedRef: extConfigInfo.valid ? extConfigInfo.value.ref : null,
+      targetRef: targetRef ?? null,
+      effective: extEffective,
+      config: { main: mainInfo, local: localInfo, external: extConfigInfo },
+      external: publicExternalMeta,
+      entrypoint: entrypointInfo,
+      gitignore: publicOfiddGitignore,
+      rootGitignore: publicRootGitignore,
+      rulesFile: extRulesFileInfo,
+      rollbackCheckScript: extRollbackCheckScriptInfo,
+      templates: {},
+      recordedManifestVerified: false,
+      missingTemplateKeys: [],
+      missingTemplates: [],
+      targetDiff: null,
+    };
+  }
+
+  // Built-in in-repo mode (default, and always wins when built-in setup exists or --in-repo is specified)
+  const externalBindingDormant = Boolean(hasBuiltInSetup && matchingExternalBinding);
+  const dormantExternalDrafts = externalBindingDormant ? hasExternalPrepDrafts : false;
+
   const forbiddenPaths = new Set([
     '.ofidd/config.json',
     '.ofidd/config.local.json',
@@ -1055,6 +2469,9 @@ export function inspectSetup(
       ofiddGitignoreInfo,
       templatesDir,
     );
+    for (const sig of builtInSignals) {
+      if (!priorEvidence.includes(sig)) priorEvidence.push(sig);
+    }
 
     if (priorEvidence.length > 0) {
       reasons.add('missing_ofidd_config');
@@ -1072,6 +2489,11 @@ export function inspectSetup(
     const reasonList = [...reasons];
     if (reasonList.length > 0) {
       return {
+        activeMode: 'in-repo',
+        externalBindingDormant,
+        dormantExternalDrafts,
+        sandboxBlocked: false,
+        footprintLeaks: [],
         state: 'broken',
         intact: false,
         needsTargetRef: false,
@@ -1080,7 +2502,8 @@ export function inspectSetup(
         recordedRef: null,
         targetRef: targetRef ?? null,
         effective: null,
-        config: { main: mainInfo, local: localInfo },
+        config: { main: mainInfo, local: localInfo, external: extConfigInfo },
+        external: publicExternalMeta,
         entrypoint: entrypointInfo,
         gitignore: publicOfiddGitignore,
         rootGitignore: publicRootGitignore,
@@ -1095,6 +2518,11 @@ export function inspectSetup(
     }
 
     return {
+      activeMode: 'in-repo',
+      externalBindingDormant: false,
+      dormantExternalDrafts: false,
+      sandboxBlocked: false,
+      footprintLeaks: [],
       state: 'uninitialized',
       intact: false,
       needsTargetRef: false,
@@ -1103,7 +2531,8 @@ export function inspectSetup(
       recordedRef: null,
       targetRef: targetRef ?? null,
       effective: null,
-      config: { main: mainInfo, local: localInfo },
+      config: { main: mainInfo, local: localInfo, external: extConfigInfo },
+      external: publicExternalMeta,
       entrypoint: entrypointInfo,
       gitignore: publicOfiddGitignore,
       rootGitignore: publicRootGitignore,
@@ -1302,6 +2731,11 @@ export function inspectSetup(
   }
 
   return {
+    activeMode: 'in-repo',
+    externalBindingDormant,
+    dormantExternalDrafts,
+    sandboxBlocked: false,
+    footprintLeaks: [],
     state,
     intact,
     needsTargetRef,
@@ -1310,7 +2744,8 @@ export function inspectSetup(
     recordedRef: mainInfo.valid ? mainInfo.value.ref : null,
     targetRef: targetRef ?? null,
     effective,
-    config: { main: mainInfo, local: localInfo },
+    config: { main: mainInfo, local: localInfo, external: extConfigInfo },
+    external: publicExternalMeta,
     entrypoint: entrypointInfo,
     gitignore: publicOfiddGitignore,
     rootGitignore: publicRootGitignore,
@@ -1324,7 +2759,7 @@ export function inspectSetup(
   };
 }
 
-const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>]`;
+const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]`;
 
 function main() {
   let values;
@@ -1338,6 +2773,10 @@ function main() {
         'templates-dir': { type: 'string' },
         'recorded-templates-dir': { type: 'string' },
         entrypoint: { type: 'string', default: 'AGENTS.md' },
+        'in-repo': { type: 'boolean', default: false },
+        external: { type: 'boolean', default: false },
+        'external-dir': { type: 'string' },
+        remote: { type: 'string' },
         help: { type: 'boolean', short: 'h', default: false },
       },
     }));
@@ -1358,6 +2797,10 @@ function main() {
       templatesDir: values['templates-dir'] ?? DEFAULT_TEMPLATES_DIR,
       recordedTemplatesDir: values['recorded-templates-dir'],
       entrypoint: values.entrypoint,
+      inRepo: values['in-repo'],
+      external: values.external,
+      externalDir: values['external-dir'],
+      remote: values.remote,
     });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {

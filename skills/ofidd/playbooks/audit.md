@@ -1,14 +1,14 @@
 # `audit` — Whole-Repository Hygiene & Governance Audit
 
-Load [Inspection Criteria](../references/inspection-criteria.md) and follow its linked canonical references for exact rules and exemptions (including any active repository governance rules per [Project Config & Sync](../references/project-config.md)). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
+Load [Project Config & Sync](../references/project-config.md) and [Inspection Criteria](../references/inspection-criteria.md), and follow their linked canonical references for exact rules and exemptions. Resolve in-repo vs. external mode dynamically per [Project Config & Sync](../references/project-config.md) (applying any active repository governance rules and handling automatic external dormancy or sandbox fallback). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
 
 **Default behavior: Read-only audit first.** Do not delete files or create or update Issues until the user confirms the triage table, unless cleanup execution was explicitly requested.
 
 ## Workflow
 
 1. **Inventory & Read Context**
-   - Validate active repository governance rules per [Inspection Criteria](../references/inspection-criteria.md): if discovery fails or the active governance rules fail closed, stop before evaluating the rest of the repository against untrusted rules, and report only the invalid governance-rule findings to fix first (via confirmed cleanup when repairing them is in scope, or via a separate Issue/PR) before re-running the audit.
-   - List tracked docs, agent entrypoints, repository rules, templates, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included).
+   - Validate active repository governance rules per [Inspection Criteria](../references/inspection-criteria.md): if discovery fails (including external sandbox read denial) or the active governance rules fail closed, stop before evaluating the rest of the repository against untrusted rules, and report only the invalid governance-rule findings to fix first (via confirmed cleanup when repairing them is in scope, or via a separate Issue/PR) before re-running the audit.
+   - List tracked docs, agent entrypoints, repository rules, templates, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included). In external mode on a non-OFIDD repository, default to Zone 4 zero-footprint verification (running [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1) plus any area explicitly scoped by the user — never demanding `.ofidd/`, `AGENTS.md` pointers, templates, 3-line doc headers, agent-entrypoint consolidation, or uninvited upstream doc/backlog/TODO rewrites per [Inspection Criteria](../references/inspection-criteria.md).
    - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Inspection Criteria](../references/inspection-criteria.md). When auditing a large repository in batches, run a cross-batch check for rule conflicts spanning batches so domain boundaries do not hide contradictions.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
