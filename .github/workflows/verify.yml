@@ -2151,11 +2151,116 @@ jobs:
               // 47. Non-git, primary detached HEAD, and linked-worktree branch/detach stability
               const nonGitDir = makeCase("ext-nongit");
               const rNonGit = inspectSetup(nonGitDir, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
-              assert.ok(rNonGit.external.repoId.startsWith("local:"));
+              assert.equal(rNonGit.external.repoId, `local:${fs.realpathSync(nonGitDir).replace(/\\/g, "/")}`);
               assert.equal(rNonGit.external.isLinkedWorktree, false);
               assert.equal(rNonGit.external.worktreeKey, null);
               assert.equal(rNonGit.external.prepDir, path.join(rNonGit.external.externalDir, "prep"));
               assert.equal(rNonGit.external.runtimeDir, path.join(rNonGit.external.externalDir, "runtime"));
+              // 47b. Local-only Git repo (no remote) shares repoId and persistent external binding across linked worktrees
+              const localOnlyRepo = initGitRepo("ext-local-only");
+              const rLocalPrimary = inspectSetup(localOnlyRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rLocalPrimary.external.isLinkedWorktree, false);
+              assert.equal(rLocalPrimary.external.repoId, `local:${fs.realpathSync(localOnlyRepo).replace(/\\/g, "/")}`);
+              writeText(rLocalPrimary.external.externalDir, "config.json", JSON.stringify({
+                version: 1,
+                ref: "v0.1.0",
+                repoId: rLocalPrimary.external.repoId,
+              }));
+              writeText(rLocalPrimary.external.externalDir, "rules.md", "# Shared local rules\n");
+              writeText(rLocalPrimary.external.externalDir, "scripts/rollback-check.mjs", 'export default ({ files }) => ({ required: files.includes("db/schema.sql"), reasons: files.includes("db/schema.sql") ? ["Schema change"] : [] });\n');
+              const localWt = path.join(tmpRoot, "ext-local-only-wt");
+              const localWt2 = path.join(tmpRoot, "ext-local-only-wt-2");
+              gitRun(localOnlyRepo, ["worktree", "add", "-q", "-b", "feat/local-wt", localWt]);
+              gitRun(localOnlyRepo, ["worktree", "add", "-q", "-b", "feat/local-wt-2", localWt2]);
+              const rLocalWt = inspectSetup(localWt, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const rLocalWt2 = inspectSetup(localWt2, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rLocalWt.activeMode, "external");
+              assert.equal(rLocalWt.state, "up-to-date");
+              assert.equal(rLocalWt.intact, true);
+              assert.equal(rLocalWt.external.bindingPresent, true);
+              assert.equal(rLocalWt.external.repoId, rLocalPrimary.external.repoId);
+              assert.equal(rLocalWt.external.externalDir, rLocalPrimary.external.externalDir);
+              assert.equal(rLocalWt.external.configPath, rLocalPrimary.external.configPath);
+              assert.equal(rLocalWt.effective.rulesFile, "rules.md");
+              assert.equal(rLocalWt.effective.rollbackCheckScript, "scripts/rollback-check.mjs");
+              assert.equal(rLocalWt.external.isLinkedWorktree, true);
+              assert.ok(rLocalWt.external.worktreeKey);
+              assert.equal(rLocalWt.external.prepDir, path.join(rLocalPrimary.external.worktreesDir, rLocalWt.external.worktreeKey, "prep"));
+              assert.equal(rLocalWt.external.runtimeDir, path.join(rLocalPrimary.external.worktreesDir, rLocalWt.external.worktreeKey, "runtime"));
+              assert.notEqual(rLocalWt.external.prepDir, rLocalPrimary.external.prepDir);
+              assert.notEqual(rLocalWt.external.runtimeDir, rLocalPrimary.external.runtimeDir);
+              assert.equal(rLocalWt2.external.repoId, rLocalPrimary.external.repoId);
+              assert.equal(rLocalWt2.external.externalDir, rLocalPrimary.external.externalDir);
+              assert.notEqual(rLocalWt2.external.prepDir, rLocalWt.external.prepDir);
+              assert.notEqual(rLocalWt2.external.runtimeDir, rLocalWt.external.runtimeDir);
+              const localWtRbHit = await runRollbackCheck(localWt, { files: ["db/schema.sql"], env: extEnv, homeDir: fakeHome });
+              assert.deepEqual(localWtRbHit, { configured: true, scriptPath: "scripts/rollback-check.mjs", required: true, reasons: ["Schema change"], prBodyChecked: false, prBodyValid: null });
+              const localWtRbMiss = await runRollbackCheck(localWt, { files: ["README.md"], env: extEnv, homeDir: fakeHome });
+              assert.equal(localWtRbMiss.configured, true);
+              assert.equal(localWtRbMiss.scriptPath, "scripts/rollback-check.mjs");
+              assert.equal(localWtRbMiss.required, false);
+              // --separate-git-dir (custom name and literally ".git"): Git reports the shared gitdir anchor for both primary and linked worktree
+              for (const [label, metaRel] of [["custom", "ext-sep-gitdir"], ["dotgit", path.join("ext-sep-meta", ".git")]]) {
+                const sepPrimary = path.join(tmpRoot, `ext-sep-primary-${label}`);
+                const sepMetaGit = path.join(tmpRoot, metaRel);
+                fs.mkdirSync(sepPrimary, { recursive: true });
+                fs.mkdirSync(path.dirname(sepMetaGit), { recursive: true });
+                gitRun(sepPrimary, ["init", "-q", "-b", "main", "--separate-git-dir", sepMetaGit]);
+                writeText(sepPrimary, "README.md", "# sep\n");
+                gitRun(sepPrimary, ["add", "."]);
+                gitRun(sepPrimary, ["commit", "-q", "-m", "init"]);
+                const rSepPrimary = inspectSetup(sepPrimary, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                const expectedSepAnchor = label === "dotgit" ? path.dirname(sepMetaGit) : sepMetaGit;
+                const expectedSepRepoId = `local:${fs.realpathSync(expectedSepAnchor).replace(/\\/g, "/")}`;
+                assert.equal(rSepPrimary.external.repoId, expectedSepRepoId);
+                writeText(rSepPrimary.external.externalDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: expectedSepRepoId }));
+                const sepWt = path.join(tmpRoot, `ext-sep-wt-${label}`);
+                gitRun(sepPrimary, ["worktree", "add", "-q", "-b", `feat/sep-wt-${label}`, sepWt]);
+                const rSepWt = inspectSetup(sepWt, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rSepWt.state, "up-to-date");
+                assert.equal(rSepWt.external.repoId, expectedSepRepoId);
+                assert.equal(rSepWt.external.externalDir, rSepPrimary.external.externalDir);
+                assert.notEqual(rSepWt.external.prepDir, rSepPrimary.external.prepDir);
+                assert.notEqual(rSepWt.external.runtimeDir, rSepPrimary.external.runtimeDir);
+              }
+              // Bare local-only repo (literally named ".git") with linked worktrees anchors to bare dir itself
+              const bareDir = path.join(tmpRoot, "ext-bare-parent", ".git");
+              fs.mkdirSync(path.dirname(bareDir), { recursive: true });
+              gitRun(path.dirname(bareDir), ["init", "-q", "--bare", "-b", "main", bareDir]);
+              const bareSeed = path.join(tmpRoot, "ext-bare-seed");
+              gitRun(bareDir, ["worktree", "add", "-q", bareSeed, "-b", "main"]);
+              writeText(bareSeed, "README.md", "# bare\n");
+              gitRun(bareSeed, ["add", "."]);
+              gitRun(bareSeed, ["commit", "-q", "-m", "init"]);
+              const bareWt2 = path.join(tmpRoot, "ext-bare-wt2");
+              gitRun(bareDir, ["worktree", "add", "-q", "-b", "feat/bare-2", bareWt2]);
+              const expectedBareRepoId = `local:${fs.realpathSync(bareDir).replace(/\\/g, "/")}`;
+              const rBareDir = inspectSetup(bareDir, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const rBareWt1 = inspectSetup(bareSeed, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const rBareWt2 = inspectSetup(bareWt2, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rBareDir.external.repoId, expectedBareRepoId);
+              assert.equal(rBareWt1.external.repoId, expectedBareRepoId);
+              assert.equal(rBareWt2.external.repoId, expectedBareRepoId);
+              assert.equal(rBareWt1.external.externalDir, rBareWt2.external.externalDir);
+              assert.notEqual(rBareWt1.external.prepDir, rBareWt2.external.prepDir);
+              assert.notEqual(rBareWt1.external.runtimeDir, rBareWt2.external.runtimeDir);
+              // Negative: submodule without remote AND its linked worktree both anchor to submodule checkout (never host repo)
+              const subHostRepo = initGitRepo("ext-sub-host");
+              const subSrcRepo = initGitRepo("ext-sub-src");
+              gitRun(subHostRepo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", subSrcRepo, "deps/sub"]);
+              const subWorkPath = path.join(subHostRepo, "deps", "sub");
+              gitRun(subWorkPath, ["remote", "remove", "origin"]);
+              const rSubNoRemote = inspectSetup(subWorkPath, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              const expectedSubRepoId = `local:${fs.realpathSync(subWorkPath).replace(/\\/g, "/")}`;
+              assert.equal(rSubNoRemote.external.repoId, expectedSubRepoId);
+              assert.notEqual(rSubNoRemote.external.repoId, `local:${fs.realpathSync(subHostRepo).replace(/\\/g, "/")}`);
+              const subWt = path.join(tmpRoot, "ext-sub-wt");
+              gitRun(subWorkPath, ["worktree", "add", "-q", "-b", "feat/sub-wt", subWt]);
+              const rSubWt = inspectSetup(subWt, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(rSubWt.external.repoId, expectedSubRepoId);
+              assert.equal(rSubWt.external.externalDir, rSubNoRemote.external.externalDir);
+              assert.notEqual(rSubWt.external.prepDir, rSubNoRemote.external.prepDir);
+              assert.notEqual(rSubWt.external.runtimeDir, rSubNoRemote.external.runtimeDir);
               const detRepo = initGitRepo("ext-detached", "https://github.com/oss/det.git");
               const rDetPrimaryBefore = inspectSetup(detRepo, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
               gitRun(detRepo, ["checkout", "-q", "--detach", "HEAD"]);
@@ -2243,6 +2348,22 @@ jobs:
                   assert.equal(rBlockedExtPrep.external.hasPrepDrafts, null);
                 } finally {
                   fs.chmodSync(extOtherPrep, 0o700);
+                }
+                // Remote-backed repo with core.worktree pointing into a chmod 000 dir must NOT falsely trigger sandboxBlocked
+                const remBlockedParent = path.join(persistentParent, "rem-blocked-parent");
+                const remBlockedWtTarget = path.join(remBlockedParent, "orig");
+                const remRepo = initGitRepo("ext-rem-core-wt", "https://github.com/oss/rem-core-wt.git");
+                fs.mkdirSync(remBlockedWtTarget, { recursive: true });
+                gitRun(remRepo, ["config", "core.worktree", remBlockedWtTarget]);
+                fs.chmodSync(remBlockedParent, 0o000);
+                try {
+                  const rRemCoreWt = inspectSetup(remRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                  assert.equal(rRemCoreWt.sandboxBlocked, false);
+                  assert.equal(rRemCoreWt.activeMode, "in-repo");
+                  assert.equal(rRemCoreWt.state, "uninitialized");
+                } finally {
+                  fs.chmodSync(remBlockedParent, 0o700);
+                  gitRun(remRepo, ["config", "--unset", "core.worktree"]);
                 }
                 // EACCES on worktrees/z-blocked/prep alongside readable root draft preserves denial precedence (blocked, not present)
                 const extWtBlockedPrep = path.join(extRuleDir, "worktrees", "z-blocked", "prep");
