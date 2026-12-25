@@ -6,7 +6,7 @@ Recheck when: Adding, removing, or changing a shared inspection-check category o
 
 Evaluate code, docs, and workflows in scope against the prerequisite and shared checks below, resolving exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md):
 - If neither `rulesFile` is declared nor the active default rules entrypoint exists (`.ofidd/rules.md` in-repo, or `<external-dir>/rules.md` externally), skip cleanly.
-- If discovery fails (including external sandbox read denial) or an active governance entrypoint or linked rule doc has a broken/invalid link (untracked in-repo, or outside `<external-dir>` / inside `prep/` or `runtime/` externally), an undeclared contradiction against core rules, or a demonstrable internal contradiction, fail closed (invalid governance rules).
+- If discovery fails (including external sandbox read denial) or an active governance entrypoint or linked rule doc has a broken/invalid link (untracked in-repo, or outside `<external-dir>` / inside `prep/`, `runtime/`, or `worktrees/` externally), an undeclared contradiction against core rules, or a demonstrable internal contradiction, fail closed (invalid governance rules).
 - Otherwise follow the active entrypoint's extensions (including linked rule docs) and explicitly declared overrides.
 
 ## Prerequisite: Context-First Reading

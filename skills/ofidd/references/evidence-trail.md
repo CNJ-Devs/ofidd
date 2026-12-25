@@ -80,6 +80,6 @@ Examples:
 
 ## 5. Boundaries
 
-- **One-off artifacts stay out of Git tracking**: Keep disposable verification and CLI artifacts (e.g., logs, gate receipts, temporary payload files, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots) out of Git tracking in the active runtime directory (`.ofidd/runtime/` in-repo, or `<external-dir>/runtime/` in external mode per [Project Config & Sync](project-config.md) — preferring stdout or stdin/structured arguments when no file is needed).
+- **One-off artifacts stay out of Git tracking**: Keep disposable verification and CLI artifacts (e.g., logs, gate receipts, temporary payload files, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots) out of Git tracking in the active runtime directory (`.ofidd/runtime/` in-repo, or the active external runtime directory in external mode per [Project Config & Sync](project-config.md) — preferring stdout or stdin/structured arguments when no file is needed).
 - **Real test fixtures stay tracked**: Automated test fixtures intentionally exercised by the test suite are source code, not scratch evidence.
 - **Landed history stays immutable**: Never rewrite already-landed commits or edit merged PRs/MRs and closed Issues. Address missing historical evidence forward-only (e.g., via a comment or follow-up Issue when risk remains), updating only active open PRs/MRs and Issues.
