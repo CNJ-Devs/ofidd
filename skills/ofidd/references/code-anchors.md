@@ -47,14 +47,14 @@ FIXME(#209): Retry loop overflows timeout budget under cold-start jitter.
 
 ### Four-State Liveness Resolution Matrix
 
-When inspecting a `TODO(#id)` / `FIXME(#id)` during a diff check or repository audit, resolve it strictly by the live Issue state:
+When inspecting a `TODO(#id)` / `FIXME(#id)`, resolve it strictly by the live Issue state:
 
 | Issue State | Meaning | Required Action |
 | :--- | :--- | :--- |
 | **Open** (`OPEN`) | Work is legitimately still pending | **Keep** as a valid temporary peg. Verify the cited condition still matches reality. |
 | **Completed** (`CLOSED`) | Issue claims the fix/work landed | **Inspect current code**: if truly resolved, **delete** the stale anchor; if the defect/gap still exists in code, **reopen** the Issue with fresh evidence (or file a new Issue and update `#id`). |
 | **Not Planned / Won't Fix** (`CLOSED`) | Team intentionally chose not to change behavior | If the code comment marks a permanent intentional boundary, **convert** it to `@review-note <SEMANTIC-TAG> [ref:#id]: <verifiable premise>`; otherwise **delete** it. |
-| **Ghost / Missing ID** | Issue does not exist on a reachable tracker or the ID reference is malformed | Block during diff checks; in repository audits, either file and link a real Issue or delete the marker. *(When the tracker is unreachable or lacks credentials, follow [Offline / No-API Degradation](#offline--no-api-degradation) instead of blocking as a ghost ID.)* |
+| **Ghost / Missing ID** | Issue does not exist on a reachable tracker or the ID reference is malformed | **Violation** — never allow it to pass silently; resolve only by linking an existing matching Issue, filing and linking a new one (per the Pre-Issue Admission Gates in [Issue Governance](issue-governance.md)), or deleting the marker. *(When the tracker is unreachable or lacks credentials, follow [Offline / No-API Degradation](#offline--no-api-degradation) instead of treating it as a ghost ID.)* |
 
 If the host provides no closure `stateReason` (e.g., when GitLab Free shows only `opened` or `closed`), inspect closing comments, labels (e.g., `status:parked`), or linked merged PRs/MRs to distinguish **Completed** from **Not Planned / Won't Fix**. Never infer the reason from `closed` alone.
 
