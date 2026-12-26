@@ -12,7 +12,7 @@ Load [Project Config & Sync](../references/project-config.md), [Inspection Crite
    - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** for full-scope inspections from [Inspection Criteria](../references/inspection-criteria.md#prerequisite-context-first-reading): inspect small repositories in one lightweight pass; on large multi-domain repositories, run read-only bounded domain batches anchored by shared cross-cutting roots followed by the cross-domain synthesis pass.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
-   - Evaluate the inventory against the shared checks in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:
+   - Evaluate the inventory against the shared checks and finding classifications (**Rule Violation** vs. **Advisory Observation**) in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
      - `DEDUP` — Duplicated rules, agent entrypoints, or parallel Tier-3 specs, runbooks, or checklists; consolidate into the single canonical owner (or extract only the shared core while keeping genuine local deltas) and replace extras with links (or a one-line pointer or symlink for host-required aliases).
@@ -24,12 +24,15 @@ Load [Project Config & Sync](../references/project-config.md), [Inspection Crite
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
 
 3. **Output Triage Table & Confirm**
-   - Summarize unchanged `KEEP` items briefly, and consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md); once emitted, remove this inspection's temporary batch summaries (including any sandbox fallback copy):
+   - Summarize unchanged `KEEP` items briefly, and consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table ordered `high → medium → low` using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md); once emitted, remove this inspection's temporary batch summaries (including any sandbox fallback copy). Do **not** use change-gate `block` / `warn` verdicts on read-only triage rows (reserve fail-closed halts strictly for invalid governance rules in step 1):
+     - `high` — High-impact **Rule Violations** (safety, security, or compatibility red lines, hard contradictions, materially misleading behavioral contracts, and external-mode Zone 4 zero-footprint leaks — explicitly note that Zone 4 leaks require mandatory remediation before handoff).
+     - `medium` — Standard **Rule Violations** without immediate safety or core behavioral breakage (e.g., narrower sync drift, duplicate ownership or parallel checklists, stale anchors, tracking-boundary issues, or missing required doc headers).
+     - `low` — **Advisory Observations** and minor optional cleanups (e.g., interpretive tensions, unnecessary non-exhaustive example churn, minor wording polish, or `UNVERIFIED (offline)` caveats).
 
    ```markdown
-   | Action | Check | Anchor | Finding | Proposed Change |
-   | :--- | :--- | :--- | :--- | :--- |
-   | <action> | <check> | `<sha>:path#<target>` | What drifted or violated IDD | Exact edit or Issue action |
+   | Priority | Action | Check | Anchor | Finding | Proposed Change |
+   | :--- | :--- | :--- | :--- | :--- | :--- |
+   | high / medium / low | <action> | <check> | `<sha>:path#<target>` | What drifted or violated IDD | Exact edit or Issue action |
    ```
 
    - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
