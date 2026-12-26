@@ -30,9 +30,9 @@ description: >-
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
 - Run `ofidd`'s `scripts/run-rollback-check.mjs` for the full PR/MR diff (`--base <merge-base> --head HEAD`, `--entrypoint <path>` when not using `AGENTS.md`, and mode flags matching the active mode) and apply the semantic review and recovery verification in `references/evidence-trail.md`.
 - Run all applicable verification gates and `ofidd`'s `guard` playbook on the final task snapshot; both orthogonal checks must pass per `ofidd`'s `references/evidence-trail.md` and `references/inspection-criteria.md` (fresh results on an unchanged snapshot may be reused):
-  - Select verification gates and handle `trust-gates` (in both in-repo and external modes) per `ofidd`'s `playbooks/write.md` step 6.
+  - Select verification gates, run deterministic checks (including any per-change gates locked before coding) alongside independent blind evaluation when applicable, and apply returned promotion-vs-retirement disposition (handling `trust-gates` in both in-repo and external modes) per `ofidd`'s `playbooks/write.md` step 6.
   - Results must be fresh on the final snapshot (fail-closed: stale pre-edit results, skipped checks, or unapproved gate weakening never count as passing).
-  - Keep disposable verification outputs in the active runtime directory per `ofidd`'s `references/evidence-trail.md` §5.
+  - Keep disposable verification outputs and unpromoted per-change gate artifacts out of Git tracking per `ofidd`'s `references/evidence-trail.md` §5 (never staging them alongside promoted tracked tests or task changes).
 - When committing remaining task changes, stage only verified task files/hunks, inspect the full staged diff (`git diff --cached`) before committing, and re-run affected verification gates if any tracked content changed after the last check. Never force-push or destructively reset unrelated work.
 
 ### 3. Draft, Preview & Confirm Publication
