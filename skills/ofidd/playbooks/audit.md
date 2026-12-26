@@ -26,8 +26,8 @@ Load [Project Config & Sync](../references/project-config.md), [Inspection Crite
 3. **Output Triage Table & Confirm**
    - Summarize unchanged `KEEP` items briefly, and consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table ordered `high → medium → low` using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md); once emitted, remove this inspection's temporary batch summaries (including any sandbox fallback copy). Do **not** use change-gate `block` / `warn` verdicts on read-only triage rows (reserve fail-closed halts strictly for invalid governance rules in step 1):
      - `high` — High-impact **Rule Violations** (safety, security, or compatibility red lines, hard contradictions, materially misleading behavioral contracts, and external-mode Zone 4 zero-footprint leaks — explicitly note that Zone 4 leaks require mandatory remediation before handoff).
-     - `medium` — Standard **Rule Violations** without immediate safety or core behavioral breakage (e.g., narrower sync drift, duplicate ownership or parallel checklists, stale anchors, tracking-boundary issues, or missing required doc headers).
-     - `low` — **Advisory Observations** and minor optional cleanups (e.g., interpretive tensions, unnecessary non-exhaustive example churn, minor wording polish, or `UNVERIFIED (offline)` caveats).
+     - `medium` — All other **Rule Violations**.
+     - `low` — **Advisory Observations** and minor optional cleanups.
 
    ```markdown
    | Priority | Action | Check | Anchor | Finding | Proposed Change |

@@ -43,7 +43,7 @@ Keep code, CLI flags, env contracts, schemas, templates, scripts, and infra conf
 
 ### 3. Anchor Liveness
 
-Structured code markers (`@review-note`, `TODO`, and `FIXME`) must conform to [Live Code Anchors](code-anchors.md), including premise checks, Issue-linked resolution states, and explicit `UNVERIFIED (offline)` reporting when the remote Issue tracker is unreachable or lacks credentials. Non-conforming markers (e.g., bare unlinked `TODO`/`FIXME`, platitude `@review-note` comments lacking a verifiable premise, expired `ref:` or `[until:]` premises, unresolved `CLOSED` Issue-linked anchors, or ghost/malformed Issue IDs on a reachable tracker) are **Rule Violations**; unreachable remote Issue liveness checks are **Advisory Observations** reported explicitly as `UNVERIFIED (offline)` (never silently passed and never treated as ghost IDs).
+Structured code markers (`@review-note`, `TODO`, and `FIXME`) must conform to [Live Code Anchors](code-anchors.md), including premise checks, Issue-linked resolution states, and offline degradation. Non-conforming markers (including static/syntax checks while offline) are **Rule Violations**; unreachable remote Issue liveness checks are **Advisory Observations** reported explicitly as `UNVERIFIED (offline)` per [Live Code Anchors](code-anchors.md#offline--no-api-degradation).
 
 ### 4. Git-Tracking Boundary
 
