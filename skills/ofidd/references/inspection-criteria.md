@@ -4,7 +4,7 @@ Recheck when: Adding, removing, or changing a shared inspection-check category o
 
 # Inspection Criteria
 
-Evaluate code, docs, and workflows in scope against the prerequisite and shared checks below, resolving exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md):
+Evaluate code, configs, and docs in scope against the prerequisite and shared checks below, resolving exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md):
 - If neither `rulesFile` is declared nor the active default rules entrypoint exists (`.ofidd/rules.md` in-repo, or `<external-dir>/rules.md` externally), skip cleanly.
 - If discovery fails (including external sandbox read denial) or an active governance entrypoint or linked rule doc has a broken/invalid link (untracked in-repo, or outside `<external-dir>` / inside `prep/`, `runtime/`, or `worktrees/` externally), an undeclared contradiction against core rules, or a demonstrable internal contradiction, fail closed (invalid governance rules).
 - Otherwise follow the active entrypoint's extensions (including linked rule docs) and explicitly declared overrides.
@@ -28,8 +28,8 @@ Tracked text across docs, comments, and docstrings must pass the [Three-Tier Fil
 
 Keep code, CLI flags, env contracts, schemas, templates, scripts, and infra configs in sync with every Tier-2 inline comment and Tier-3 doc that describes them: when either side changes, update or remove the affected prose (or fix inaccurate prose claims against the actual implementation), respecting the `TEST-LOCKED` exemption in [Three-Tier Information Funnel](three-tier-funnel.md).
 
-- **Manual prose sync as an SSOT signal**: When tracked prose artifacts (e.g., checklists, workflows, or guides) drift and appear to need manual synchronization with each other, treat that need-to-sync as a Single-Owner smell rather than automatically copying text to match; evaluate converging or extracting per [Three-Tier Information Funnel](three-tier-funnel.md).
-- **Non-exhaustive illustrations (lightweight guidance)**: When adding a sibling item, leave still-accurate representative examples (e.g., items introduced with `e.g.` or `such as`) untouched instead of expanding them into exhaustive inventories. Update or remove an example only when an illustrated item is deleted, renamed, or becomes stale or misleading; keep intentionally exhaustive lists, tables, indexes, and schema enums in sync. Treat unnecessary example expansion as non-blocking churn/noise guidance rather than a blocking failure, while respecting the `TEST-LOCKED` exemption.
+- **Manual prose sync as an SSOT signal**: When tracked prose artifacts (e.g., checklists, runbooks, or guides) drift and appear to need manual synchronization with each other, treat that need-to-sync as a Single-Owner smell rather than automatically copying text to match; evaluate converging or extracting per [Three-Tier Information Funnel](three-tier-funnel.md).
+- **Non-exhaustive illustrations (lightweight guidance)**: When adding a new item, leave still-accurate representative examples (e.g., items introduced with `e.g.` or `such as`) untouched instead of expanding them into exhaustive inventories. Update or remove an example only when an illustrated item is deleted, renamed, or becomes stale or misleading; keep intentionally exhaustive lists, tables, indexes, and schema enums in sync. Treat unnecessary example expansion as non-blocking churn/noise guidance rather than a blocking failure, while respecting the `TEST-LOCKED` exemption.
 
 ### 3. Anchor Liveness
 
@@ -47,7 +47,7 @@ Whenever a deterministic rollback check runs (including local diffs), block chec
 
 ### 6. Single-Owner & Doc Headers
 
-Shared agent rules, Tier-3 invariants, and sibling workflows or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/workflow boilerplate, caller-neutral one-way dependency boundaries, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).
+Shared agent rules, Tier-3 invariants, and related docs, runbooks, or checklists must follow the single-owner and header rules in [Three-Tier Information Funnel](three-tier-funnel.md), including its exemptions: one canonical agent entrypoint, no duplicated Tier-3 specs or parallel rule/checklist/runbook boilerplate, acyclic doc references without trivial pass-through wrappers, and a valid doc header on every standalone Tier-3 spec doc (per the header exemptions in [Three-Tier Information Funnel](three-tier-funnel.md)).
 
 ### 7. Rule Consistency
 

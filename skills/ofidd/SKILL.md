@@ -23,7 +23,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 1. [Three-Tier Information Funnel](references/three-tier-funnel.md) — Three-tier admission filter, Single-Owner rules, doc headers, and exemptions.
 2. [Live Code Anchors](references/code-anchors.md) — Verifiable `@review-note` assertions and `TODO(#id)` / `FIXME(#id)` Issue closed loops.
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
-4. [Evidence Trail](references/evidence-trail.md) — Verification gates, commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
+4. [Evidence Trail](references/evidence-trail.md) — Two-track verification gates (deterministic checks and zero-context blind evaluation), commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
 6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, governance-rule validity, and inspection criteria.
 7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness mode (`<external-dir>/config.json`), repository governance rules, rollback-check discovery, baseline digests, setup lifecycle, and version upgrades.

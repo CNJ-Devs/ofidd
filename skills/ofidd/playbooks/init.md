@@ -24,7 +24,7 @@ Load [Project Config & Sync](../references/project-config.md), [Three-Tier Infor
      - Recommend enabling `trust-gates` **directly and decisively** as OFIDD's core companion default (in both in-repo and external setups, including Day-0 repos), giving one punchy reason — repeatable, fail-closed verification that ordinary test runs do not enforce.
      - Do **not** volunteer alternatives or soften the recommendation unprompted; leave `trust-gates` setup mechanics to its own docs (applied only after confirmation in step 6). If the owner declines or prefers their own checks, respect and support their choice cleanly (and offer to remember `"declined"`).
    - **Rollback protection** *(skip if a rollback check is already present or being migrated from a dormant external binding)*:
-     - Inspect the target repository read-only for surfaces where a plain `git revert` can be unsafe or leave persisted/external state out of sync (e.g., data or schema migrations, persisted config/binding schemas, public wire/API contracts, or stateful deployment/infra definitions).
+     - Inspect the target repository read-only for surfaces where a plain `git revert` can be unsafe or leave persisted/external state out of sync (e.g., data or schema migrations, persisted config or state schemas, public wire/API contracts, or stateful deployment/infra definitions).
      - *If such surfaces exist*: list those detected paths together with one brief shared reason why blindly reverting them is risky, and ask simply whether to add automatic rollback reminders.
      - *If none exist* (e.g., a stateless library, docs-only, or empty Day-0 repository): omit the script by default (adding one only if requested) rather than asking a yes/no question; when prompting in step 2, add one brief, non-blocking line noting that no rollback-sensitive surfaces were spotted so automatic rollback protection is skipped by default (and they can name anything they want protected now or add it later).
 
@@ -58,7 +58,7 @@ Load [Project Config & Sync](../references/project-config.md), [Three-Tier Infor
    - Write `<state-root>/config.json` conforming to the active mode's schema and [Project Config & Sync](../references/project-config.md) — [`ofidd.schema.json`](../assets/templates/ofidd.schema.json) in-repo (using the resolved `ref`, baseline digests reported by `--manifest` or `--out`, and `null` for opted-out templates), or [`ofidd.external.schema.json`](../assets/templates/ofidd.external.schema.json) externally (using the resolved `ref` and canonical `repoId`, with zero target-repo writes) — omitting unused optional keys.
    - *In-repo only*:
      - Do **not** create empty placeholder docs, future-state backlog docs, or blank stubs (e.g., empty files under `docs/` or a `ROADMAP.md`).
-     - Only create a standalone Tier-3 spec doc (e.g., under `docs/` or `references/`) when active cross-cutting invariants exist, starting with the header template in [`assets/templates/doc-header.md`](../assets/templates/doc-header.md).
+     - Only create a standalone Tier-3 spec doc (e.g., under `docs/` or `runbooks/`) when active cross-cutting invariants exist, starting with the header template in [`assets/templates/doc-header.md`](../assets/templates/doc-header.md).
      - Write tracked `.ofidd/.gitignore` from [`ofidd.gitignore`](../assets/templates/ofidd.gitignore) per [Project Config & Sync](../references/project-config.md). Leave the repository's root `.gitignore` untouched unless removing or narrowing a conflicting entry was confirmed in step 2.
 
 7. **Verify**
