@@ -47,5 +47,5 @@ description: >-
 - **Safe post-merge cleanup**: After confirming the merge succeeded:
   - Delete the merged remote head branch if applicable and not auto-deleted by the host.
   - Only when the local checkout is clean and compatible with linked worktrees (skip and report if unrelated edits or locks exist), switch to and fast-forward the default branch and remove the merged local branch (for Squash/rebase where `git branch -d` refuses, verify local tip matches the merged head SHA before force-deleting; leave intact if diverged).
-  - Retire expired temporary pre-code alignment drafts strictly for the merged worktree per `ofidd`'s `references/pre-code-alignment.md`, and check default-branch post-merge CI if configured.
+  - Retire expired temporary pre-code alignment drafts and any retired disposable per-change verification artifacts strictly for the merged worktree per `ofidd`'s `references/pre-code-alignment.md` and `references/evidence-trail.md` §5, and check default-branch post-merge CI if configured.
 - If out-of-scope follow-ups surface during merge verification or cleanup, offer the optional `ofidd-issue` skill (if installed) to track them separately.
