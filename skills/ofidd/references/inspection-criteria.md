@@ -1,5 +1,5 @@
 Owns: Context-first reading prerequisite, repository governance-rule validity, shared inspection criteria (including rule-consistency checks), and caller-neutral finding classification across inspection scopes.
-Excludes: Playbook execution steps, workflow-specific gate verdicts or triage formatting, and underlying rule definitions (see the sibling docs under references/).
+Excludes: Caller-specific execution or disposition and underlying rule definitions (see the sibling docs under references/).
 Recheck when: Adding, removing, or changing a shared inspection-check category, finding-classification rule, or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Inspection Criteria
