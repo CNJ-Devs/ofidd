@@ -15,7 +15,7 @@ Load [Project Config & Sync](../references/project-config.md), [Inspection Crite
    - Evaluate the inventory against the shared checks in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
-     - `DEDUP` — Duplicated rules, agent entrypoints, or parallel Tier-3 specs, runbooks, or checklists; consolidate into the single canonical owner and replace extras with links (or a one-line pointer or symlink for host-required aliases).
+     - `DEDUP` — Duplicated rules, agent entrypoints, or parallel Tier-3 specs, runbooks, or checklists; consolidate into the single canonical owner (or extract only the shared core while keeping genuine local deltas) and replace extras with links (or a one-line pointer or symlink for host-required aliases).
      - `DISTILL` — Tracked alignment materials, shadow specs, or temporary artifacts with surviving active invariants; extract those invariants into Tier-2 or Tier-3, then remove the file from Git tracking.
      - `MIGRATE [Tier 2]` — Implementation-coupled details inside standalone docs; move beside the relevant code or config line as a Tier-2 inline comment.
      - `ADD / TIGHTEN` — Missing, drifted, or conflicting Tier-2 comments, Tier-3 docs, normative rules, or doc headers.
@@ -24,7 +24,7 @@ Load [Project Config & Sync](../references/project-config.md), [Inspection Crite
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
 
 3. **Output Triage Table & Confirm**
-   - Summarize unchanged `KEEP` items briefly, consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md), and remove any temporary batch summaries from the active runtime directory:
+   - Summarize unchanged `KEEP` items briefly, and consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md); once emitted, remove this inspection's temporary batch summaries (including any sandbox fallback copy):
 
    ```markdown
    | Action | Check | Anchor | Finding | Proposed Change |
