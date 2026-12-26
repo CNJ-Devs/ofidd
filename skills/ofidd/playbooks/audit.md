@@ -1,6 +1,6 @@
 # `audit` — Whole-Repository Hygiene & Governance Audit
 
-Load [Project Config & Sync](../references/project-config.md) and [Inspection Criteria](../references/inspection-criteria.md), resolving active mode and repository governance rules dynamically per [Project Config & Sync](../references/project-config.md). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
+Load [Project Config & Sync](../references/project-config.md), [Inspection Criteria](../references/inspection-criteria.md), and [Evidence Trail](../references/evidence-trail.md), resolving active mode and repository governance rules dynamically per [Project Config & Sync](../references/project-config.md). Run on event-driven milestones (e.g., brownfield adoption, major refactors or rule changes, or pre-release).
 
 **Default behavior: Read-only audit first.** Do not delete files or create or update Issues until the user confirms the triage table, unless cleanup execution was explicitly requested.
 
@@ -9,13 +9,13 @@ Load [Project Config & Sync](../references/project-config.md) and [Inspection Cr
 1. **Inventory & Read Context**
    - Validate active repository governance rules per [Inspection Criteria](../references/inspection-criteria.md): if discovery fails (including external sandbox read denial) or the active governance rules fail closed, stop before evaluating the rest of the repository against untrusted rules, and report only the invalid governance-rule findings to fix first (via confirmed cleanup when repairing them is in scope, or via a separate Issue/PR) before re-running the audit.
    - List tracked docs, agent entrypoints, repository rules, templates, source trees, and declarative infra configs in scope (plus PRs, Issues, or default-branch commits when explicitly included). In external mode on a non-OFIDD repository, default to Zone 4 zero-footprint verification (running [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1) plus explicitly user-requested targets, honoring Zone 3 exemptions per [Inspection Criteria](../references/inspection-criteria.md#external-mode-scope-non-ofidd-repositories).
-   - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** from [Inspection Criteria](../references/inspection-criteria.md). When auditing a large repository in batches, run a cross-batch check for rule conflicts spanning batches so domain boundaries do not hide contradictions.
+   - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** for full-scope inspections from [Inspection Criteria](../references/inspection-criteria.md#prerequisite-context-first-reading): inspect small repositories in one lightweight pass; on large multi-domain repositories (or large user-requested external-mode scopes), run read-only bounded domain batches anchored by shared cross-cutting roots followed by the cross-domain synthesis pass.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
    - Evaluate the inventory against the shared checks in [Inspection Criteria](../references/inspection-criteria.md), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
-     - `DEDUP` — Duplicated rules or agent entrypoints; consolidate into the single canonical owner and replace extras with links (or a one-line pointer or symlink for host-required aliases).
+     - `DEDUP` — Duplicated rules, agent entrypoints, or parallel Tier-3 specs, runbooks, or checklists; consolidate into the single canonical owner and replace extras with links (or a one-line pointer or symlink for host-required aliases).
      - `DISTILL` — Tracked alignment materials, shadow specs, or temporary artifacts with surviving active invariants; extract those invariants into Tier-2 or Tier-3, then remove the file from Git tracking.
      - `MIGRATE [Tier 2]` — Implementation-coupled details inside standalone docs; move beside the relevant code or config line as a Tier-2 inline comment.
      - `ADD / TIGHTEN` — Missing, drifted, or conflicting Tier-2 comments, Tier-3 docs, normative rules, or doc headers.
@@ -24,7 +24,7 @@ Load [Project Config & Sync](../references/project-config.md) and [Inspection Cr
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
 
 3. **Output Triage Table & Confirm**
-   - Summarize unchanged `KEEP` items briefly, and list every actionable finding in one table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md):
+   - Summarize unchanged `KEEP` items briefly, consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md), and remove any temporary batch summaries from the active runtime directory:
 
    ```markdown
    | Action | Check | Anchor | Finding | Proposed Change |
@@ -35,5 +35,5 @@ Load [Project Config & Sync](../references/project-config.md) and [Inspection Cr
    - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
 
 4. **Post-Cleanup Verification**
-   - After applying approved cleanups, re-check the shared checks from [Inspection Criteria](../references/inspection-criteria.md) (including relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
+   - After applying approved cleanups, re-check the shared checks from [Inspection Criteria](../references/inspection-criteria.md) (including cross-domain relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
    - Once cleanup checks pass and changes are ready to publish, offer the optional `ofidd-pr` skill (if installed) as the next step — never push or open a PR unprompted.
