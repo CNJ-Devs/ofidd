@@ -112,13 +112,13 @@ Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core s
 ## Architecture
 
 <p align="center">
-  <img src="assets/ofidd-architecture.png" alt="OFIDD One-Way Architecture — SKILL.md, playbooks, references, and assets/templates" width="100%" />
+  <img src="assets/ofidd-architecture.png" alt="OFIDD One-Way Architecture — SKILL.md, playbooks, harness, references, and assets/templates" width="100%" />
 </p>
 
 OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-way dependency graph verified by CI: lower layers never reference upper layers, and no rule is duplicated across layers.
 
 - **Full entrypoint & rule index:** [`skills/ofidd/SKILL.md`](skills/ofidd/SKILL.md)
-- **Canonical rules & concrete templates:** [`skills/ofidd/references/`](skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](skills/ofidd/assets/templates/)
+- **Canonical rules, harness & templates:** [`skills/ofidd/references/`](skills/ofidd/references/) · [`skills/ofidd/harness/`](skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](skills/ofidd/assets/templates/)
 
 ## Scope
 

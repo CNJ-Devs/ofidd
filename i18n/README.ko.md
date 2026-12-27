@@ -20,7 +20,7 @@
   <a href="../README.md">English</a> · <a href="README.ja.md">日本語</a> · 한국어 · <a href="README.es.md">Español</a> · <a href="README.de.md">Deutsch</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-> 이 문서는 영문 [README](../README.md)의 개요 번역본입니다. 모든 규범 명세와 템플릿은 단일 원본인 `skills/ofidd/references/`와 `skills/ofidd/assets/templates/`를 직접 참조합니다.
+> 이 문서는 영문 [README](../README.md)의 개요 번역본입니다. 모든 규범 명세, 하네스 규칙 및 템플릿은 단일 원본인 `skills/ofidd/references/`, `skills/ofidd/harness/`, `skills/ofidd/assets/templates/`를 직접 참조합니다.
 
 ---
 
@@ -114,13 +114,13 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 ## 아키텍처
 
 <p align="center">
-  <img src="../assets/ofidd-architecture.png" alt="OFIDD 단방향 의존성 아키텍처 — SKILL.md, playbooks, references, assets/templates" width="100%" />
+  <img src="../assets/ofidd-architecture.png" alt="OFIDD 단방향 의존성 아키텍처 — SKILL.md, playbooks, harness, references, assets/templates" width="100%" />
 </p>
 
 OFIDD는 `skills/ofidd/` 내부에서도 자체 단일 소유자 규칙을 CI로 검증되는 엄격한 단방향 의존성 그래프로 강제합니다. 하위 계층은 상위 계층을 참조하지 않으며, 어떤 규칙도 계층 간에 중복되지 않습니다.
 
 - **전체 진입점 및 규칙 인덱스:** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
-- **정식 규칙 및 템플릿:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+- **정식 규칙, 하네스 및 템플릿:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/harness/`](../skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
 
 ## 적용 범위
 

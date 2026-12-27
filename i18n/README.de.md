@@ -20,7 +20,7 @@
   <a href="../README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a> · Deutsch · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-> Dies ist eine Übersichtsübersetzung der kanonischen englischen [README](../README.md). Alle normativen Spezifikationen und Vorlagen liegen direkt unter `skills/ofidd/references/` und `skills/ofidd/assets/templates/`.
+> Dies ist eine Übersichtsübersetzung der kanonischen englischen [README](../README.md). Alle normativen Spezifikationen, Harness-Regeln und Vorlagen liegen direkt unter `skills/ofidd/references/`, `skills/ofidd/harness/` und `skills/ofidd/assets/templates/`.
 
 ---
 
@@ -114,13 +114,13 @@ Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt ei
 ## Architektur
 
 <p align="center">
-  <img src="../assets/ofidd-architecture.png" alt="Einseitige OFIDD-Architektur — SKILL.md, playbooks, references und assets/templates" width="100%" />
+  <img src="../assets/ofidd-architecture.png" alt="Einseitige OFIDD-Architektur — SKILL.md, playbooks, harness, references und assets/templates" width="100%" />
 </p>
 
 OFIDD erzwingt seine eigene Single-Owner-Regel innerhalb von `skills/ofidd/` als strikt einseitigen Abhängigkeitsgraphen, der durch die CI geprüft wird: tiefere Schichten verweisen niemals auf höhere, und keine Regel wird über Schichten hinweg dupliziert.
 
 - **Vollständiger Einstiegspunkt & Regelindex:** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
-- **Kanonische Regeln & konkrete Vorlagen:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+- **Kanonische Regeln, Harness & konkrete Vorlagen:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/harness/`](../skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
 
 ## Geltungsbereich
 

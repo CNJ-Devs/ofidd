@@ -20,7 +20,7 @@
   <a href="../README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · Español · <a href="README.de.md">Deutsch</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-> Esta es una traducción general del [README en inglés](../README.md) (fuente canónica). Todas las especificaciones normativas y plantillas residen directamente en `skills/ofidd/references/` y `skills/ofidd/assets/templates/`.
+> Esta es una traducción general del [README en inglés](../README.md) (fuente canónica). Todas las especificaciones normativas, reglas de harness y plantillas residen directamente en `skills/ofidd/references/`, `skills/ofidd/harness/` y `skills/ofidd/assets/templates/`.
 
 ---
 
@@ -114,13 +114,13 @@ Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill
 ## Arquitectura
 
 <p align="center">
-  <img src="../assets/ofidd-architecture.png" alt="Arquitectura unidireccional de OFIDD — SKILL.md, playbooks, references y assets/templates" width="100%" />
+  <img src="../assets/ofidd-architecture.png" alt="Arquitectura unidireccional de OFIDD — SKILL.md, playbooks, harness, references y assets/templates" width="100%" />
 </p>
 
 OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` mediante un grafo de dependencias estrictamente unidireccional verificado por CI: las capas inferiores nunca referencian a las superiores y ninguna regla se duplica entre capas.
 
 - **Punto de entrada completo e índice de reglas:** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
-- **Reglas canónicas y plantillas concretas:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+- **Reglas canónicas, harness y plantillas concretas:** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/harness/`](../skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
 
 ## Alcance
 

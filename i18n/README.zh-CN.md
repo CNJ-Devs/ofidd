@@ -20,7 +20,7 @@
   <a href="../README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a> · <a href="README.de.md">Deutsch</a> · 简体中文
 </p>
 
-> 本文为英文主文档 [README](../README.md) 的概览译本。所有规范细则与模板以英文版及 `skills/ofidd/references/`、`skills/ofidd/assets/templates/` 下的唯一真相源为准。
+> 本文为英文主文档 [README](../README.md) 的概览译本。所有规范细则、工程落地规则与模板以英文版及 `skills/ofidd/references/`、`skills/ofidd/harness/`、`skills/ofidd/assets/templates/` 下的唯一真相源为准。
 
 ---
 
@@ -114,13 +114,13 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 ## 架构
 
 <p align="center">
-  <img src="../assets/ofidd-architecture.png" alt="OFIDD 单向依赖架构 — SKILL.md、playbooks、references 与 assets/templates" width="100%" />
+  <img src="../assets/ofidd-architecture.png" alt="OFIDD 单向依赖架构 — SKILL.md、playbooks、harness、references 与 assets/templates" width="100%" />
 </p>
 
 OFIDD 在 `skills/ofidd/` 内部以自身单所有权规则自举，并由 CI 强制校验严格的单向依赖图：下层绝不反向引用上层，同一条规则也不跨层重复。
 
 - **完整入口与规则索引：** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
-- **规范细则与具体模板：** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+- **规范细则、工程落地与具体模板：** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/harness/`](../skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
 
 ## 适用边界
 
