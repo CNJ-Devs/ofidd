@@ -14,7 +14,7 @@ Load [Project Config & Sync](../references/project-config.md) and [Inspection Cr
    - Evaluate the artifacts in scope against the shared checks and caller-neutral finding classification in [Inspection Criteria](../references/inspection-criteria.md) (applying its four-zone external scope on non-OFIDD repositories).
 
 3. **Output Verdict**
-   - Evaluate verdicts in priority order: return `INVALID RULES` if repository governance rules discovery fails (including external sandbox read denial) or the active governance rules fail closed per [Inspection Criteria](../references/inspection-criteria.md) (fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running); map every in-scope **Rule Violation** to `block` (never `warn`) and every **Advisory Observation** to `warn`; return `CHANGES REQUESTED` if any finding has severity `block`; otherwise return `PASS`.
+   - Evaluate verdicts in priority order: return `INVALID RULES` if repository governance rules discovery fails (including external sandbox read denial) or the active governance rules fail closed per [Inspection Criteria](../references/inspection-criteria.md) (fix in the active PR only if introduced there or repairing those rules is its explicit scope; if pre-existing and unrelated, stop and fix separately via an Issue/PR before re-running); map every fail-closed check failure and every in-scope **Rule Violation** to `block` (never `warn`), and every **Advisory Observation** to `warn`; return `CHANGES REQUESTED` if any finding has severity `block`; otherwise return `PASS`.
    - Omit non-issues and list only concrete, actionable findings in one table:
 
    ```markdown

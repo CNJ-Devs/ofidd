@@ -25,9 +25,9 @@ When running a full-scope inspection:
 
 ## Shared Checks
 
-Classify every actionable finding into one of two caller-neutral categories (invalid repository governance rules or failed governance discovery always fail closed per above, ahead of all checks below):
+Classify every actionable finding from a valid evaluation into one of two caller-neutral categories (invalid repository governance rules or failed governance discovery always fail closed per above, ahead of all checks below; check execution errors or malformed deterministic check results also fail closed rather than entering finding classification or downgrade):
 
-- **Rule Violation**: A concrete breach of a check below (or a Zone 4 zero-footprint leak in external mode). In bounded-change inspections, attribute only breaches introduced or invalidated by the change in scope as in-scope Rule Violations (except external-mode Zone 4 zero-footprint leaks and failing or malformed rollback-check evaluations for the current change, which are always in-scope Rule Violations); classify pre-existing unrelated breaches surfaced nearby as **Advisory Observations** (leaving disposition to Scope Isolation in [Issue Governance](issue-governance.md)).
+- **Rule Violation**: A concrete breach of a check below (or a Zone 4 zero-footprint leak in external mode). In bounded-change inspections, attribute only breaches introduced or invalidated by the change in scope as in-scope Rule Violations (except external-mode Zone 4 zero-footprint leaks, which are always in-scope Rule Violations); classify pre-existing unrelated breaches surfaced nearby as **Advisory Observations** (leaving disposition to Scope Isolation in [Issue Governance](issue-governance.md)).
 - **Advisory Observation**: A non-violating observation, directional or interpretive tension, minor churn or optional consolidation signal, an `UNVERIFIED (offline)` remote-check caveat, or an out-of-scope pre-existing issue in a bounded-change inspection.
 
 ### 1. Admission
@@ -53,7 +53,7 @@ Tracked files — and in external mode, untracked/gitignored worktree files and 
 
 When the scope includes PR descriptions, Issues, or commits landing on the default branch, verify they meet [Evidence Trail](evidence-trail.md) and the content-restraint and evidence rules in [Issue Governance](issue-governance.md). Missing, inaccurate, or unrestrained PR/Issue/commit content or proof, non-commit-locked source anchors, non-conforming default-branch commit formats, and tracked scratch artifacts are **Rule Violations**.
 
-Whenever a deterministic rollback check runs (including local diffs), treat check errors or malformed results as in-scope **Rule Violations**. When a PR/MR is in scope, apply the [semantic review, proposal, and recovery verification](evidence-trail.md#rollback-and-recovery), treating missing or empty PR/MR declarations when triggered and unused stubs or `git revert` boilerplate when untriggered as **Rule Violations**. When default-branch commits are in scope, verify each commit includes or omits `Rollback:` per the [authoritative recovery record](evidence-trail.md#authoritative-recovery-record) (treating mismatched presence or omission as a **Rule Violation**).
+Whenever a deterministic rollback check runs (including local diffs), check errors or malformed results fail closed per above. When a PR/MR is in scope, apply the [semantic review, proposal, and recovery verification](evidence-trail.md#rollback-and-recovery), treating missing or empty PR/MR declarations when triggered and unused stubs or `git revert` boilerplate when untriggered as **Rule Violations**. When default-branch commits are in scope, verify each commit includes or omits `Rollback:` per the [authoritative recovery record](evidence-trail.md#authoritative-recovery-record) (treating mismatched presence or omission as a **Rule Violation**).
 
 ### 6. Single-Owner & Doc Headers
 
