@@ -2688,6 +2688,7 @@ jobs:
                       own_tpl = own_skill / "assets/templates"
                       own_scripts = own_skill / "scripts"
                       own_ref = own_skill / "references"
+                      own_harness = own_skill / "harness"
                       own_pb = own_skill / "playbooks"
                       if not resolved.is_relative_to(own_skill):
                           dag_violations.append((str(md.relative_to(root)), raw))
@@ -2695,7 +2696,9 @@ jobs:
                           dag_violations.append((str(md.relative_to(root)), raw))
                       elif md.is_relative_to(own_ref) and not (resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl)):
                           dag_violations.append((str(md.relative_to(root)), raw))
-                      elif md.is_relative_to(own_pb) and not (resolved.is_relative_to(own_pb) or resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl) or resolved.is_relative_to(own_scripts)):
+                      elif md.is_relative_to(own_harness) and not (resolved.is_relative_to(own_harness) or resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl)):
+                          dag_violations.append((str(md.relative_to(root)), raw))
+                      elif md.is_relative_to(own_pb) and not (resolved.is_relative_to(own_pb) or resolved.is_relative_to(own_harness) or resolved.is_relative_to(own_ref) or resolved.is_relative_to(own_tpl) or resolved.is_relative_to(own_scripts)):
                           dag_violations.append((str(md.relative_to(root)), raw))
 
           header_tpl = core_tpl_dir / "doc-header.md"
@@ -2708,16 +2711,17 @@ jobs:
               sys.exit("No header fields found in doc-header.md")
 
           refs = sorted(skills_dir.glob("*/references/*.md"))
+          harnesses = sorted(skills_dir.glob("*/harness/*.md"))
           bad_headers = []
-          for r in refs:
+          for r in [*refs, *harnesses]:
               lines = r.read_text(encoding="utf-8").splitlines()
               if len(lines) < len(header_prefixes) or any(
                   not lines[i].startswith(prefix) for i, prefix in enumerate(header_prefixes)
               ):
-                  bad_headers.append(r.name)
+                  bad_headers.append(str(r.relative_to(root)))
 
-          print(f"svgs={len(svgs)} md_files={len(mds)} broken_refs={len(broken)} unbalanced_fences={len(unbalanced)} ref_files={len(refs)} bad_headers={len(bad_headers)} dag_violations={len(dag_violations)}")
-          if not svgs or not mds or not refs or broken or unbalanced or bad_headers or dag_violations:
+          print(f"svgs={len(svgs)} md_files={len(mds)} broken_refs={len(broken)} unbalanced_fences={len(unbalanced)} ref_files={len(refs)} harness_files={len(harnesses)} bad_headers={len(bad_headers)} dag_violations={len(dag_violations)}")
+          if not svgs or not mds or not refs or not harnesses or broken or unbalanced or bad_headers or dag_violations:
               for b in broken:
                   print("BROKEN:", b)
               for u in unbalanced:

@@ -61,7 +61,3 @@ If the host provides no closure `stateReason` (e.g., when GitLab Free shows only
 ### Offline / No-API Degradation
 
 When the remote Issue tracker is unreachable or no API credentials are available, still run all static/syntax checks (bare `TODO`/`FIXME`, platitude `@review-note`, local symbol `ref:`), and explicitly report remote Issue liveness checks as `UNVERIFIED (offline)` — never silently pass them.
-
-## 3. External Mode on Non-OFIDD Repositories
-
-On repositories without built-in OFIDD governance ([Project Config & Sync](project-config.md)), preserve the substantive discipline in upstream style: express non-obvious Tier-2 invariants with verifiable premises using idiomatic upstream comments, follow repository tracking conventions for `TODO`/`FIXME` (avoiding unlinked bare markers when none exists), and leave untouched upstream markers alone.

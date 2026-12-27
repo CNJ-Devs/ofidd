@@ -1,5 +1,5 @@
 Owns: Verification gates, rollback and recovery evidence, PR/MR and default-branch commit content, commit-locked source anchors, and evidence boundaries (Git tracking and immutability).
-Excludes: rollback-check discovery (see project-config.md), PR/MR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
+Excludes: Concrete rollback-check discovery mechanics, PR/MR section layout (see ../assets/templates/pull_request_template.md), commit message format (see ../assets/templates/commit-message.md), Issue taxonomy and two-layer Issue evidence (see issue-governance.md), and pre-code alignment materials (see pre-code-alignment.md).
 Recheck when: Changing verification gates, rollback triggers or recovery records, PR/MR proof, commit rules, source anchor syntax, or evidence boundaries — edit only if invariants are invalidated.
 
 # Evidence Trail
@@ -10,7 +10,7 @@ IDD records verification evidence in **Git commit messages, PR/MR bodies, and Is
 
 ## 1. Verification Gates
 
-A **verification gate** is any objective, repeatable check verifying that a change meets its behavioral, contract, or safety bar. OFIDD verification runs along **two independent parallel tracks** — each evaluated on its own applicability:
+A **verification gate** is any objective, repeatable check verifying that a change meets its behavioral, contract, or safety bar. IDD verification runs along **two independent parallel tracks** — each evaluated on its own applicability:
 
 1. **Deterministic checks**: repository-configured deterministic checks (e.g., build, lint, typecheck, automated tests, CI or diff/ratchet gates, or an external verification-gate runner) plus any change-specific deterministic acceptance gates derived from available context and [Pre-Code Alignment](pre-code-alignment.md). When a change introduces or alters non-trivial deterministic behavior, per-change acceptance gates may be derived and locked before coding and evaluated alongside baseline checks after coding; after verification, only checks warranted for ongoing protection are promoted into tracked tests or permanent gates (all, a subset, or none), while disposable per-change gate specs and helpers stay out of Git tracking and are cleaned up per [§5](#5-boundaries).
 2. **Zero-context blind evaluation**: triggered independently whenever a change introduces or alters behavior whose correctness requires semantic judgment (regardless of file type — e.g., normative docs, governance rules, prompts embedded in code, or Agent Skills). Run a **repeatable zero-context blind evaluation matrix** alongside any applicable deterministic checks (sizing the case set proportionally to the change):
@@ -33,13 +33,12 @@ Verification gates are orthogonal to [Inspection Criteria](inspection-criteria.m
 Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Inspection Criteria](inspection-criteria.md)), and link or close related Issues in the PR/MR body.
 
 - **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, recovery proposals when required, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
-- **External mode on non-OFIDD repositories** ([Project Config & Sync](project-config.md)): Honor existing GitHub/GitLab PR/MR templates (including alternative native locations) with zero writes. When no repository template exists, apply [`pull_request_template.md`](../assets/templates/pull_request_template.md) purely at draft time (zero repo files) using upstream-natural phrasing — omitting OFIDD branding (e.g., replacing OFIDD-specific check wording with plain verification wording) and never leaking host-local or external workspace paths.
 
 ### Rollback and Recovery
 
 Use two layers to decide whether the PR/MR needs a reviewable recovery proposal.
 
-1. **Repository check** — A positive result from the optional [deterministic check](project-config.md#8-rollback-check-script) requires an explicit declaration. If the check matched a path but the entire change is provably safe to revert, a one-line justification suffices.
+1. **Repository check** — A positive result from an optional repository-configured deterministic rollback check requires an explicit declaration. If the check matched a path but the entire change is provably safe to revert, a one-line justification suffices.
 2. **Semantic review** — Even with a negative result or no check, require a plan whenever plain `git revert` cannot safely restore the pre-change state. Consider destructive changes, mutations to persisted or external state, and recovery steps that must run in order. Even additive changes can become unsafe to revert once new writes or consumers depend on them.
 
 When either layer triggers, complete **Rollback / Recovery** with the justification above or the recovery steps and preconditions for running the old version again. If downgrade is unsafe, declare **forward-fix only** and give the repair path. When neither triggers, remove the section and omit `git revert` boilerplate.
@@ -52,7 +51,6 @@ Pull Request and Merge Request threads live on the Git hosting platform. **Git c
 
 - **Content restraint (compact offline record)**: Never copy the full PR/MR body into the commit message, repeat linked Issue closures already tracked on the PR/MR, or enumerate changed files or intermediate commit chatter.
 - **`Refs:`**: Link the commit to the PR/MR that introduced it (`PR #<n>` or `MR !<n>`). The PR/MR body already links the Issues, completing the `Commit → PR/MR → Issue` chain. Use `None` when no PR/MR exists (e.g., initial repository setup).
-- **Upstream commit style precedence**: On non-OFIDD repositories in external mode ([Project Config & Sync](project-config.md)), documented or established repository commit conventions (e.g., `CONTRIBUTING.md`) override [`commit-message.md`](../assets/templates/commit-message.md) trailers while preserving concise, factual commit messages.
 
 ### Authoritative Recovery Record
 
@@ -81,6 +79,6 @@ Examples:
 
 ## 5. Boundaries
 
-- **One-off artifacts stay out of Git tracking**: Keep disposable verification and CLI artifacts (e.g., logs, gate receipts, disposable per-change gate specs/helpers, temporary payload files, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots) out of Git tracking in the active runtime directory (`.ofidd/runtime/` in-repo, or the active external runtime directory in external mode per [Project Config & Sync](project-config.md) — preferring stdout or stdin/structured arguments when no file is needed; a tool-managed ignored directory is permitted only in in-repo mode, never inside the target repository in external mode). Clean up unpromoted disposable per-change verification artifacts once no longer needed (or after merge strictly for the landed worktree, leaving persistent companion configs/baselines and concurrent worktrees untouched).
-- **Promoted tests, fixtures, and permanent gates stay tracked**: Automated tests, test fixtures, and permanent verification gates intentionally adopted into the repository's suite are source code, not scratch evidence (in external mode, keep companion verification-gate artifacts out of the target repository per [Project Config & Sync](project-config.md#2-external-harness-mode-zero-target-repository-footprint)).
+- **One-off artifacts stay out of Git tracking**: Keep disposable verification and CLI artifacts (e.g., logs, gate receipts, disposable per-change gate specs/helpers, temporary payload files, throwaway repro scripts, scratch benchmark dumps, ad-hoc session reports, or manual test screenshots) out of Git tracking in a gitignored local folder or out-of-repo runtime location — preferring stdout or stdin/structured arguments when no file is needed — and clean up unpromoted disposable per-change verification artifacts once no longer needed.
+- **Promoted tests, fixtures, and permanent gates stay tracked**: Automated tests, test fixtures, and permanent verification gates intentionally adopted into the repository's suite are source code, not scratch evidence.
 - **Landed history stays immutable**: Never rewrite already-landed commits or edit merged PRs/MRs and closed Issues. Address missing historical evidence forward-only (e.g., via a comment or follow-up Issue when risk remains), updating only active open PRs/MRs and Issues.

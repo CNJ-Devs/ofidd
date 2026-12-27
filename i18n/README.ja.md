@@ -20,7 +20,7 @@
   <a href="../README.md">English</a> · 日本語 · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a> · <a href="README.de.md">Deutsch</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-> 本ドキュメントは概要翻訳です。英語版の [README](../README.md) を正本（Canonical）とし、詳細な規範とテンプレートはすべて `skills/ofidd/references/` と `skills/ofidd/assets/templates/` を直接参照してください。
+> 本ドキュメントは概要翻訳です。英語版の [README](../README.md) を正本（Canonical）とし、詳細な規範・ハーネス規則・テンプレートはすべて `skills/ofidd/references/`、`skills/ofidd/harness/`、`skills/ofidd/assets/templates/` を直接参照してください。
 
 ---
 
@@ -114,13 +114,13 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 ## アーキテクチャ
 
 <p align="center">
-  <img src="../assets/ofidd-architecture.png" alt="OFIDD 単方向依存アーキテクチャ — SKILL.md、playbooks、references、assets/templates" width="100%" />
+  <img src="../assets/ofidd-architecture.png" alt="OFIDD 単方向依存アーキテクチャ — SKILL.md、playbooks、harness、references、assets/templates" width="100%" />
 </p>
 
 OFIDD は `skills/ofidd/` 内部にも自身の単一所有者ルールを適用しており、CI が厳格な単方向依存グラフを検証します。下位層は上位層を参照せず、どのルールも層をまたいで重複しません。
 
 - **全体のエントリーポイントとルール索引：** [`skills/ofidd/SKILL.md`](../skills/ofidd/SKILL.md)
-- **正規ルールと各種テンプレート：** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
+- **正規ルール・ハーネス・各種テンプレート：** [`skills/ofidd/references/`](../skills/ofidd/references/) · [`skills/ofidd/harness/`](../skills/ofidd/harness/) · [`skills/ofidd/assets/templates/`](../skills/ofidd/assets/templates/)
 
 ## 適用範囲
 
