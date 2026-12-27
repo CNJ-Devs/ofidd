@@ -25,8 +25,12 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
 4. [Evidence Trail](references/evidence-trail.md) — Two-track verification gates (deterministic checks and zero-context blind evaluation), commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
 5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
-6. [Inspection Criteria](references/inspection-criteria.md) — Shared reading prerequisite, governance-rule validity, inspection criteria, and finding classification.
-7. [Project Config & Sync](references/project-config.md) — Tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness mode (`<external-dir>/config.json`), repository governance rules, rollback-check discovery, baseline digests, setup lifecycle, and version upgrades.
+6. [Inspection Criteria](references/inspection-criteria.md) — Evaluation integrity, context-first reading, shared inspection criteria, and caller-neutral finding classification.
+
+## Engineering Harness & Deployment Modes
+
+1. [Project Config & Sync](harness/project-config.md) — Active state-root model, tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness workspace (`<external-dir>/config.json`), sandbox fallbacks, repository governance rules, rollback-check discovery, baseline digests, setup lifecycle, and version upgrades.
+2. [External Mode Adaptations](harness/external-mode.md) — Four-zone inspection scope, Zone 4 unconditional zero-footprint leak enforcement, and upstream-convention adaptations for code anchors, Issues, PRs/MRs, and commits on non-OFIDD repositories.
 
 ## Playbooks
 
@@ -41,4 +45,4 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 
 ## Execution Rule
 
-Select the matching playbook above, load it along with its referenced principles under `references/` and templates under `assets/templates/`, and apply them directly — `references/` owns core principles and lifecycle rules, `assets/templates/` owns concrete artifact schemas and fields, and `scripts/` owns deterministic helper scripts (e.g., template rendering and setup inspection).
+Select the matching playbook above, load it along with its referenced rules under `harness/` and `references/` and templates under `assets/templates/`, and apply them directly — `references/` owns core IDD methodology, `harness/` owns deployment-mode and repository-setup landing rules, `assets/templates/` owns concrete artifact schemas and fields, and `scripts/` owns deterministic helper scripts (e.g., template rendering and setup inspection).

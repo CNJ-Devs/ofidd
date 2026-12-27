@@ -1,13 +1,16 @@
-Owns: Context-first reading prerequisite, repository governance-rule validity, shared inspection criteria (including rule-consistency checks), and caller-neutral finding classification across inspection scopes.
-Excludes: Caller-specific execution or disposition and underlying rule definitions (see the sibling docs under references/).
-Recheck when: Adding, removing, or changing a shared inspection-check category, finding-classification rule, or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
+Owns: Evaluation integrity prerequisites, context-first reading prerequisite, shared inspection criteria (including rule-consistency checks), and caller-neutral finding classification across inspection scopes.
+Excludes: Caller-specific execution or disposition, concrete repository-setup or check-discovery mechanics, and underlying rule definitions (see the sibling docs under references/).
+Recheck when: Adding, removing, or changing a shared inspection-check category, evaluation-integrity prerequisite, finding-classification rule, or pass/fail criterion — edit only if invariants are invalidated; never manufacture a text diff.
 
 # Inspection Criteria
 
-Evaluate code, configs, and docs in scope against the prerequisite and shared checks below, resolving exact rules and exemptions in the linked canonical reference. Resolve repository governance rules per [Project Config & Sync](project-config.md):
-- If neither `rulesFile` is declared nor the active default rules entrypoint exists (`.ofidd/rules.md` in-repo, or `<external-dir>/rules.md` externally), skip cleanly.
-- If discovery fails (including external sandbox read denial) or an active governance entrypoint or linked rule doc has a broken/invalid link (untracked in-repo, or outside `<external-dir>` / inside `prep/`, `runtime/`, or `worktrees/` externally), an undeclared contradiction against core rules, or a demonstrable internal contradiction, fail closed (invalid governance rules).
-- Otherwise follow the active entrypoint's extensions (including linked rule docs) and explicitly declared overrides.
+Evaluate code, configs, and docs in scope against the prerequisites and shared checks below, resolving exact rules and exemptions in the linked canonical reference.
+
+## Prerequisite: Evaluation Integrity (Fail-Closed)
+
+Valid inspection requires trustworthy governance rules and working deterministic checks before findings are classified:
+- **Repository governance rules**: When no repository-specific governance rules exist, apply the core rules directly. When active repository governance rules are supplied, validate them before evaluating the rest of the scope: failed discovery, broken or invalid rule links, undeclared contradictions against core rules, or demonstrable internal contradictions fail closed ahead of finding classification; otherwise apply the repository's extensions and explicitly declared overrides.
+- **Deterministic check execution**: Execution errors or malformed outputs from a deterministic check fail closed rather than entering finding classification, downgrading, or producing a partial pass.
 
 ## Prerequisite: Context-First Reading
 
@@ -20,14 +23,14 @@ When inspecting a bounded change (e.g., a diff or PR) that touches tracked norma
 When running a full-scope inspection:
 - **Small repositories stay single-pass**: When the in-scope surface fits comfortably in one reliable reading pass, inspect it directly in a single pass with no unnecessary batching or intermediate summary overhead.
 - **Bounded domain partitioning (large repositories)**: When the in-scope surface exceeds a single reliable reading pass (and only after validating active repository governance rules fail-closed per above), read shared cross-cutting roots up front — canonical agent entrypoint, active governance rules, top-level docs, shared contracts/configs, and repo-wide `TEST-LOCKED` checks — then partition the remaining surface into cohesive bounded batches by logical domain, service, package, or layer, keeping tightly coupled docs, configs, and surrounding source together rather than slicing docs in isolation.
-- **Ephemeral per-batch summaries (zero pollution)**: Extract compact claim and ownership summaries per batch (owned invariants/contracts, doc headers, normative obligations/permissions/exemptions, cross-domain links/anchors, and candidate `TEST-LOCKED` patterns) — **no persistent external index, database, or CI scheduler is required**. Prefer keeping batch summaries in memory; if temporary disk storage is needed, place them strictly in the active `runtime/` directory per [Evidence Trail §5](evidence-trail.md#5-boundaries) and [Project Config & Sync](project-config.md) (never in Git tracking), and delete them once the inspection completes.
+- **Ephemeral per-batch summaries (zero pollution)**: Extract compact claim and ownership summaries per batch (owned invariants/contracts, doc headers, normative obligations/permissions/exemptions, cross-domain links/anchors, and candidate `TEST-LOCKED` patterns) — **no persistent external index, database, or CI scheduler is required**. Prefer keeping batch summaries in memory; if temporary disk storage is needed, keep it strictly out of Git tracking per [Evidence Trail §5](evidence-trail.md#5-boundaries) and delete it once the inspection completes.
 - **Cross-domain synthesis & direct primary verification**: Run a dedicated cross-domain synthesis pass across the compact per-batch summaries to surface issues spanning separate batches — cross-domain rule contradictions (Check 7), duplicate ownership, parallel boilerplate, or circular rule-ownership dependencies (Check 6), cross-domain contract/code/config/doc sync drift and cross-batch `TEST-LOCKED` dependencies (Check 2), and cross-batch code-anchor references (Check 3). **Never confirm a cross-domain conflict, duplicate, or drift finding from batch summaries alone**: re-read the relevant primary artifacts directly to verify they actually govern the same shared contract, resource, or triggering conditions (or duplicate the same shared core without a single canonical owner), distinguishing genuine cross-domain defects from harmless domain-local variations, disjoint scopes, complementary rules, or explicitly declared overrides, precedence, and exemptions.
 
 ## Shared Checks
 
-Classify every actionable finding from a valid evaluation into one of two caller-neutral categories (invalid repository governance rules or failed governance discovery always fail closed per above, ahead of all checks below; check execution errors or malformed deterministic check results also fail closed rather than entering finding classification or downgrade):
+Classify every actionable finding from a valid evaluation into one of two caller-neutral categories:
 
-- **Rule Violation**: A concrete breach of a check below (or a Zone 4 zero-footprint leak in external mode). In bounded-change inspections, attribute only breaches introduced or invalidated by the change in scope as in-scope Rule Violations (except external-mode Zone 4 zero-footprint leaks, which are always in-scope Rule Violations); classify pre-existing unrelated breaches surfaced nearby as **Advisory Observations** (leaving disposition to Scope Isolation in [Issue Governance](issue-governance.md)).
+- **Rule Violation**: A concrete breach of a check below. In bounded-change inspections, attribute only breaches introduced or invalidated by the change in scope as in-scope Rule Violations; classify pre-existing unrelated breaches surfaced nearby as **Advisory Observations** (leaving disposition to Scope Isolation in [Issue Governance](issue-governance.md)).
 - **Advisory Observation**: A non-violating observation, directional or interpretive tension, minor churn or optional consolidation signal, an `UNVERIFIED (offline)` remote-check caveat, or an out-of-scope pre-existing issue in a bounded-change inspection.
 
 ### 1. Admission
@@ -47,13 +50,13 @@ Structured code markers (`@review-note`, `TODO`, and `FIXME`) must conform to [L
 
 ### 4. Git-Tracking Boundary
 
-Tracked files — and in external mode, untracked/gitignored worktree files and `.git/info/exclude` — must conform to the present-truth, Git-tracking, and zero-footprint boundaries in [Issue Governance](issue-governance.md), [Pre-Code Alignment](pre-code-alignment.md), and [Project Config & Sync](project-config.md), judged by document nature. Future-state backlogs belong in Issues; pre-code alignment materials, local config overrides, and temporary session or investigation artifacts (e.g., `.ofidd/config.local.json`, `.ofidd/prep/`, `.ofidd/runtime/`) stay out of Git tracking. Breaches of these tracking or zero-footprint boundaries are **Rule Violations**.
+Tracked files must conform to the present-truth and Git-tracking boundaries in [Issue Governance](issue-governance.md), [Pre-Code Alignment](pre-code-alignment.md), and [Evidence Trail](evidence-trail.md#5-boundaries), judged by document nature: future-state backlogs belong in Issues; pre-code alignment materials, machine-local configuration overrides, and disposable session or verification artifacts stay out of Git tracking. Breaches of these boundaries are **Rule Violations**.
 
 ### 5. Evidence
 
 When the scope includes PR descriptions, Issues, or commits landing on the default branch, verify they meet [Evidence Trail](evidence-trail.md) and the content-restraint and evidence rules in [Issue Governance](issue-governance.md). Missing, inaccurate, or unrestrained PR/Issue/commit content or proof, non-commit-locked source anchors, non-conforming default-branch commit formats, and tracked scratch artifacts are **Rule Violations**.
 
-Whenever a deterministic rollback check runs (including local diffs), check errors or malformed results fail closed per above. When a PR/MR is in scope, apply the [semantic review, proposal, and recovery verification](evidence-trail.md#rollback-and-recovery), treating missing or empty PR/MR declarations when triggered and unused stubs or `git revert` boilerplate when untriggered as **Rule Violations**. When default-branch commits are in scope, verify each commit includes or omits `Rollback:` per the [authoritative recovery record](evidence-trail.md#authoritative-recovery-record) (treating mismatched presence or omission as a **Rule Violation**).
+When a PR/MR is in scope, apply the [semantic review, proposal, and recovery verification](evidence-trail.md#rollback-and-recovery), treating missing or empty PR/MR declarations when triggered and unused stubs or `git revert` boilerplate when untriggered as **Rule Violations**. When default-branch commits are in scope, verify each commit includes or omits `Rollback:` per the [authoritative recovery record](evidence-trail.md#authoritative-recovery-record) (treating mismatched presence or omission as a **Rule Violation**).
 
 ### 6. Single-Owner & Doc Headers
 
@@ -63,16 +66,7 @@ Shared agent rules, Tier-3 invariants, and related docs, runbooks, or checklists
 
 Tracked normative docs and rules in scope must be behaviorally self-consistent intra-file and across related normative docs.
 
-- **Rule Violation**: Flag only demonstrable incompatible obligations, conflicting permissions under the same conditions, or an exception or safeguard silently swallowed by a broader rule or shortcut — always citing both conflicting anchors and a concrete execution scenario after resolving explicit precedence or exemptions (including explicitly declared overrides per [Project Config & Sync](project-config.md)).
+- **Rule Violation**: Flag only demonstrable incompatible obligations, conflicting permissions under the same conditions, or an exception or safeguard silently swallowed by a broader rule or shortcut — always citing both conflicting anchors and a concrete execution scenario after resolving explicit precedence or exemptions (including explicitly declared governance overrides).
 - **Advisory Observation**: Flag unresolved directional or interpretive tensions that do not rise to a hard contradiction; ignore stylistic differences, complementary/disjoint rules, and agreed precedence or exemption hierarchies.
 - **Strict routing**: Route prose-vs-code, schema, template, or script drift to **Check 2 (Sync)**, and route consistent copies or conflicts caused by duplicated rules to **Check 6 (Single-Owner & Doc Headers)**.
 - **Resolution**: Fix genuine conflicts in their single canonical owner (never by duplicating reconciliation prose across files), or escalate to the human owner when intended precedence is genuinely ambiguous (see [Pre-Code Alignment](pre-code-alignment.md)).
-
-## External Mode Scope (Non-OFIDD Repositories)
-
-When operating in external mode on a repository without built-in OFIDD governance ([Project Config & Sync](project-config.md)), evaluate the seven shared checks across four explicit zones so inspections protect active changes without false positives on upstream conventions:
-
-1. **Zone 1 — New code & docs we create**: Apply substantive Admission, Sync, verifiable-comment discipline ([Live Code Anchors](code-anchors.md)), Git-tracking hygiene, Evidence ([Evidence Trail](evidence-trail.md)), Single-Owner restraint, and Rule Consistency, while exempting OFIDD-specific syntax (`@review-note`, 3-line doc headers, `commit-message.md` trailers).
-2. **Zone 2 — Existing upstream code & docs we modify**: Apply the same substantive rules strictly to changed/added hunks and invalidated contracts (respecting `TEST-LOCKED`), preserving existing upstream comment and header style.
-3. **Zone 3 — Untouched upstream files**: Exempt untouched upstream files from OFIDD-specific syntax conventions and uninvited rewrites. Full-scope inspections remain read-only across the repository by default (substantive checks plus Zone 4 footprint checks), matching in-repo mode's default full-scope behavior.
-4. **Zone 4 — Zero-footprint leak checks**: Unconditionally classify as a **Rule Violation** (never an Advisory Observation) any newly introduced, modified, untracked, or gitignored-in-worktree target-repo artifact prohibited by [Project Config & Sync](project-config.md#2-external-harness-mode-zero-target-repository-footprint) (including uncleaned approved temp fallback files), as well as OFIDD syntax or branding leaks in the diff or drafted PR/MR/Issue payloads (`@review-note`, 3-line doc headers, OFIDD branding/jargon, GitLab `/label` quick actions, or external workspace paths).

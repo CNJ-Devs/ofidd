@@ -6,7 +6,7 @@ Recheck when: Changing Issue taxonomy rules, content-restraint rules, readiness 
 
 ## Present-Truth Repository Boundary
 
-Git-tracked repository files store **present truth only** — working code, active configuration, and active Tier-2/Tier-3 invariants.
+Git-tracked repository files store **present truth only** — working code, active shared configuration (keeping machine-local configuration overrides out of Git tracking), and active Tier-2/Tier-3 invariants.
 
 All defects, partial regressions, tech debt, optimizations, and future capabilities live in **Issues**, never in tracked future-state docs or in-doc backlog sections — classified by nature rather than format or filename (e.g., roadmaps such as `ROADMAP.md`, or known-issue lists). Moving future-state lists outside the repo eliminates dual-source drift without suppressing backlog capture.
 
@@ -54,10 +54,3 @@ Before creating any Issue (especially during automated or agent-assisted workflo
 ## Closing Issues
 
 When a PR resolves an Issue, close it under the PR's **Linked Issues** section (see [Evidence Trail](evidence-trail.md)) and clean up any associated `TODO(#id)` / `FIXME(#id)` anchors.
-
-## External Mode on Non-OFIDD Repositories
-
-On repositories without built-in OFIDD governance ([Project Config & Sync](project-config.md)), keep Pre-Issue Admission Gates, outcome-first restraint, and commit-locked source anchors while adapting repository-facing format to upstream conventions:
-
-- **Templates**: Honor existing GitHub/GitLab Issue templates and config (e.g., `.github/ISSUE_TEMPLATE/`, `config.yml`, `.gitlab/issue_templates/`) with zero writes. When absent, apply OFIDD template structure purely at draft time (zero repo files) using upstream-natural phrasing compliant with Zone 4 zero-footprint checks in [Inspection Criteria](inspection-criteria.md#external-mode-scope-non-ofidd-repositories).
-- **Labels**: Never create or sync OFIDD labels on non-OFIDD repositories; reuse matching existing repository labels when permitted (or omit labels) without blocking on missing `type:*` or `status:*` labels.
