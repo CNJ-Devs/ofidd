@@ -70,10 +70,12 @@ jobs:
           import { createRequire } from "node:module";
           import {
             deriveRepoKey,
+            detectRepoIdentity,
             inspectSetup,
             loadProjectSchemas,
             normalizeRepoId,
             resolveExternalRoot,
+            scanFootprintLeaks,
             validateAgainstSchema,
           } from "./skills/ofidd/scripts/inspect-setup.mjs";
           import { runRollbackCheck } from "./skills/ofidd/scripts/run-rollback-check.mjs";
@@ -2350,18 +2352,28 @@ jobs:
                 } finally {
                   fs.chmodSync(extOtherPrep, 0o700);
                 }
-                // Remote-backed repo with core.worktree pointing into a chmod 000 dir must NOT falsely trigger sandboxBlocked
+                // Remote-backed linked worktree with shared core.worktree pointing into a chmod 000 dir must NOT falsely trigger sandboxBlocked;
+                // inspecting the primary checkout itself (where Git rev-parse fails due to inaccessible core.worktree) fails closed as broken_git_repo without sandboxBlocked
                 const remBlockedParent = path.join(persistentParent, "rem-blocked-parent");
                 const remBlockedWtTarget = path.join(remBlockedParent, "orig");
                 const remRepo = initGitRepo("ext-rem-core-wt", "https://github.com/oss/rem-core-wt.git");
+                const remWt = path.join(tmpRoot, "ext-rem-core-wt-linked");
+                gitRun(remRepo, ["worktree", "add", "-q", "-b", "feat/rem-core-wt", remWt]);
                 fs.mkdirSync(remBlockedWtTarget, { recursive: true });
                 gitRun(remRepo, ["config", "core.worktree", remBlockedWtTarget]);
                 fs.chmodSync(remBlockedParent, 0o000);
                 try {
+                  const rRemCoreWtLinked = inspectSetup(remWt, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                  assert.equal(rRemCoreWtLinked.sandboxBlocked, false);
+                  assert.equal(rRemCoreWtLinked.activeMode, "in-repo");
+                  assert.equal(rRemCoreWtLinked.state, "uninitialized");
+                  assert.equal(rRemCoreWtLinked.gitError, null);
                   const rRemCoreWt = inspectSetup(remRepo, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
                   assert.equal(rRemCoreWt.sandboxBlocked, false);
                   assert.equal(rRemCoreWt.activeMode, "in-repo");
-                  assert.equal(rRemCoreWt.state, "uninitialized");
+                  assert.equal(rRemCoreWt.state, "broken");
+                  assert.ok(rRemCoreWt.reasons.includes("broken_git_repo"));
+                  assert.ok(typeof rRemCoreWt.gitError === "string" && rRemCoreWt.gitError.length > 0);
                 } finally {
                   fs.chmodSync(remBlockedParent, 0o700);
                   gitRun(remRepo, ["config", "--unset", "core.worktree"]);
@@ -3237,6 +3249,351 @@ jobs:
               assert.equal(r50CrossDormantReads.result.state, "up-to-date");
               assert.equal(r50CrossDormantReads.result.external.rulesFile.targetState, "collision");
               assert.equal(r50CrossDormantReads.reads, 1);
+
+              // 51. Broken .git gitfiles and corrupt .git/ directories fail closed without downgrading to non-Git mode (#82)
+              // 51a. Genuine non-Git directory remains clean under non-C locale and bogus ambient GIT_DIR
+              const plainNonGit51 = makeCase("s51-plain-nongit");
+              const localeEnv = { ...extEnv, LC_ALL: "zh_CN.UTF-8", LANG: "de_DE.UTF-8", GIT_DIR: "/nonexistent-ambient-git-dir" };
+              const r51PlainInRepo = inspectSetup(plainNonGit51, { targetRef: "v0.1.0", env: localeEnv, homeDir: fakeHome });
+              assert.equal(r51PlainInRepo.state, "uninitialized");
+              assert.equal(r51PlainInRepo.gitError, null);
+              const r51PlainExt = inspectSetup(plainNonGit51, { external: true, targetRef: "v0.1.0", env: localeEnv, homeDir: fakeHome });
+              assert.equal(r51PlainExt.state, "uninitialized");
+              assert.equal(r51PlainExt.gitError, null);
+              assert.equal(r51PlainExt.external.repoId, `local:${fs.realpathSync(plainNonGit51).replace(/\\/g, "/")}`);
+
+              // 51b. Stale/dangling .git gitfile (moved/deleted parent worktree) + nested subdirectory fail closed in both modes + runRollbackCheck
+              const staleWt50 = makeCase("s50-stale-wt");
+              const staleWtSub50 = path.join(staleWt50, "src/nested");
+              fs.mkdirSync(staleWtSub50, { recursive: true });
+              writeText(staleWt50, ".git", `gitdir: ${path.join(tmpRoot, "deleted-main/.git/worktrees/stale-wt")}\n`);
+              for (const target of [staleWt50, staleWtSub50]) {
+                const rIn = inspectSetup(target, { targetRef: "v0.1.0", env: localeEnv, homeDir: fakeHome });
+                assert.equal(rIn.state, "broken");
+                assert.ok(rIn.reasons.includes("broken_git_repo"));
+                assert.ok(/git rev-parse|not a git repository/i.test(rIn.gitError ?? ""));
+                const rExt = inspectSetup(target, { external: true, targetRef: "v0.1.0", env: localeEnv, homeDir: fakeHome });
+                assert.equal(rExt.activeMode, "external");
+                assert.equal(rExt.state, "broken");
+                assert.ok(rExt.reasons.includes("broken_git_repo"));
+                assert.ok(/git rev-parse|not a git repository/i.test(rExt.gitError ?? ""));
+              }
+              await assert.rejects(
+                () => runRollbackCheck(staleWt50, { external: true, files: ["README.md"], env: extEnv, homeDir: fakeHome }),
+                /broken_git_repo/,
+              );
+              await assert.rejects(
+                () => runRollbackCheck(staleWt50, { files: ["README.md"], env: extEnv, homeDir: fakeHome }),
+                /broken_git_repo/,
+              );
+
+              // 51c. Malformed .git gitfile fails closed
+              const malformedGit50 = makeCase("s50-malformed-gitfile");
+              writeText(malformedGit50, ".git", "not-a-valid-gitfile\n");
+              const r50Malformed = inspectSetup(malformedGit50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50Malformed.state, "broken");
+              assert.ok(r50Malformed.reasons.includes("broken_git_repo"));
+              assert.ok(/git rev-parse|gitfile/i.test(r50Malformed.gitError ?? ""));
+
+              // 51d. Corrupt/empty .git/ directory (missing HEAD) + nested subdirectory fail closed in both modes
+              const emptyGit50 = makeCase("s50-empty-git-dir");
+              const emptyGitSub50 = path.join(emptyGit50, "pkg/app");
+              fs.mkdirSync(path.join(emptyGit50, ".git"), { recursive: true });
+              fs.mkdirSync(emptyGitSub50, { recursive: true });
+              for (const target of [emptyGit50, emptyGitSub50]) {
+                for (const external of [false, true]) {
+                  const r = inspectSetup(target, { external, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                  assert.equal(r.state, "broken");
+                  assert.ok(r.reasons.includes("broken_git_repo"));
+                  assert.ok(/Corrupt or unreadable Git metadata/i.test(r.gitError ?? ""));
+                }
+              }
+
+              // 51e. Corrupt .git/ with invalid HEAD fails closed, and intact in-repo setup with broken .git (even without rules.md) fails closed
+              const corruptHead50 = makeCase("s50-corrupt-head");
+              fs.mkdirSync(path.join(corruptHead50, ".git/objects"), { recursive: true });
+              fs.mkdirSync(path.join(corruptHead50, ".git/refs"), { recursive: true });
+              writeText(corruptHead50, ".git/HEAD", "garbage\n");
+              const r50CorruptHead = inspectSetup(corruptHead50, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50CorruptHead.state, "broken");
+              assert.ok(r50CorruptHead.reasons.includes("broken_git_repo"));
+              assert.ok(/Corrupt or unreadable Git metadata/i.test(r50CorruptHead.gitError ?? ""));
+              const s50IntactBrokenGit = seedIntact("s50-intact-broken-git", "github");
+              fs.mkdirSync(path.join(s50IntactBrokenGit.dir, ".git"), { recursive: true });
+              const r50IntactBrokenGit = inspectSetup(s50IntactBrokenGit.dir, { targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50IntactBrokenGit.state, "broken");
+              assert.equal(r50IntactBrokenGit.intact, false);
+              assert.ok(r50IntactBrokenGit.reasons.includes("broken_git_repo"));
+
+              // 51f. Dangling symlink .git fails closed on POSIX
+              if (process.platform !== "win32") {
+                const symGit50 = makeCase("s50-dangling-sym-git");
+                fs.symlinkSync(path.join(tmpRoot, "missing-git-target-50"), path.join(symGit50, ".git"));
+                const r50SymGit = inspectSetup(symGit50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r50SymGit.state, "broken");
+                assert.ok(r50SymGit.reasons.includes("broken_git_repo"));
+                assert.ok(/Corrupt or unreadable Git metadata/i.test(r50SymGit.gitError ?? ""));
+              }
+
+              // 51g. Broken .git/ or dangling .git symlink nested inside a VALID enclosing Git repository (incl. trailing-space repo name) fails closed instead of inheriting parent repo
+              const outerValid50 = initGitRepo("s50-outer-valid", "https://github.com/oss/outer-valid.git");
+              const validSub50 = path.join(outerValid50, "packages/app");
+              fs.mkdirSync(validSub50, { recursive: true });
+              const r50ValidSub = inspectSetup(validSub50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50ValidSub.state, "uninitialized");
+              assert.equal(r50ValidSub.gitError, null);
+              assert.equal(r50ValidSub.external.repoId, "github.com/oss/outer-valid");
+              const nestedEmpty50 = path.join(outerValid50, "nested-empty-git");
+              const nestedEmptySub50 = path.join(nestedEmpty50, "src");
+              fs.mkdirSync(path.join(nestedEmpty50, ".git"), { recursive: true });
+              fs.mkdirSync(nestedEmptySub50, { recursive: true });
+              for (const target of [nestedEmpty50, nestedEmptySub50]) {
+                const r = inspectSetup(target, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r.state, "broken");
+                assert.ok(r.reasons.includes("broken_git_repo"));
+                assert.ok(/skipped during Git discovery in favor of parent repository/i.test(r.gitError ?? ""));
+              }
+              if (process.platform !== "win32") {
+                const nestedSym50 = path.join(outerValid50, "nested-dangling-sym");
+                fs.mkdirSync(nestedSym50, { recursive: true });
+                fs.symlinkSync(path.join(tmpRoot, "missing-nested-target"), path.join(nestedSym50, ".git"));
+                const rNestedSym = inspectSetup(nestedSym50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rNestedSym.state, "broken");
+                assert.ok(rNestedSym.reasons.includes("broken_git_repo"));
+                assert.ok(/skipped during Git discovery in favor of parent repository/i.test(rNestedSym.gitError ?? ""));
+
+                const outerSpace50 = initGitRepo("s50-outer-space ", "https://github.com/oss/outer-space.git");
+                const spaceNested50 = path.join(outerSpace50, "nested-empty");
+                fs.mkdirSync(path.join(spaceNested50, ".git"), { recursive: true });
+                const rSpaceNested = inspectSetup(spaceNested50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rSpaceNested.state, "broken");
+                assert.ok(rSpaceNested.reasons.includes("broken_git_repo"));
+                assert.ok(/skipped during Git discovery in favor of parent repository/i.test(rSpaceNested.gitError ?? ""));
+              }
+
+              // 51h. Sibling bare p/.git + empty p/sub/.git fails closed, child core.worktree with corrupt .git fails closed, intact ancestor core.worktree (incl. trailing-space separate gitdir) stays valid, and corrupt bare repo fails closed
+              const bareParent50 = makeCase("s50-bare-parent");
+              const bareDotGit50 = path.join(bareParent50, ".git");
+              fs.mkdirSync(bareDotGit50, { recursive: true });
+              gitRun(bareDotGit50, ["init", "-q", "--bare"]);
+              const bareSubBroken50 = path.join(bareParent50, "sub");
+              fs.mkdirSync(path.join(bareSubBroken50, ".git"), { recursive: true });
+              const r50BareSubBroken = inspectSetup(bareSubBroken50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50BareSubBroken.state, "broken");
+              assert.ok(r50BareSubBroken.reasons.includes("broken_git_repo"));
+              const wtChildParent50 = makeCase("s50-core-wt-child");
+              const wtChildDir50 = path.join(wtChildParent50, "work");
+              fs.mkdirSync(wtChildDir50, { recursive: true });
+              gitRun(wtChildParent50, ["init", "-q", "-b", "main"]);
+              gitRun(wtChildParent50, ["config", "core.worktree", "../work"]);
+              const r50CoreWtChildClean = inspectSetup(wtChildDir50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50CoreWtChildClean.state, "uninitialized");
+              assert.equal(r50CoreWtChildClean.gitError, null);
+              fs.mkdirSync(path.join(wtChildDir50, ".git"), { recursive: true });
+              const r50CoreWtChildCorrupt = inspectSetup(wtChildDir50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50CoreWtChildCorrupt.state, "broken");
+              assert.ok(r50CoreWtChildCorrupt.reasons.includes("broken_git_repo"));
+              const wtAncBase50 = makeCase("s50-core-wt-anc");
+              const wtAncStore50 = path.join(wtAncBase50, "nested", "store");
+              fs.mkdirSync(wtAncStore50, { recursive: true });
+              gitRun(wtAncStore50, ["init", "-q", "-b", "main"]);
+              gitRun(wtAncStore50, ["config", "core.worktree", "../.."]);
+              const r50CoreWtAnc = inspectSetup(wtAncStore50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50CoreWtAnc.state, "uninitialized");
+              assert.equal(r50CoreWtAnc.gitError, null);
+              if (process.platform !== "win32") {
+                const sepSpaceBase50 = makeCase("s50-sep-gitdir-space");
+                const sepSpaceStore50 = path.join(sepSpaceBase50, "nested", "work");
+                const sepSpaceGitDir50 = path.join(sepSpaceBase50, "gitdir ");
+                fs.mkdirSync(sepSpaceStore50, { recursive: true });
+                gitRun(sepSpaceStore50, ["init", "-q", "-b", "main", `--separate-git-dir=${sepSpaceGitDir50}`]);
+                gitRun(sepSpaceStore50, ["config", "core.worktree", "../.."]);
+                const r50SepSpace = inspectSetup(sepSpaceStore50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r50SepSpace.state, "uninitialized");
+                assert.equal(r50SepSpace.gitError, null);
+
+                // Leading-space relative gitfile target, symlink+.. relative gitfile target, and valid symlink-to-gitfile stay valid
+                const leadBase50 = makeCase("s50-lead-space-gitfile");
+                const leadMeta50 = path.join(leadBase50, " meta");
+                gitRun(leadBase50, ["init", "-q", "-b", "main", `--separate-git-dir=${leadMeta50}`]);
+                writeText(leadBase50, ".git", "gitdir:  meta\n");
+                const r50LeadGitfile = inspectSetup(leadBase50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r50LeadGitfile.state, "uninitialized");
+                assert.equal(r50LeadGitfile.gitError, null);
+
+                const slinkBase50 = makeCase("s50-symlink-parent-gitfile");
+                const slinkDeepSub50 = path.join(slinkBase50, "deep", "actual", "sub");
+                const slinkMeta50 = path.join(slinkBase50, "deep", "actual", "meta.git");
+                const slinkWork50 = path.join(slinkBase50, "work");
+                fs.mkdirSync(slinkDeepSub50, { recursive: true });
+                fs.mkdirSync(slinkWork50, { recursive: true });
+                gitRun(slinkWork50, ["init", "-q", "-b", "main", `--separate-git-dir=${slinkMeta50}`]);
+                fs.symlinkSync(slinkDeepSub50, path.join(slinkWork50, "link"));
+                writeText(slinkWork50, ".git", "gitdir: link/../meta.git\n");
+                const r50SlinkGitfile = inspectSetup(slinkWork50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r50SlinkGitfile.state, "uninitialized");
+                assert.equal(r50SlinkGitfile.gitError, null);
+
+                const symGfWork50 = makeCase("s50-sym-to-gitfile");
+                const symGfMeta50 = path.join(tmpRoot, "s50-sym-to-gitfile-meta");
+                gitRun(symGfWork50, ["init", "-q", "-b", "main", `--separate-git-dir=${symGfMeta50}`]);
+                const externalGf50 = path.join(tmpRoot, "s50-external-gitfile");
+                fs.renameSync(path.join(symGfWork50, ".git"), externalGf50);
+                fs.symlinkSync(externalGf50, path.join(symGfWork50, ".git"));
+                const r50SymToGf = inspectSetup(symGfWork50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(r50SymToGf.state, "uninitialized");
+                assert.equal(r50SymToGf.gitError, null);
+              }
+              const corruptBare50 = makeCase("s50-corrupt-bare");
+              fs.mkdirSync(path.join(corruptBare50, "objects"), { recursive: true });
+              fs.mkdirSync(path.join(corruptBare50, "refs"), { recursive: true });
+              writeText(corruptBare50, "HEAD", "garbage\n");
+              const r50CorruptBare = inspectSetup(corruptBare50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50CorruptBare.state, "broken");
+              assert.ok(r50CorruptBare.reasons.includes("broken_git_repo"));
+
+              // 51i. Broken Git returns unresolved identity (repoId=null, no bogus local:<path> binding probe or missing-config claim), preserves explicit --external-dir sandboxBlocked precedence, and emits git_exclude_scan_incomplete in scanFootprintLeaks
+              const staleLocalKey = deriveRepoKey(`local:${fs.realpathSync(staleWt50).replace(/\\/g, "/")}`);
+              const bogusLocalExtDir = path.join(ofiddHome, "projects", staleLocalKey);
+              writeText(bogusLocalExtDir, "config.json", JSON.stringify({
+                version: 1, ref: "v0.1.0", repoId: `local:${fs.realpathSync(staleWt50).replace(/\\/g, "/")}`,
+              }));
+              assert.equal(detectRepoIdentity(staleWt50).repoId, null);
+              const r50NoFallback = inspectSetup(staleWt50, { external: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+              assert.equal(r50NoFallback.state, "broken");
+              assert.ok(r50NoFallback.reasons.includes("broken_git_repo"));
+              assert.equal(r50NoFallback.external.repoId, null);
+              assert.equal(r50NoFallback.external.repoKey, null);
+              assert.equal(r50NoFallback.external.externalDir, null);
+              assert.equal(r50NoFallback.config.external.status, "uninspected");
+              assert.ok(r50NoFallback.footprintLeaks.some(l => l.kind === "git_exclude_scan_incomplete"));
+              writeText(corruptHead50, ".git/info/exclude", ".ofidd/\n");
+              assert.ok(scanFootprintLeaks(corruptHead50).some(l => l.kind === "git_exclude_scan_incomplete"));
+              if (typeof process.getuid === "function" && process.getuid() !== 0) {
+                const blockedHome50 = path.join(persistentParent, "blocked-home-50");
+                fs.mkdirSync(blockedHome50, { recursive: true });
+                fs.chmodSync(blockedHome50, 0o000);
+                try {
+                  // Unresolved OFIDD_HOME must not create a sandboxBlocked contradiction
+                  const r50BlockedHome = inspectSetup(staleWt50, { external: true, targetRef: "v0.1.0", env: { OFIDD_HOME: blockedHome50 }, homeDir: fakeHome });
+                  assert.equal(r50BlockedHome.state, "broken");
+                  assert.equal(r50BlockedHome.sandboxBlocked, false);
+                  assert.equal(r50BlockedHome.external.safety.sandboxBlocked, false);
+                  // Explicit --external-dir beneath chmod 000 parent preserves sandboxBlocked -> blocked precedence
+                  const r50ExplicitBlocked = inspectSetup(emptyGit50, {
+                    externalDir: path.join(blockedHome50, "explicit-ext"), targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome,
+                  });
+                  assert.equal(r50ExplicitBlocked.state, "blocked");
+                  assert.equal(r50ExplicitBlocked.sandboxBlocked, true);
+                  assert.equal(r50ExplicitBlocked.external.safety.sandboxBlocked, true);
+                  assert.ok(r50ExplicitBlocked.reasons.includes("sandbox_read_blocked"));
+                  // Explicit --external-dir itself chmod 000 or 0444 (missing +x) also preserves blocked precedence
+                  const r50ExplicitDirSelfBlocked = inspectSetup(emptyGit50, {
+                    externalDir: blockedHome50, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome,
+                  });
+                  assert.equal(r50ExplicitDirSelfBlocked.state, "blocked");
+                  assert.equal(r50ExplicitDirSelfBlocked.sandboxBlocked, true);
+                  assert.equal(r50ExplicitDirSelfBlocked.external.safety.sandboxBlocked, true);
+                  assert.ok(r50ExplicitDirSelfBlocked.reasons.includes("sandbox_read_blocked"));
+                  fs.chmodSync(blockedHome50, 0o444);
+                  const r50ExplicitDirNoExec = inspectSetup(emptyGit50, {
+                    externalDir: blockedHome50, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome,
+                  });
+                  assert.equal(r50ExplicitDirNoExec.state, "blocked");
+                  assert.equal(r50ExplicitDirNoExec.sandboxBlocked, true);
+                  assert.equal(r50ExplicitDirNoExec.external.safety.sandboxBlocked, true);
+                  assert.ok(r50ExplicitDirNoExec.reasons.includes("sandbox_read_blocked"));
+                  // Readable explicit --external-dir containing chmod 000 config.json also preserves blocked precedence
+                  const lockedCfgDir50 = path.join(persistentParent, "locked-cfg-ext-50");
+                  const lockedCfgFile50 = path.join(lockedCfgDir50, "config.json");
+                  writeText(lockedCfgDir50, "config.json", '{"version":1,"ref":"v0.1.0","repoId":"github.com/oss/x"}\n');
+                  fs.chmodSync(lockedCfgFile50, 0o000);
+                  try {
+                    const r50LockedCfg = inspectSetup(staleWt50, {
+                      externalDir: lockedCfgDir50, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome,
+                    });
+                    assert.equal(r50LockedCfg.state, "blocked");
+                    assert.equal(r50LockedCfg.sandboxBlocked, true);
+                    assert.equal(r50LockedCfg.external.safety.sandboxBlocked, true);
+                    assert.ok(r50LockedCfg.reasons.includes("sandbox_read_blocked"));
+                  } finally {
+                    fs.chmodSync(lockedCfgFile50, 0o600);
+                  }
+                } finally {
+                  fs.chmodSync(blockedHome50, 0o700);
+                }
+              }
+
+              // 51j. Caller env.PATH threaded consistently (incl. HEAD checks & missing git ENOENT) + child Git env sanitization asserted directly
+              const r50NoGitPlain = inspectSetup(plainNonGit51, { targetRef: "v0.1.0", env: { ...extEnv, PATH: "" }, homeDir: fakeHome });
+              assert.equal(r50NoGitPlain.state, "uninitialized");
+              assert.equal(r50NoGitPlain.gitError, null);
+              const r50NoGitRepo = inspectSetup(outerValid50, { external: true, targetRef: "v0.1.0", env: { ...extEnv, PATH: "" }, homeDir: fakeHome });
+              assert.equal(r50NoGitRepo.state, "broken");
+              assert.ok(r50NoGitRepo.reasons.includes("broken_git_repo"));
+              const savedPath50 = process.env.PATH;
+              const s50HeadPath = seedIntact("s50-head-path", "github");
+              gitRun(s50HeadPath.dir, ["init", "-q", "-b", "main"]);
+              gitRun(s50HeadPath.dir, ["add", "."]);
+              gitRun(s50HeadPath.dir, ["commit", "-q", "-m", "init"]);
+              const s50HeadSub = path.join(s50HeadPath.dir, "sub");
+              fs.mkdirSync(s50HeadSub, { recursive: true });
+              const s50TplRepo = initGitRepo("s50-tpl-caller-path", "https://github.com/oss/s50-tpl-path.git");
+              writeText(s50TplRepo, ".github/pull_request_template.md", "# Upstream PR template mentioning OFIDD\n");
+              gitRun(s50TplRepo, ["add", ".github/pull_request_template.md"]);
+              gitRun(s50TplRepo, ["commit", "-q", "-m", "upstream pr template"]);
+              process.env.PATH = path.join(tmpRoot, "nonexistent-bin-dir");
+              try {
+                const r50CallerPath = inspectSetup(s50HeadSub, {
+                  external: true, targetRef: "v0.1.0", env: { ...extEnv, PATH: savedPath50 }, homeDir: fakeHome,
+                });
+                assert.equal(r50CallerPath.activeMode, "in-repo");
+                assert.equal(r50CallerPath.state, "broken");
+                assert.ok(r50CallerPath.priorEvidence.includes("HEAD:.ofidd/config.json"));
+                const r50TplCallerPath = inspectSetup(s50TplRepo, {
+                  external: true, targetRef: "v0.1.0", env: { ...extEnv, PATH: savedPath50 }, homeDir: fakeHome,
+                });
+                assert.equal(r50TplCallerPath.activeMode, "external");
+                assert.deepEqual(r50TplCallerPath.footprintLeaks, []);
+              } finally {
+                process.env.PATH = savedPath50;
+              }
+              if (process.platform !== "win32") {
+                const shimDir50 = path.join(tmpRoot, "git-env-shim");
+                const shimLog50 = path.join(tmpRoot, "git-env-shim.json");
+                fs.mkdirSync(shimDir50, { recursive: true });
+                const shimScript50 = path.join(shimDir50, "git");
+                fs.writeFileSync(
+                  shimScript50,
+                  `#!/bin/sh\nprintf '{"LC_ALL":"%s","LANG":"%s","GIT_OPTIONAL_LOCKS":"%s","GIT_DIR":"%s"}\\n' "$LC_ALL" "$LANG" "$GIT_OPTIONAL_LOCKS" "$GIT_DIR" > "${shimLog50}"\nexit 128\n`,
+                  { mode: 0o755 },
+                );
+                inspectSetup(plainNonGit51, {
+                  targetRef: "v0.1.0",
+                  env: { ...extEnv, PATH: shimDir50, LC_ALL: "fr_FR.UTF-8", LANG: "de_DE.UTF-8", GIT_DIR: "/leaked-git-dir" },
+                  homeDir: fakeHome,
+                });
+                const capturedEnv = JSON.parse(fs.readFileSync(shimLog50, "utf8"));
+                assert.equal(capturedEnv.LC_ALL, "C");
+                assert.equal(capturedEnv.LANG, "C");
+                assert.equal(capturedEnv.GIT_OPTIONAL_LOCKS, "0");
+                assert.equal(capturedEnv.GIT_DIR, "");
+
+                // Nonexistent --git-dir returned when inside-work-tree=false fails closed instead of clean non-Git
+                const badDirShim50 = path.join(tmpRoot, "git-bad-dir-shim");
+                fs.mkdirSync(badDirShim50, { recursive: true });
+                fs.writeFileSync(
+                  path.join(badDirShim50, "git"),
+                  `#!/bin/sh\nfor arg in "$@"; do\n  case "$arg" in\n    --is-inside-work-tree) echo "false"; exit 0 ;;\n    --is-bare-repository) echo "true"; exit 0 ;;\n    --git-dir) echo "${path.join(tmpRoot, "missing-git-dir-50")}"; exit 0 ;;\n  esac\ndone\nexit 1\n`,
+                  { mode: 0o755 },
+                );
+                const r50BadGitDir = inspectSetup(plainNonGit51, {
+                  external: true, targetRef: "v0.1.0", env: { ...extEnv, PATH: badDirShim50 }, homeDir: fakeHome,
+                });
+                assert.equal(r50BadGitDir.state, "broken");
+                assert.ok(r50BadGitDir.reasons.includes("broken_git_repo"));
+                assert.ok(/missing or unreadable/i.test(r50BadGitDir.gitError ?? ""));
+              }
             } finally {
               fs.rmSync(persistentParent, { recursive: true, force: true });
             }
