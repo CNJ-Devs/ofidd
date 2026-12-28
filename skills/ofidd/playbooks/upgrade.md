@@ -19,7 +19,7 @@ Load [Project Config & Sync](../harness/project-config.md). Upgrades or switches
      - **Only unmodified or newly added (absent on disk) templates and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite`.
      - **Any customization, pre-existing `equal_to_target`/`conflict`/`unsafe` target on an added path, or opt-out** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations and conflicts per [Project Config & Sync](../harness/project-config.md) before editing, copy only unmodified or absent newly added templates, apply confirmed choices, leave `equal_to_target`, opted-out, and obsolete paths untouched, and remove `<tmp>` afterward.
      - If the target `ref`'s [`ofidd.gitignore`](../assets/templates/ofidd.gitignore) changes, reconcile `.ofidd/.gitignore` per [Project Config & Sync](../harness/project-config.md#4-non-destructive-sync); otherwise leave it intact.
-     - Atomically update `.ofidd/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings such as `$schema`, `host`, `skills`, `rulesFile`, and `rollbackCheckScript`, and dropping obsolete keys from `templates`); never overwrite `.ofidd/config.local.json`.
+     - Atomically update `.ofidd/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings such as `$schema`, `host`, `skills`, `rulesFile`, and `rollbackCheckScript`, and dropping obsolete keys from `templates`); never overwrite `.ofidd/config.local.json` or `.ofidd/rules.local.md`.
      - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../harness/project-config.md).
 
 4. **Verify**

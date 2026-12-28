@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-pr` — OFIDD PR/MR Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `references/pre-code-alignment.md`, `harness/project-config.md` (resolving repository governance rules and the optional rollback check), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `playbooks/write.md`, `playbooks/guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical inspection criteria or template schemas here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `references/pre-code-alignment.md`, `harness/project-config.md` (resolving repository governance rules, optional local overlays, and the optional rollback check), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `playbooks/write.md`, `playbooks/guard.md`, and `assets/templates/pull_request_template.md`. Do not restate canonical inspection criteria or template schemas here.
 
 ## Workflow
 

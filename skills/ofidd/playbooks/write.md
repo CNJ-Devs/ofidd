@@ -1,6 +1,6 @@
 # `write` — Write Changes Without Creating Drift
 
-Load [Project Config & Sync](../harness/project-config.md), [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) for Issues, and [External Mode Adaptations](../harness/external-mode.md) whenever operating in external mode on a non-OFIDD repository). Resolve active mode and repository governance rules dynamically per [Project Config & Sync](../harness/project-config.md).
+Load [Project Config & Sync](../harness/project-config.md), [Pre-Code Alignment](../references/pre-code-alignment.md), [Three-Tier Information Funnel](../references/three-tier-funnel.md), [Live Code Anchors](../references/code-anchors.md), and [Evidence Trail](../references/evidence-trail.md) (plus [Issue Governance](../references/issue-governance.md) for Issues, and [External Mode Adaptations](../harness/external-mode.md) whenever operating in external mode on a non-OFIDD repository). Resolve active mode, repository governance rules, and any optional local rules overlays dynamically per [Project Config & Sync](../harness/project-config.md).
 
 ## Workflow
 
