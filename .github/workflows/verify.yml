@@ -3130,6 +3130,113 @@ jobs:
               assert.equal(readDormant.result.globalRulesFile.status, "ok");
               assert.equal(readDormant.result.external.localRulesFile.status, "ok");
               assert.equal(readDormant.reads, 1);
+
+              // 50k. Round-3 hardening regressions: malformed OFIDD_HOME without --external-dir, effective/worktree core.ignorecase, external FS-identity collisions, coincident case-aliased symlink projection, and single-read cross-layer collision
+              // (1) Malformed OFIDD_HOME='~/' without --external-dir returns structured broken (invalid_external_root) in --in-repo, implicit in-repo, --external, and multi-remote repos instead of throwing
+              const r50BadHomeInRepo = inspectSetup(s50.dir, { inRepo: true, targetRef: "v0.1.0", env: { OFIDD_HOME: "~/" }, homeDir: overlayFakeHome });
+              assert.equal(r50BadHomeInRepo.activeMode, "in-repo");
+              assert.equal(r50BadHomeInRepo.state, "broken");
+              assert.ok(r50BadHomeInRepo.reasons.includes("unsafe_global_rules_file"));
+              assert.equal(r50BadHomeInRepo.globalRulesFile.targetState, "invalid_external_root");
+              const r50BadHomeImplicit = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: "~/" }, homeDir: overlayFakeHome });
+              assert.equal(r50BadHomeImplicit.state, "broken");
+              assert.equal(r50BadHomeImplicit.globalRulesFile.targetState, "invalid_external_root");
+              const r50BadHomeExt = inspectSetup(extRepo, { external: true, targetRef: "v0.1.0", env: { OFIDD_HOME: "~/" }, homeDir: overlayFakeHome });
+              assert.equal(r50BadHomeExt.activeMode, "external");
+              assert.equal(r50BadHomeExt.state, "broken");
+              assert.ok(r50BadHomeExt.reasons.includes("unsafe_global_rules_file"));
+              assert.equal(r50BadHomeExt.globalRulesFile.targetState, "invalid_external_root");
+              const r50BadHomeMultiRemote = inspectSetup(forkRepo, { inRepo: true, targetRef: "v0.1.0", env: { OFIDD_HOME: "~/" }, homeDir: overlayFakeHome });
+              assert.equal(r50BadHomeMultiRemote.activeMode, "in-repo");
+              assert.equal(r50BadHomeMultiRemote.state, "broken");
+              assert.equal(r50BadHomeMultiRemote.globalRulesFile.targetState, "invalid_external_root");
+              const cliBadHome = JSON.parse(execFileSync(
+                "node",
+                ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s50.dir, "--in-repo", "--target-ref", "v0.1.0"],
+                { encoding: "utf8", env: { ...process.env, OFIDD_HOME: "~/" } },
+              ));
+              assert.equal(cliBadHome.state, "broken");
+              assert.equal(cliBadHome.globalRulesFile.targetState, "invalid_external_root");
+
+              // (2) Worktree/inherited core.ignorecase=yes (with local unset) still catches tracked .OFIDD/rules.local.md
+              const s50InheritedCase = seedIntact("s50-inherited-case", "github");
+              gitRun(s50InheritedCase.dir, ["init", "-q", "-b", "main"]);
+              gitRun(s50InheritedCase.dir, ["config", "extensions.worktreeConfig", "true"]);
+              try { gitRun(s50InheritedCase.dir, ["config", "--local", "--unset", "core.ignorecase"]); } catch {}
+              gitRun(s50InheritedCase.dir, ["config", "--worktree", "core.ignorecase", "yes"]);
+              gitRun(s50InheritedCase.dir, ["add", "."]);
+              gitRun(s50InheritedCase.dir, ["commit", "-q", "-m", "init"]);
+              writeText(s50InheritedCase.dir, ".ofidd/rules.local.md", "# Inherited case variant\n");
+              const inhBlob = gitRun(s50InheritedCase.dir, ["hash-object", "-w", ".ofidd/rules.local.md"]).trim();
+              gitRun(s50InheritedCase.dir, ["update-index", "--add", "--cacheinfo", `100644,${inhBlob},.OFIDD/rules.local.md`]);
+              const r50Inherited = inspectSetup(s50InheritedCase.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Inherited.state, "broken");
+              assert.ok(r50Inherited.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50Inherited.localRulesFile.targetState, "tracked");
+
+              // (3) External FS-identity collision independence from target repo core.ignorecase
+              if (hostIsCaseSensitive) {
+                const csExtDir = path.join(persistentParent, "cs-ext-distinct");
+                const csExtRepo = initGitRepo("s50-cs-ext-repo", "https://gitlab.com/team-a/shared/cs-ext.git");
+                gitRun(csExtRepo, ["config", "core.ignorecase", "yes"]);
+                writeText(csExtDir, "config.json", JSON.stringify({
+                  version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/cs-ext", rulesFile: "Rules.local.md",
+                }));
+                writeText(csExtDir, "Rules.local.md", "# Distinct uppercase repo rules\n");
+                writeText(csExtDir, "rules.local.md", "# Distinct lowercase local overlay\n");
+                const r50CsExt = inspectSetup(csExtRepo, { externalDir: csExtDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                assert.equal(r50CsExt.state, "up-to-date");
+                assert.deepEqual(r50CsExt.rulesFile, { path: "Rules.local.md", source: "config", status: "ok" });
+                assert.deepEqual(r50CsExt.localRulesFile, { path: "rules.local.md", source: "auto", status: "ok" });
+              } else {
+                const ciExtDir = path.join(persistentParent, "ci-ext-collide");
+                const ciExtRepo = initGitRepo("s50-ci-ext-repo", "https://gitlab.com/team-a/shared/ci-ext.git");
+                gitRun(ciExtRepo, ["config", "core.ignorecase", "false"]);
+                writeText(ciExtDir, "config.json", JSON.stringify({
+                  version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/ci-ext", rulesFile: "Rules.local.md",
+                }));
+                writeText(ciExtDir, "Rules.local.md", "# Same physical file on case-insensitive FS\n");
+                const r50CiExt = inspectSetup(ciExtRepo, { externalDir: ciExtDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                assert.equal(r50CiExt.state, "broken");
+                assert.equal(r50CiExt.rulesFile.targetState, "collision");
+                assert.equal(r50CiExt.localRulesFile.targetState, "collision");
+              }
+
+              // (4) Coincident case-aliased root with symlinked rules.local.md projects symlinkPath cleanly as "rules.local.md" (never ../<ALIAS>/rules.local.md)
+              const symCoincDir = path.join(persistentParent, "coinc-sym-leaf");
+              writeText(symCoincDir, "config.json", JSON.stringify({
+                version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api",
+              }));
+              fs.symlinkSync(secretFile, path.join(symCoincDir, "rules.local.md"));
+              const symCoincAlias = hostIsCaseSensitive ? symCoincDir : path.join(persistentParent, "COINC-SYM-LEAF");
+              const r50SymLeafPromo = inspectSetup(extRepo, {
+                inRepo: true, externalDir: symCoincDir, targetRef: "v0.1.0", env: { OFIDD_HOME: symCoincAlias }, homeDir: overlayFakeHome,
+              });
+              assert.equal(r50SymLeafPromo.external.localRulesFile.status, "unsafe");
+              assert.equal(r50SymLeafPromo.external.localRulesFile.targetState, "symlink");
+              assert.equal(r50SymLeafPromo.external.localRulesFile.symlinkPath, "rules.local.md");
+
+              // (5) Cross-layer collision (OFIDD_HOME=<ext>/personal, rulesFile=personal/rules.local.md) reads colliding file at most once across active external, promotion, and dormant paths
+              const crossFile = path.join(crossGlobalHome, "rules.local.md");
+              const r50CrossActiveReads = countOverlayReads(crossFile, () =>
+                inspectSetup(extRepo, { externalDir: crossExtDir, targetRef: "v0.1.0", env: { OFIDD_HOME: crossGlobalHome }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(r50CrossActiveReads.result.state, "broken");
+              assert.equal(r50CrossActiveReads.result.globalRulesFile.targetState, "collision");
+              assert.equal(r50CrossActiveReads.result.rulesFile.targetState, "collision");
+              assert.equal(r50CrossActiveReads.reads, 1);
+              const r50CrossPromoReads = countOverlayReads(crossFile, () =>
+                inspectSetup(extRepo, { inRepo: true, externalDir: crossExtDir, targetRef: "v0.1.0", env: { OFIDD_HOME: crossGlobalHome }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(r50CrossPromoReads.result.external.rulesFile.targetState, "collision");
+              assert.equal(r50CrossPromoReads.result.globalRulesFile.status, "ok");
+              assert.equal(r50CrossPromoReads.reads, 1);
+              const r50CrossDormantReads = countOverlayReads(path.join(dormantColGlobal, "rules.local.md"), () =>
+                inspectSetup(s50DormantCol.dir, { externalDir: dormantColExt, targetRef: "v0.1.0", env: { OFIDD_HOME: dormantColGlobal }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(r50CrossDormantReads.result.state, "up-to-date");
+              assert.equal(r50CrossDormantReads.result.external.rulesFile.targetState, "collision");
+              assert.equal(r50CrossDormantReads.reads, 1);
             } finally {
               fs.rmSync(persistentParent, { recursive: true, force: true });
             }
