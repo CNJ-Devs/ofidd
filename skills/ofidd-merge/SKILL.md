@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-merge` — OFIDD Merge Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `harness/project-config.md` (resolving repository governance rules and the optional rollback check), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `references/pre-code-alignment.md`, and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/inspection-criteria.md`, `harness/project-config.md` (resolving repository governance rules, optional local overlays, and the optional rollback check), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `references/pre-code-alignment.md`, and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
 
 ## Workflow
 
