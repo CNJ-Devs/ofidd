@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +25,8 @@ const DEFAULT_EXTERNAL_RULES_FILE = 'rules.md';
 const DEFAULT_EXTERNAL_LOCAL_RULES_FILE = 'rules.local.md';
 const DEFAULT_EXTERNAL_ROLLBACK_CHECK = 'scripts/rollback-check.mjs';
 const MACOS_SYSTEM_ALIAS_ROOTS = ['/tmp', '/var', '/etc'];
+const GIT_MAX_BUFFER = 32 * 1024 * 1024;
+const SAFE_GIT_CONFIG = Object.freeze(['-c', 'core.quotepath=false', '-c', 'color.ui=false']);
 
 const KNOWN_SCHEMA_KEYWORDS = new Set([
   '$schema',
@@ -418,23 +420,7 @@ export function isIgnoredByGitignore(rules, relPath, { isDir = false, caseInsens
   return matchPathRules(rules, normalized, isDir, caseInsensitive);
 }
 
-function buildCleanGitPathspecEnv(baseEnv = process.env) {
-  const env = { ...baseEnv };
-  for (const key of Object.keys(env)) {
-    const upper = key.toUpperCase();
-    if (
-      upper === 'GIT_LITERAL_PATHSPECS' ||
-      upper === 'GIT_GLOB_PATHSPECS' ||
-      upper === 'GIT_NOGLOB_PATHSPECS' ||
-      upper === 'GIT_ICASE_PATHSPECS'
-    ) {
-      delete env[key];
-    }
-  }
-  return env;
-}
-
-function detectCaseInsensitive(realRoot) {
+function detectCaseInsensitive(realRoot, env = process.env) {
   if (CASE_FOLD) return true;
   try {
     fs.lstatSync(path.join(realRoot, '.git'));
@@ -443,6 +429,7 @@ function detectCaseInsensitive(realRoot) {
   }
   const res = spawnSync('git', ['-C', realRoot, 'config', '--type=bool', '--get', 'core.ignorecase'], {
     encoding: 'utf8',
+    env: buildSanitizedGitEnv(env),
   });
   return res.status === 0 && res.stdout.trim().toLowerCase() === 'true';
 }
@@ -573,16 +560,293 @@ function isInsideExternalReservedDir(extDir, relPath, reservedDir) {
   return sameCanonicalPath(path.join(extDir, firstSeg), path.join(extDir, reservedDir));
 }
 
-function execGit(cwd, args) {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
-    return null;
+function stripTrailingNewline(value) {
+  const str = String(value ?? '');
+  return process.platform === 'win32' ? str.replace(/\r?\n$/, '') : str.replace(/\n$/, '');
+}
+
+function buildSanitizedGitEnv(baseEnv = process.env) {
+  const env = { ...process.env };
+  if (baseEnv && baseEnv !== process.env) {
+    const winFold = process.platform === 'win32';
+    for (const [key, val] of Object.entries(baseEnv)) {
+      if (winFold) {
+        const upper = key.toUpperCase();
+        for (const existingKey of Object.keys(env)) {
+          if (existingKey.toUpperCase() === upper) {
+            delete env[existingKey];
+          }
+        }
+      }
+      if (val === undefined) {
+        delete env[key];
+      } else {
+        env[key] = val;
+      }
+    }
   }
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (
+      (upper.startsWith('GIT_') && upper !== 'GIT_EXEC_PATH') ||
+      upper === 'LANGUAGE' ||
+      upper === 'LANG' ||
+      upper.startsWith('LC_')
+    ) {
+      delete env[key];
+    }
+  }
+  env.GIT_OPTIONAL_LOCKS = '0';
+  env.LC_ALL = 'C';
+  env.LANG = 'C';
+  return env;
+}
+
+function execGitRaw(cwd, args, env = process.env) {
+  const res = spawnSync('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...args], {
+    encoding: 'utf8',
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: buildSanitizedGitEnv(env),
+  });
+  if (res.error) {
+    return {
+      ok: false,
+      status: null,
+      signal: res.signal ?? null,
+      stdout: typeof res.stdout === 'string' ? res.stdout : '',
+      stderr: res.error.message,
+      errorCode: res.error.code || 'SPAWN_ERROR',
+    };
+  }
+  if (res.signal) {
+    return {
+      ok: false,
+      status: null,
+      signal: res.signal,
+      stdout: typeof res.stdout === 'string' ? res.stdout : '',
+      stderr: typeof res.stderr === 'string' && res.stderr ? res.stderr : `terminated by signal ${res.signal}`,
+      errorCode: 'SIGNAL',
+    };
+  }
+  return {
+    ok: res.status === 0,
+    status: res.status,
+    signal: null,
+    stdout: typeof res.stdout === 'string' ? res.stdout : '',
+    stderr: typeof res.stderr === 'string' ? res.stderr : '',
+    errorCode: null,
+  };
+}
+
+function execGit(cwd, args, env = process.env) {
+  const res = execGitRaw(cwd, args, env);
+  return res.ok ? res.stdout : null;
+}
+
+function formatGitFailure(cmdDesc, res) {
+  if (!res) return `${cmdDesc} failed`;
+  const detail = String(res.stderr || '').trim();
+  if (res.errorCode) return `${cmdDesc} failed (${res.errorCode}): ${detail || 'unknown error'}`;
+  if (res.signal) return `${cmdDesc} terminated by signal ${res.signal}`;
+  return `${cmdDesc} failed (exit ${res.status})${detail ? `: ${detail}` : ''}`;
+}
+
+function isNotGitParentSearchStderr(stderr) {
+  return /not a git repository \(or any (?:of the parent directories|parent up to mount point)/i.test(
+    String(stderr || ''),
+  );
+}
+
+function hasGitMarkerInTree(startDir) {
+  let cur = path.resolve(startDir);
+  let startDev = null;
+  try {
+    startDev = fs.statSync(cur, { bigint: true }).dev;
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return { found: false, blocked: true, markerPath: null, error: err.message };
+    }
+    return {
+      found: true,
+      blocked: false,
+      markerPath: cur,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  for (;;) {
+    const dotGitPath = path.join(cur, '.git');
+    try {
+      fs.lstatSync(dotGitPath);
+      return { found: true, blocked: false, markerPath: dotGitPath, error: null };
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return { found: false, blocked: true, markerPath: null, error: err.message };
+      }
+      if (err && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { found: true, blocked: false, markerPath: dotGitPath, error: err.message };
+      }
+    }
+    try {
+      const headSt = fs.lstatSync(path.join(cur, 'HEAD'));
+      const objSt = fs.lstatSync(path.join(cur, 'objects'));
+      const refSt = fs.lstatSync(path.join(cur, 'refs'));
+      if ((headSt.isFile() || headSt.isSymbolicLink()) && objSt.isDirectory() && refSt.isDirectory()) {
+        return { found: true, blocked: false, markerPath: cur, error: null };
+      }
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return { found: false, blocked: true, markerPath: null, error: err.message };
+      }
+      if (err && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { found: true, blocked: false, markerPath: cur, error: err.message };
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    try {
+      if (fs.statSync(parent, { bigint: true }).dev !== startDev) break;
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return { found: false, blocked: true, markerPath: null, error: err.message };
+      }
+      if (err && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { found: true, blocked: false, markerPath: parent, error: err.message };
+      }
+      break;
+    }
+    cur = parent;
+  }
+  return { found: false, blocked: false, markerPath: null, error: null };
+}
+
+function inspectNotGitRepoResult(dir, res) {
+  if (
+    !res ||
+    res.errorCode ||
+    res.signal ||
+    res.status !== 128 ||
+    !isNotGitParentSearchStderr(res.stderr)
+  ) {
+    return { confirmedNonGit: false, blocked: false, markerPath: null, error: null };
+  }
+  const marker = hasGitMarkerInTree(dir);
+  if (marker.blocked) {
+    return { confirmedNonGit: false, blocked: true, markerPath: null, error: marker.error };
+  }
+  if (marker.found || marker.error) {
+    return {
+      confirmedNonGit: false,
+      blocked: false,
+      markerPath: marker.markerPath,
+      error: marker.error,
+    };
+  }
+  return { confirmedNonGit: true, blocked: false, markerPath: null, error: null };
+}
+
+function sameCanonicalOrPath(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.toLowerCase() !== b.toLowerCase()) return false;
+  try {
+    const stA = fs.lstatSync(a, { bigint: true });
+    const stB = fs.lstatSync(b, { bigint: true });
+    if (stA.ino !== 0n && stB.ino !== 0n) {
+      return stA.dev === stB.dev && stA.ino === stB.ino;
+    }
+    return CASE_FOLD;
+  } catch {
+    return CASE_FOLD;
+  }
+}
+
+function doesDotGitMatchSelectedGitDir(dotGitPath, curDir, selectedGitDirCanon, env = process.env) {
+  if (!selectedGitDirCanon) return false;
+  try {
+    const dotGitCanon = resolveCanonicalPath(dotGitPath);
+    if (sameCanonicalOrPath(dotGitCanon, selectedGitDirCanon)) return true;
+  } catch {
+    // ignore and delegate to Git's gitfile/gitdir resolver below
+  }
+  const res = execGitRaw(curDir, ['rev-parse', '--resolve-git-dir', dotGitPath], env);
+  if (!res.ok) return false;
+  const resolvedOut = stripTrailingNewline(res.stdout);
+  if (!resolvedOut) return false;
+  try {
+    const targetCanon = resolveCanonicalPath(path.resolve(curDir, resolvedOut));
+    return sameCanonicalOrPath(targetCanon, selectedGitDirCanon);
+  } catch {
+    return false;
+  }
+}
+
+function findInterveningDotGitMarker(startDir, { selectedGitDir = null, env = process.env } = {}) {
+  let cur;
+  let selectedGitDirCanon = null;
+  try {
+    cur = resolveCanonicalPath(startDir);
+    if (selectedGitDir) selectedGitDirCanon = resolveCanonicalPath(selectedGitDir);
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return { found: false, blocked: true, markerPath: null, error: err.message };
+    }
+    return {
+      found: true,
+      blocked: false,
+      markerPath: startDir,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  let startDev = null;
+  try {
+    startDev = fs.statSync(cur, { bigint: true }).dev;
+  } catch (err) {
+    if (isAccessDeniedError(err)) {
+      return { found: false, blocked: true, markerPath: null, error: err.message };
+    }
+    return {
+      found: true,
+      blocked: false,
+      markerPath: cur,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  for (;;) {
+    const dotGitPath = path.join(cur, '.git');
+    try {
+      fs.lstatSync(dotGitPath);
+      if (doesDotGitMatchSelectedGitDir(dotGitPath, cur, selectedGitDirCanon, env)) {
+        break;
+      }
+      return { found: true, blocked: false, markerPath: dotGitPath, error: null };
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return { found: false, blocked: true, markerPath: null, error: err.message };
+      }
+      if (err && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { found: true, blocked: false, markerPath: dotGitPath, error: err.message };
+      }
+    }
+    if (selectedGitDirCanon && sameCanonicalOrPath(cur, selectedGitDirCanon)) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    try {
+      if (fs.statSync(parent, { bigint: true }).dev !== startDev) break;
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return { found: false, blocked: true, markerPath: null, error: err.message };
+      }
+      if (err && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { found: true, blocked: false, markerPath: parent, error: err.message };
+      }
+      break;
+    }
+    cur = parent;
+  }
+  return { found: false, blocked: false, markerPath: null, error: null };
 }
 
 function makeSlug(text, maxLen = 40, fallback = 'repo') {
@@ -801,7 +1065,7 @@ function findEnclosingRepoRoots(gitTop) {
     try {
       const dotGit = path.join(cur, '.git');
       const st = fs.lstatSync(dotGit);
-      if (st.isDirectory() || st.isFile()) {
+      if (st.isDirectory() || st.isFile() || st.isSymbolicLink()) {
         roots.push(cur);
       }
     } catch {
@@ -883,7 +1147,7 @@ function parseFirstWorktreePorcelain(raw, sep) {
   return worktreePath ? { worktreePath, isBareEntry } : null;
 }
 
-function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare) {
+function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare, env = process.env) {
   let probeSandboxBlocked = false;
   const canonicalize = (target) => {
     try {
@@ -895,7 +1159,7 @@ function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare) {
   };
 
   if (!isBare && gitCommonDir) {
-    const coreWorktree = execGit(realRoot, ['config', '--get', 'core.worktree'])?.trim();
+    const coreWorktree = stripTrailingNewline(execGit(realRoot, ['config', '--get', 'core.worktree'], env));
     if (coreWorktree) {
       return {
         mainWorktreeRoot: canonicalize(path.resolve(gitCommonDir, coreWorktree)),
@@ -905,9 +1169,9 @@ function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare) {
     }
   }
 
-  let first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain', '-z']), '\0');
+  let first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain', '-z'], env), '\0');
   if (!first) {
-    first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain']), /\r?\n/);
+    first = parseFirstWorktreePorcelain(execGit(realRoot, ['worktree', 'list', '--porcelain'], env), /\r?\n/);
   }
   if (first) {
     if (first.isBareEntry) {
@@ -925,40 +1189,196 @@ function resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare) {
   return { mainWorktreeRoot: null, bareRepoRoot: null, probeSandboxBlocked };
 }
 
+function makeNonGitIdentity(realRoot, { gitError = null, gitBlocked = false } = {}) {
+  return {
+    isGitRepo: false,
+    gitTop: realRoot,
+    gitDir: null,
+    gitCommonDir: null,
+    isLinkedWorktree: false,
+    mainWorktreeRoot: null,
+    enclosingRepoRoots: findEnclosingRepoRoots(realRoot),
+    hasHead: false,
+    branch: null,
+    detached: false,
+    remotes: {},
+    selectedRemote: null,
+    remoteAmbiguous: false,
+    ambiguousBoundRepoIds: [],
+    candidateRepoIds: [],
+    probeSandboxBlocked: false,
+    gitError,
+    gitBlocked,
+    repoId: gitError ? null : `local:${normalizePosixPath(realRoot)}`,
+    inferredHost: null,
+  };
+}
+
 export function detectRepoIdentity(
   realRoot,
   { remoteName, externalRoot, externalDir, skipExternalRootProbe = false, env = process.env, homeDir = os.homedir() } = {},
 ) {
-  const insideWorkTree = execGit(realRoot, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';
-  if (!insideWorkTree) {
-    const repoId = `local:${normalizePosixPath(realRoot)}`;
-    return {
-      isGitRepo: false,
-      gitTop: realRoot,
-      gitDir: null,
-      gitCommonDir: null,
-      isLinkedWorktree: false,
-      mainWorktreeRoot: null,
-      enclosingRepoRoots: findEnclosingRepoRoots(realRoot),
-      hasHead: false,
-      branch: null,
-      detached: false,
-      remotes: {},
-      selectedRemote: null,
-      remoteAmbiguous: false,
-      ambiguousBoundRepoIds: [],
-      candidateRepoIds: [],
-      probeSandboxBlocked: false,
-      repoId,
-      inferredHost: null,
-    };
+  const insideRes = execGitRaw(realRoot, ['rev-parse', '--is-inside-work-tree'], env);
+  if (!insideRes.ok) {
+    const notGit = inspectNotGitRepoResult(realRoot, insideRes);
+    if (notGit.confirmedNonGit) {
+      return makeNonGitIdentity(realRoot);
+    }
+    if (notGit.blocked) {
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Permission denied inspecting Git repository markers: ${notGit.error}`,
+        gitBlocked: true,
+      });
+    }
+    if (notGit.markerPath || notGit.error) {
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Corrupt or unreadable Git metadata at "${notGit.markerPath || realRoot}" (${notGit.error || formatGitFailure('git rev-parse --is-inside-work-tree', insideRes)})`,
+        gitBlocked: false,
+      });
+    }
+    if (insideRes.errorCode === 'ENOENT') {
+      const marker = hasGitMarkerInTree(realRoot);
+      if (marker.blocked) {
+        return makeNonGitIdentity(realRoot, {
+          gitError: `Permission denied inspecting Git repository markers: ${marker.error}`,
+          gitBlocked: true,
+        });
+      }
+      if (!marker.found && !marker.error) {
+        return makeNonGitIdentity(realRoot);
+      }
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Git binary unavailable while inspecting repository metadata at "${marker.markerPath || realRoot}"`,
+        gitBlocked: false,
+      });
+    }
+    const isPerm = insideRes.errorCode === 'EACCES' || insideRes.errorCode === 'EPERM';
+    return makeNonGitIdentity(realRoot, {
+      gitError: formatGitFailure('git rev-parse --is-inside-work-tree', insideRes),
+      gitBlocked: isPerm,
+    });
   }
 
-  const rawTop = execGit(realRoot, ['rev-parse', '--show-toplevel'])?.trim();
-  const gitTop = rawTop ? fs.realpathSync(rawTop) : realRoot;
-  const rawGitDir = execGit(realRoot, ['rev-parse', '--git-dir'])?.trim();
-  const rawCommonDir = execGit(realRoot, ['rev-parse', '--git-common-dir'])?.trim();
+  const insideStr = insideRes.stdout.trim();
+  if (insideStr !== 'true' && insideStr !== 'false') {
+    return makeNonGitIdentity(realRoot, {
+      gitError: `git rev-parse --is-inside-work-tree returned unexpected output: ${JSON.stringify(insideStr)}`,
+      gitBlocked: false,
+    });
+  }
+  if (insideStr === 'false') {
+    const bareRes = execGitRaw(realRoot, ['rev-parse', '--is-bare-repository'], env);
+    const bareOut = bareRes.stdout.trim();
+    if (!bareRes.ok || (bareOut !== 'true' && bareOut !== 'false')) {
+      const isPerm = bareRes.errorCode === 'EACCES' || bareRes.errorCode === 'EPERM';
+      return makeNonGitIdentity(realRoot, {
+        gitError: bareRes.ok
+          ? `git rev-parse --is-bare-repository returned unexpected output: ${JSON.stringify(bareOut)}`
+          : formatGitFailure('git rev-parse --is-bare-repository', bareRes),
+        gitBlocked: isPerm,
+      });
+    }
+    const gitDirCheck = execGitRaw(realRoot, ['rev-parse', '--git-dir'], env);
+    const rawSelectedGitDir = stripTrailingNewline(gitDirCheck.stdout);
+    if (!gitDirCheck.ok || !rawSelectedGitDir) {
+      const isPerm = gitDirCheck.errorCode === 'EACCES' || gitDirCheck.errorCode === 'EPERM';
+      return makeNonGitIdentity(realRoot, {
+        gitError: gitDirCheck.ok
+          ? 'git rev-parse --git-dir returned empty output'
+          : formatGitFailure('git rev-parse --git-dir', gitDirCheck),
+        gitBlocked: isPerm,
+      });
+    }
+    const selectedGitDirAbs = path.resolve(realRoot, rawSelectedGitDir);
+    let selectedGitDirStat;
+    try {
+      selectedGitDirStat = fs.statSync(selectedGitDirAbs);
+    } catch (err) {
+      if (isAccessDeniedError(err)) {
+        return makeNonGitIdentity(realRoot, {
+          gitError: `Permission denied accessing Git directory "${selectedGitDirAbs}": ${err.message}`,
+          gitBlocked: true,
+        });
+      }
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Git directory "${selectedGitDirAbs}" is missing or unreadable: ${err instanceof Error ? err.message : String(err)}`,
+        gitBlocked: false,
+      });
+    }
+    if (!selectedGitDirStat.isDirectory()) {
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Git directory "${selectedGitDirAbs}" is not a directory`,
+        gitBlocked: false,
+      });
+    }
+    const intervening = findInterveningDotGitMarker(realRoot, { selectedGitDir: selectedGitDirAbs, env });
+    if (intervening.blocked) {
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Permission denied inspecting Git repository markers: ${intervening.error}`,
+        gitBlocked: true,
+      });
+    }
+    if (intervening.found || intervening.error) {
+      return makeNonGitIdentity(realRoot, {
+        gitError: `Corrupt or unreadable Git metadata at "${intervening.markerPath || realRoot}" (skipped during Git discovery in favor of "${selectedGitDirAbs}")`,
+        gitBlocked: false,
+      });
+    }
+    return makeNonGitIdentity(realRoot);
+  }
+
+  const topRes = execGitRaw(realRoot, ['rev-parse', '--show-toplevel'], env);
+  const gitDirRes = execGitRaw(realRoot, ['rev-parse', '--git-dir'], env);
+  const commonDirRes = execGitRaw(realRoot, ['rev-parse', '--git-common-dir'], env);
+  const bareRes = execGitRaw(realRoot, ['rev-parse', '--is-bare-repository'], env);
+  const rawTop = stripTrailingNewline(topRes.stdout);
+  const rawGitDir = stripTrailingNewline(gitDirRes.stdout);
+  const rawCommonDir = stripTrailingNewline(commonDirRes.stdout);
+  const bareStr = bareRes.stdout.trim();
+
+  for (const [cmd, res, out] of [
+    ['git rev-parse --show-toplevel', topRes, rawTop],
+    ['git rev-parse --git-dir', gitDirRes, rawGitDir],
+    ['git rev-parse --git-common-dir', commonDirRes, rawCommonDir],
+    ['git rev-parse --is-bare-repository', bareRes, bareStr === 'true' || bareStr === 'false' ? bareStr : ''],
+  ]) {
+    if (!res.ok || !out) {
+      const isPerm = res.errorCode === 'EACCES' || res.errorCode === 'EPERM';
+      return makeNonGitIdentity(realRoot, {
+        gitError: res.ok ? `${cmd} returned unexpected or empty output` : formatGitFailure(cmd, res),
+        gitBlocked: isPerm,
+      });
+    }
+  }
+
+  let gitTop;
+  try {
+    gitTop = fs.realpathSync(rawTop);
+  } catch (err) {
+    return makeNonGitIdentity(realRoot, {
+      gitError: `Cannot resolve Git toplevel "${rawTop}": ${err instanceof Error ? err.message : String(err)}`,
+      gitBlocked: isAccessDeniedError(err),
+    });
+  }
+
   const gitDir = rawGitDir ? path.resolve(realRoot, rawGitDir) : null;
+  const interveningMarker = findInterveningDotGitMarker(realRoot, {
+    selectedGitDir: gitDir,
+    env,
+  });
+  if (interveningMarker.blocked) {
+    return makeNonGitIdentity(realRoot, {
+      gitError: `Permission denied inspecting Git repository markers: ${interveningMarker.error}`,
+      gitBlocked: true,
+    });
+  }
+  if (interveningMarker.found || interveningMarker.error) {
+    return makeNonGitIdentity(realRoot, {
+      gitError: `Corrupt or unreadable Git metadata at "${interveningMarker.markerPath || realRoot}" (skipped during Git discovery in favor of parent repository "${gitTop}")`,
+      gitBlocked: false,
+    });
+  }
+
   const gitCommonDir = rawCommonDir ? path.resolve(realRoot, rawCommonDir) : gitDir;
   let isLinkedWorktree = false;
   if (gitDir && gitCommonDir) {
@@ -973,8 +1393,8 @@ export function detectRepoIdentity(
     }
     isLinkedWorktree = CASE_FOLD ? left.toLowerCase() !== right.toLowerCase() : left !== right;
   }
-  const isBare = execGit(realRoot, ['rev-parse', '--is-bare-repository'])?.trim() === 'true';
-  const anchorInfo = resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare);
+  const isBare = bareRes.stdout.trim() === 'true';
+  const anchorInfo = resolvePrimaryWorktreeAnchor(realRoot, gitCommonDir, isBare, env);
   const { mainWorktreeRoot, bareRepoRoot } = anchorInfo;
   const enclosingSet = new Set([
     ...findEnclosingRepoRoots(gitTop),
@@ -982,19 +1402,19 @@ export function detectRepoIdentity(
   ]);
   const enclosingRepoRoots = [...enclosingSet];
 
-  const headSha = execGit(realRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim() || null;
+  const headSha = execGit(realRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], env)?.trim() || null;
   const hasHead = headSha !== null;
-  const branch = execGit(realRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])?.trim() || null;
+  const branch = execGit(realRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env)?.trim() || null;
   const detached = hasHead && branch === null;
 
-  const remoteNames = (execGit(realRoot, ['remote']) ?? '')
+  const remoteNames = (execGit(realRoot, ['remote'], env) ?? '')
     .split(/\r?\n/)
     .map(s => s.trim())
     .filter(Boolean)
     .sort();
   const remotes = {};
   for (const name of remoteNames) {
-    const rawUrl = execGit(realRoot, ['remote', 'get-url', name])?.trim() || null;
+    const rawUrl = execGit(realRoot, ['remote', 'get-url', name], env)?.trim() || null;
     const normalized = rawUrl ? normalizeRepoId(rawUrl) : null;
     if (normalized) {
       remotes[name] = { rawUrl, repoId: normalized, host: inferHostFromRepoId(normalized) };
@@ -1134,6 +1554,8 @@ export function detectRepoIdentity(
           ambiguousBoundRepoIds: boundRemotes.length > 1 ? boundRemotes.map(b => b.repoId).sort() : [],
           candidateRepoIds,
           probeSandboxBlocked,
+          gitError: null,
+          gitBlocked: false,
           repoId,
           inferredHost: inferHostFromRepoId(repoId),
         };
@@ -1160,6 +1582,8 @@ export function detectRepoIdentity(
     ambiguousBoundRepoIds: [],
     candidateRepoIds,
     probeSandboxBlocked,
+    gitError: null,
+    gitBlocked: false,
     repoId,
     inferredHost: inferHostFromRepoId(repoId),
   };
@@ -1754,20 +2178,20 @@ function inspectGitEntry(realRoot) {
   }
 }
 
-function checkGitIgnoreStatus(realRoot, relPath) {
+function checkGitIgnoreStatus(realRoot, relPath, env = process.env) {
   const gitState = inspectGitEntry(realRoot);
   if (gitState === 'missing') return 'no_git';
   if (gitState === 'unsafe') return 'error';
   const res = spawnSync('git', ['-C', realRoot, 'check-ignore', '-q', '--no-index', '--', `./${relPath}`], {
     stdio: 'ignore',
-    env: buildCleanGitPathspecEnv(),
+    env: buildSanitizedGitEnv(env),
   });
   if (!res.error && res.status === 0) return 'ignored';
   if (!res.error && res.status === 1) return 'not_ignored';
   return 'error';
 }
 
-function checkGitTrackedStatus(realRoot, relPath, caseInsensitive = false) {
+function checkGitTrackedStatus(realRoot, relPath, caseInsensitive = false, env = process.env) {
   const gitState = inspectGitEntry(realRoot);
   if (gitState === 'missing') return 'no_git';
   if (gitState === 'unsafe') return 'error';
@@ -1775,7 +2199,7 @@ function checkGitTrackedStatus(realRoot, relPath, caseInsensitive = false) {
   const res = spawnSync('git', ['-C', realRoot, 'ls-files', '-z', '--cached', '--', pathspec], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
-    env: buildCleanGitPathspecEnv(),
+    env: buildSanitizedGitEnv(env),
   });
   if (res.error || res.status !== 0) return 'error';
   return res.stdout.split('\0').some(Boolean) ? 'tracked' : 'untracked';
@@ -1789,6 +2213,7 @@ function inspectInRepoLocalRulesFile(
     ofiddGitignoreInfo = null,
     requireIgnored = false,
     caseInsensitive = false,
+    env = process.env,
   } = {},
 ) {
   const relPath = DEFAULT_LOCAL_RULES_FILE;
@@ -1799,7 +2224,7 @@ function inspectInRepoLocalRulesFile(
   }
 
   const inspected = safeInspectExistingTarget(realRoot, relPath);
-  const gitTracked = checkGitTrackedStatus(realRoot, relPath, caseInsensitive);
+  const gitTracked = checkGitTrackedStatus(realRoot, relPath, caseInsensitive, env);
 
   if (inspected.state === 'missing') {
     if (gitTracked === 'tracked') {
@@ -1849,7 +2274,7 @@ function inspectInRepoLocalRulesFile(
       levels.push({ dir: '.ofidd', rules: ofiddGitignoreInfo.rules });
     }
     const ignoredByFiles = isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive });
-    const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath);
+    const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath, env);
     if (gitIgnoreStatus === 'error') {
       return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'git_error', symlinkPath: null };
     }
@@ -2003,6 +2428,7 @@ function inspectOptionalFile(
     rootGitignoreInfo = null,
     ofiddGitignoreInfo = null,
     caseInsensitive = false,
+    env = process.env,
   } = {},
 ) {
   const isConfigured = typeof configuredPath === 'string';
@@ -2110,7 +2536,7 @@ function inspectOptionalFile(
     return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
   }
 
-  const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath);
+  const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath, env);
   if (gitIgnoreStatus === 'ignored') {
     return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
   }
@@ -2223,14 +2649,14 @@ function detectPriorEvidence(realRoot, localConfigInfo, entrypointInfo, ofiddGit
   return evidence;
 }
 
-function isFileCommittedOnHead(gitInfo, relPath) {
+function isFileCommittedOnHead(gitInfo, relPath, env = process.env) {
   if (!gitInfo.isGitRepo || !gitInfo.hasHead) return false;
-  return execGit(gitInfo.gitTop, ['cat-file', '-t', `HEAD:${relPath}`])?.trim() === 'blob';
+  return execGit(gitInfo.gitTop, ['cat-file', '-t', `HEAD:${relPath}`], env)?.trim() === 'blob';
 }
 
-function readFileOnHead(gitInfo, relPath) {
+function readFileOnHead(gitInfo, relPath, env = process.env) {
   if (!gitInfo.isGitRepo || !gitInfo.hasHead) return null;
-  return execGit(gitInfo.gitTop, ['cat-file', 'blob', `HEAD:${relPath}`]);
+  return execGit(gitInfo.gitTop, ['cat-file', 'blob', `HEAD:${relPath}`], env);
 }
 
 function inspectRegularFilesInDir(dirPath) {
@@ -2356,9 +2782,9 @@ function hasExistingExternalArtifact(extPaths, extSafety) {
   }
 }
 
-function isSameNormalizedAsHead(gitInfo, relPath, content) {
+function isSameNormalizedAsHead(gitInfo, relPath, content, env = process.env) {
   if (!gitInfo.isGitRepo || !gitInfo.hasHead) return false;
-  const headContent = readFileOnHead(gitInfo, relPath);
+  const headContent = readFileOnHead(gitInfo, relPath, env);
   if (headContent === null) return false;
   return computeNormalizedSha256(headContent) === computeNormalizedSha256(content);
 }
@@ -2375,10 +2801,11 @@ export function scanFootprintLeaks(
     templatesDir = DEFAULT_TEMPLATES_DIR,
     entrypoint = 'AGENTS.md',
     gitInfo = null,
+    env = process.env,
   } = {},
 ) {
   const leaks = [];
-  const info = gitInfo ?? detectRepoIdentity(realRoot);
+  const info = gitInfo ?? detectRepoIdentity(realRoot, { env });
 
   // 1. In-repo .ofidd directory (or symlink/file at .ofidd)
   try {
@@ -2417,7 +2844,7 @@ export function scanFootprintLeaks(
     if (inspected.state === 'file') {
       try {
         const content = readFileNoFollowVerified(realRoot, relPath);
-        if (isSameNormalizedAsHead(info, relPath, content)) continue;
+        if (isSameNormalizedAsHead(info, relPath, content, env)) continue;
       } catch (err) {
         leaks.push({
           kind: `${kind}_scan_incomplete`,
@@ -2441,7 +2868,7 @@ export function scanFootprintLeaks(
   } else if (epInspected.state === 'file') {
     try {
       const epContent = readFileNoFollowVerified(realRoot, entrypoint);
-      if (/\bofidd\b/i.test(epContent) && !isSameNormalizedAsHead(info, entrypoint, epContent)) {
+      if (/\bofidd\b/i.test(epContent) && !isSameNormalizedAsHead(info, entrypoint, epContent, env)) {
         leaks.push({
           kind: 'entrypoint_pointer',
           path: entrypoint,
@@ -2468,7 +2895,7 @@ export function scanFootprintLeaks(
   } else if (igInspected.state === 'file') {
     try {
       const igContent = readFileNoFollowVerified(realRoot, '.gitignore');
-      if (!isSameNormalizedAsHead(info, '.gitignore', igContent)) {
+      if (!isSameNormalizedAsHead(info, '.gitignore', igContent, env)) {
         const igRules = parseGitignoreRules(igContent);
         if (hasOfiddGitignoreRules(igRules)) {
           leaks.push({
@@ -2521,6 +2948,12 @@ export function scanFootprintLeaks(
         });
       }
     }
+  } else if (info.gitError) {
+    leaks.push({
+      kind: 'git_exclude_scan_incomplete',
+      path: '.git/info/exclude',
+      detail: `Could not inspect .git/info/exclude because Git repository discovery failed: ${info.gitError}`,
+    });
   }
 
   // 6. Copied OFIDD templates (.github/ and .gitlab/) — skip untouched upstream files matching HEAD
@@ -2548,7 +2981,7 @@ export function scanFootprintLeaks(
         });
         continue;
       }
-      if (isSameNormalizedAsHead(info, relPath, content)) continue;
+      if (isSameNormalizedAsHead(info, relPath, content, env)) continue;
       if (
         computeNormalizedSha256(content) === expectedDigest ||
         /\bOFIDD\b|Commit-Locked Source Anchor/i.test(content)
@@ -2696,7 +3129,7 @@ export function inspectSetup(
     }
   }
 
-  const caseInsensitive = detectCaseInsensitive(realRoot);
+  const caseInsensitive = detectCaseInsensitive(realRoot, env);
   const explicitExternal = Boolean(external) || externalDir !== undefined;
   let globalRootInfo = null;
   let globalRootError = null;
@@ -2716,13 +3149,63 @@ export function inspectSetup(
     homeDir,
   });
 
-  const extPaths = externalRootUnavailable
-    ? {
-        source: 'env_ofidd_home',
+  const hasBrokenGitRepo = Boolean(gitInfo.gitError);
+
+  let extPaths;
+  let baseExtSafety;
+  let extSafety;
+  if (hasBrokenGitRepo) {
+    if (externalDir !== undefined) {
+      const resolvedExplicitDir = path.resolve(expandHomePath(externalDir, homeDir));
+      extPaths = {
+        source: 'cli',
         externalRoot: null,
-        repoKey: deriveRepoKey(gitInfo.repoId),
-        isLinkedWorktree: Boolean(gitInfo.isLinkedWorktree),
-        worktreeKey: gitInfo.isLinkedWorktree ? deriveWorktreeKey(gitInfo.gitTop ?? gitInfo.repoId) : null,
+        repoKey: null,
+        isLinkedWorktree: false,
+        worktreeKey: null,
+        externalDir: resolvedExplicitDir,
+        worktreesDir: null,
+        worktreeDir: null,
+        configPath: path.join(resolvedExplicitDir, 'config.json'),
+        rootPrepDir: null,
+        rootRuntimeDir: null,
+        prepDir: null,
+        alignmentDir: null,
+        runtimeDir: null,
+      };
+      baseExtSafety = validateExternalDirSafety(resolvedExplicitDir, gitInfo, env);
+      if (baseExtSafety.safe) {
+        try {
+          fs.readdirSync(resolvedExplicitDir);
+          const explicitCfgPath = path.join(resolvedExplicitDir, 'config.json');
+          try {
+            const cfgSt = fs.lstatSync(explicitCfgPath);
+            if (cfgSt.isFile() && !cfgSt.isSymbolicLink()) {
+              const fd = fs.openSync(explicitCfgPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+              fs.closeSync(fd);
+            }
+          } catch (cfgErr) {
+            if (isAccessDeniedError(cfgErr)) throw cfgErr;
+          }
+        } catch (err) {
+          if (isAccessDeniedError(err)) {
+            baseExtSafety = {
+              safe: false,
+              sandboxBlocked: true,
+              reason: 'sandbox_read_blocked',
+              error: `Permission denied accessing external directory "${resolvedExplicitDir}": ${err.message}`,
+            };
+          }
+        }
+      }
+      extSafety = baseExtSafety;
+    } else {
+      extPaths = {
+        source: resolvedRootInfo?.source ?? (externalRootUnavailable ? 'env_ofidd_home' : null),
+        externalRoot: resolvedRootInfo?.externalRoot ?? null,
+        repoKey: null,
+        isLinkedWorktree: false,
+        worktreeKey: null,
         externalDir: null,
         worktreesDir: null,
         worktreeDir: null,
@@ -2732,66 +3215,97 @@ export function inspectSetup(
         prepDir: null,
         alignmentDir: null,
         runtimeDir: null,
-      }
-    : resolveExternalPaths({
-        repoId: gitInfo.repoId,
-        worktreePath: gitInfo.gitTop,
-        isLinkedWorktree: gitInfo.isLinkedWorktree,
-        externalDir,
-        env,
-        homeDir,
-      });
-
-  // Probe external safety & binding read-only. Whenever the base external dir itself is safe,
-  // still read config.json so inspectExternalPrepDrafts detects child EACCES (blocked > broken).
-  const baseExtSafety = externalRootUnavailable
-    ? { safe: false, sandboxBlocked: false, reason: 'invalid_external_root', error: globalRootError }
-    : validateExternalDirSafety(extPaths.externalDir, gitInfo, env);
-  const extChildDirs = externalRootUnavailable
-    ? []
-    : [...new Set([
-        extPaths.rootPrepDir,
-        extPaths.rootRuntimeDir,
-        extPaths.worktreesDir,
-        extPaths.worktreeDir,
-        extPaths.prepDir,
-        extPaths.runtimeDir,
-      ].filter(Boolean))];
-  const extSafety = externalRootUnavailable
-    ? baseExtSafety
-    : validateExternalDirSafety(
-        extPaths.externalDir,
-        gitInfo,
-        env,
-        extChildDirs,
-      );
-  const canInspectExtConfig = !externalRootUnavailable && baseExtSafety.safe;
-  const extConfigInfo = canInspectExtConfig
-    ? inspectExternalConfigFile(extPaths.externalDir, extPaths.configPath, externalSchema)
-    : {
-        status: extSafety.sandboxBlocked ? 'sandbox_blocked' : 'unsafe',
-        path: extPaths.configPath,
-        valid: false,
-        value: null,
-        errors: [extSafety.error],
       };
+      baseExtSafety = {
+        safe: false,
+        sandboxBlocked: Boolean(gitInfo.gitBlocked),
+        reason: gitInfo.gitBlocked ? 'sandbox_read_blocked' : 'broken_git_repo',
+        error: gitInfo.gitError,
+      };
+      extSafety = baseExtSafety;
+    }
+  } else if (externalRootUnavailable) {
+    extPaths = {
+      source: 'env_ofidd_home',
+      externalRoot: null,
+      repoKey: deriveRepoKey(gitInfo.repoId),
+      isLinkedWorktree: Boolean(gitInfo.isLinkedWorktree),
+      worktreeKey: gitInfo.isLinkedWorktree ? deriveWorktreeKey(gitInfo.gitTop ?? gitInfo.repoId) : null,
+      externalDir: null,
+      worktreesDir: null,
+      worktreeDir: null,
+      configPath: null,
+      rootPrepDir: null,
+      rootRuntimeDir: null,
+      prepDir: null,
+      alignmentDir: null,
+      runtimeDir: null,
+    };
+    baseExtSafety = { safe: false, sandboxBlocked: false, reason: 'invalid_external_root', error: globalRootError };
+    extSafety = baseExtSafety;
+  } else {
+    extPaths = resolveExternalPaths({
+      repoId: gitInfo.repoId,
+      worktreePath: gitInfo.gitTop,
+      isLinkedWorktree: gitInfo.isLinkedWorktree,
+      externalDir,
+      env,
+      homeDir,
+    });
+
+    // Probe external safety & binding read-only. Whenever the base external dir itself is safe,
+    // still read config.json so inspectExternalPrepDrafts detects child EACCES (blocked > broken).
+    baseExtSafety = validateExternalDirSafety(extPaths.externalDir, gitInfo, env);
+    const extChildDirs = [...new Set([
+      extPaths.rootPrepDir,
+      extPaths.rootRuntimeDir,
+      extPaths.worktreesDir,
+      extPaths.worktreeDir,
+      extPaths.prepDir,
+      extPaths.runtimeDir,
+    ].filter(Boolean))];
+    extSafety = validateExternalDirSafety(
+      extPaths.externalDir,
+      gitInfo,
+      env,
+      extChildDirs,
+    );
+  }
+  const canInspectExtConfig = !hasBrokenGitRepo && !externalRootUnavailable && baseExtSafety.safe;
+  const extConfigInfo = hasBrokenGitRepo
+    ? { status: 'uninspected', path: extPaths.configPath, valid: false, value: null, errors: [gitInfo.gitError] }
+    : canInspectExtConfig
+      ? inspectExternalConfigFile(extPaths.externalDir, extPaths.configPath, externalSchema)
+      : {
+          status: extSafety.sandboxBlocked ? 'sandbox_blocked' : 'unsafe',
+          path: extPaths.configPath,
+          valid: false,
+          value: null,
+          errors: [extSafety.error],
+        };
 
   const extSandboxBlocked = Boolean(
-    extSafety.sandboxBlocked || extConfigInfo.status === 'sandbox_blocked' || gitInfo.probeSandboxBlocked,
+    hasBrokenGitRepo
+      ? gitInfo.gitBlocked || (externalDir !== undefined && extSafety.sandboxBlocked)
+      : extSafety.sandboxBlocked || extConfigInfo.status === 'sandbox_blocked' || gitInfo.probeSandboxBlocked,
   );
   const hasUnsafeExistingExternalBinding =
-    !externalRootUnavailable && !extSafety.safe && !extSandboxBlocked && hasExistingExternalArtifact(extPaths, extSafety);
+    !hasBrokenGitRepo && !externalRootUnavailable && !extSafety.safe && !extSandboxBlocked && hasExistingExternalArtifact(extPaths, extSafety);
   const hasMultipleExistingExternalBindings = Boolean(
-    gitInfo.remoteAmbiguous && Array.isArray(gitInfo.ambiguousBoundRepoIds) && gitInfo.ambiguousBoundRepoIds.length > 1,
+    !hasBrokenGitRepo &&
+      gitInfo.remoteAmbiguous &&
+      Array.isArray(gitInfo.ambiguousBoundRepoIds) &&
+      gitInfo.ambiguousBoundRepoIds.length > 1,
   );
   const hasExistingExternalBinding =
-    extConfigInfo.status === 'valid' ||
-    extConfigInfo.status === 'invalid_json' ||
-    extConfigInfo.status === 'schema_invalid' ||
-    (extSafety.safe && extConfigInfo.status === 'unsafe') ||
-    hasUnsafeExistingExternalBinding ||
-    hasMultipleExistingExternalBindings;
-  const externalRequestedOrFound = !inRepo && (explicitExternal || hasExistingExternalBinding || extSandboxBlocked);
+    !hasBrokenGitRepo &&
+    (extConfigInfo.status === 'valid' ||
+      extConfigInfo.status === 'invalid_json' ||
+      extConfigInfo.status === 'schema_invalid' ||
+      (extSafety.safe && extConfigInfo.status === 'unsafe') ||
+      hasUnsafeExistingExternalBinding ||
+      hasMultipleExistingExternalBindings);
+  const externalRequestedOrFound = !inRepo && (explicitExternal || hasExistingExternalBinding || (!hasBrokenGitRepo && extSandboxBlocked));
 
   // Always inspect in-repo setup surface first (built-in-first precedence)
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
@@ -2834,18 +3348,18 @@ export function inspectSetup(
   const builtInSignals = [];
   if (gitInfo.isGitRepo) {
     if (gitInfo.hasHead) {
-      if (isFileCommittedOnHead(gitInfo, '.ofidd/config.json')) builtInSignals.push('HEAD:.ofidd/config.json');
-      if (isFileCommittedOnHead(gitInfo, '.ofidd/.gitignore')) builtInSignals.push('HEAD:.ofidd/.gitignore');
-      const headEntrypoint = readFileOnHead(gitInfo, entrypoint);
+      if (isFileCommittedOnHead(gitInfo, '.ofidd/config.json', env)) builtInSignals.push('HEAD:.ofidd/config.json');
+      if (isFileCommittedOnHead(gitInfo, '.ofidd/.gitignore', env)) builtInSignals.push('HEAD:.ofidd/.gitignore');
+      const headEntrypoint = readFileOnHead(gitInfo, entrypoint, env);
       if (headEntrypoint !== null && /\bofidd\b/i.test(headEntrypoint)) builtInSignals.push(`HEAD:${entrypoint}`);
     } else {
-      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/config.json'])?.trim() === 'blob') {
+      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/config.json'], env)?.trim() === 'blob') {
         builtInSignals.push(':.ofidd/config.json');
       }
-      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/.gitignore'])?.trim() === 'blob') {
+      if (execGit(gitInfo.gitTop, ['cat-file', '-t', ':.ofidd/.gitignore'], env)?.trim() === 'blob') {
         builtInSignals.push(':.ofidd/.gitignore');
       }
-      const stagedEpBlob = execGit(gitInfo.gitTop, ['cat-file', 'blob', `:${entrypoint}`]);
+      const stagedEpBlob = execGit(gitInfo.gitTop, ['cat-file', 'blob', `:${entrypoint}`], env);
       if (stagedEpBlob !== null && /\bofidd\b/i.test(stagedEpBlob)) builtInSignals.push(`:${entrypoint}`);
     }
   }
@@ -2990,9 +3504,8 @@ export function inspectSetup(
 
   // External harness mode branch (only when --in-repo is not requested and no built-in in-repo setup exists)
   if (isExternalMode) {
-    const footprintLeaks = scanFootprintLeaks(realRoot, { templatesDir, entrypoint, gitInfo });
+    const footprintLeaks = scanFootprintLeaks(realRoot, { templatesDir, entrypoint, gitInfo, env });
     let { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo } = extOptionalFiles;
-
     const anyExtSandboxBlocked = Boolean(
       extSandboxBlocked ||
         extRulesFileInfo.status === 'sandbox_blocked' ||
@@ -3010,6 +3523,10 @@ export function inspectSetup(
     if (anyExtSandboxBlocked) {
       reasons.add('sandbox_read_blocked');
       state = 'blocked';
+    } else if (hasBrokenGitRepo) {
+      reasons.add('broken_git_repo');
+      if (globalRulesFileInfo.status === 'unsafe') reasons.add('unsafe_global_rules_file');
+      state = 'broken';
     } else if (hasMultipleExistingExternalBindings) {
       reasons.add('ambiguous_remote');
       state = 'broken';
@@ -3070,6 +3587,7 @@ export function inspectSetup(
       externalBindingDormant: false,
       dormantExternalDrafts: false,
       sandboxBlocked: anyExtSandboxBlocked,
+      gitError: gitInfo.gitError ?? null,
       footprintLeaks,
       state,
       intact,
@@ -3115,7 +3633,7 @@ export function inspectSetup(
 
   function inspectRepositoryFiles(reasons, { requireLocalIgnored = false } = {}) {
     const { rulesFile, rollbackCheckScript } = mainInfo.value ?? {};
-    const options = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive };
+    const options = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive, env };
     const rulesFileInfo = inspectOptionalFile(realRoot, rulesFile, DEFAULT_RULES_FILE, {
       ...options,
       forbiddenPaths: [...forbiddenPaths, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
@@ -3151,6 +3669,7 @@ export function inspectSetup(
     }
 
     const reasons = new Set();
+    if (hasBrokenGitRepo) reasons.add('broken_git_repo');
     if (localInfo.status === 'unsafe') reasons.add('unsafe_local_config');
     if (localInfo.status === 'invalid_json') reasons.add('invalid_local_json');
     if (localInfo.status === 'schema_invalid') reasons.add('schema_invalid_local_config');
@@ -3181,6 +3700,7 @@ export function inspectSetup(
         externalBindingDormant,
         dormantExternalDrafts,
         sandboxBlocked: false,
+        gitError: gitInfo.gitError ?? null,
         footprintLeaks: [],
         state: 'broken',
         intact: false,
@@ -3212,6 +3732,7 @@ export function inspectSetup(
       externalBindingDormant: false,
       dormantExternalDrafts: false,
       sandboxBlocked: false,
+      gitError: gitInfo.gitError ?? null,
       footprintLeaks: [],
       state: 'uninitialized',
       intact: false,
@@ -3239,6 +3760,7 @@ export function inspectSetup(
   }
 
   const reasons = new Set();
+  if (hasBrokenGitRepo) reasons.add('broken_git_repo');
   if (mainInfo.status === 'unsafe') reasons.add('unsafe_main_config');
   if (mainInfo.status === 'invalid_json') reasons.add('invalid_main_json');
   if (mainInfo.status === 'schema_invalid') reasons.add('schema_invalid_main_config');
@@ -3431,6 +3953,7 @@ export function inspectSetup(
     externalBindingDormant,
     dormantExternalDrafts,
     sandboxBlocked: false,
+    gitError: gitInfo.gitError ?? null,
     footprintLeaks: [],
     state,
     intact,
