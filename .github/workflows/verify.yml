@@ -2498,6 +2498,264 @@ jobs:
               assert.equal(cliInRepo.activeMode, "in-repo");
               assert.equal(cliInRepo.state, "uninitialized");
               assert.equal(cliInRepo.external.bindingPresent, true);
+
+              // 50. Optional local rules overlays (<ofidd-home>/rules.local.md and <state-root>/rules.local.md)
+              const overlayHome = path.join(persistentParent, "overlay-home");
+              const overlayFakeHome = path.join(persistentParent, "overlay-fake-home");
+              const overlayEnv = { OFIDD_HOME: overlayHome };
+              fs.mkdirSync(overlayHome, { recursive: true });
+              fs.mkdirSync(overlayFakeHome, { recursive: true });
+              const globalOverlayPath = path.join(fs.realpathSync(overlayHome), "rules.local.md");
+
+              // 50a. In-repo: absent overlays -> none, up-to-date
+              const s50 = seedIntact("s50-inrepo-overlays", "github");
+              gitRun(s50.dir, ["init", "-q", "-b", "main"]);
+              gitRun(s50.dir, ["add", "."]);
+              gitRun(s50.dir, ["commit", "-q", "-m", "init ofidd"]);
+              const r50None = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50None.state, "up-to-date");
+              assert.deepEqual(r50None.globalRulesFile, { path: null, source: "none", status: "none" });
+              assert.deepEqual(r50None.localRulesFile, { path: null, source: "none", status: "none" });
+              assert.equal(r50None.effective.globalRulesFile, null);
+              assert.equal(r50None.effective.localRulesFile, null);
+
+              // 50b. In-repo: valid global + valid untracked per-repo overlay (with default and custom rulesFile)
+              writeText(overlayHome, "rules.local.md", "# Global local rules\n");
+              writeText(s50.dir, ".ofidd/rules.local.md", "# Repo local rules\n");
+              const r50Both = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Both.state, "up-to-date");
+              assert.deepEqual(r50Both.globalRulesFile, { path: globalOverlayPath, source: "auto", status: "ok" });
+              assert.deepEqual(r50Both.localRulesFile, { path: ".ofidd/rules.local.md", source: "auto", status: "ok" });
+              assert.equal(r50Both.effective.globalRulesFile, globalOverlayPath);
+              assert.equal(r50Both.effective.localRulesFile, ".ofidd/rules.local.md");
+
+              // Custom rulesFile keeps localRulesFile fixed at .ofidd/rules.local.md
+              const s50Custom = seedIntact("s50-inrepo-custom-rules", "github", { extraConfig: { rulesFile: "docs/team-rules.md" } });
+              writeText(s50Custom.dir, "docs/team-rules.md", "# Team rules\n");
+              writeText(s50Custom.dir, ".ofidd/rules.local.md", "# Local overlay\n");
+              const r50Custom = inspectSetup(s50Custom.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Custom.state, "up-to-date");
+              assert.deepEqual(r50Custom.rulesFile, { path: "docs/team-rules.md", source: "config", status: "ok" });
+              assert.deepEqual(r50Custom.localRulesFile, { path: ".ofidd/rules.local.md", source: "auto", status: "ok" });
+              assert.deepEqual(r50Custom.globalRulesFile, { path: globalOverlayPath, source: "auto", status: "ok" });
+
+              // Uninitialized repo with valid overlays stays uninitialized while reporting both overlays
+              const s50Uninit = makeCase("s50-uninit-overlays");
+              writeText(s50Uninit, ".ofidd/rules.local.md", "# Uninit local overlay\n");
+              const r50Uninit = inspectSetup(s50Uninit, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Uninit.state, "uninitialized");
+              assert.deepEqual(r50Uninit.priorEvidence, []);
+              assert.deepEqual(r50Uninit.reasons, []);
+              assert.deepEqual(r50Uninit.globalRulesFile, { path: globalOverlayPath, source: "auto", status: "ok" });
+              assert.deepEqual(r50Uninit.localRulesFile, { path: ".ofidd/rules.local.md", source: "auto", status: "ok" });
+
+              // 50c. In-repo: tracked/staged (and staged-then-deleted) .ofidd/rules.local.md fails closed as tracked
+              gitRun(s50.dir, ["add", "-f", ".ofidd/rules.local.md"]);
+              const r50Staged = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Staged.state, "broken");
+              assert.ok(r50Staged.reasons.includes("unsafe_local_rules_file"));
+              assert.deepEqual(r50Staged.localRulesFile, { path: ".ofidd/rules.local.md", source: "auto", status: "unsafe", targetState: "tracked", symlinkPath: null });
+              assert.equal(r50Staged.effective.localRulesFile, null);
+              fs.unlinkSync(path.join(s50.dir, ".ofidd/rules.local.md"));
+              const r50StagedDeleted = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50StagedDeleted.state, "broken");
+              assert.ok(r50StagedDeleted.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50StagedDeleted.localRulesFile.targetState, "tracked");
+              gitRun(s50.dir, ["rm", "--cached", "-q", ".ofidd/rules.local.md"]);
+
+              // 50d. In-repo: symlink, directory, broken .git, entrypoint & rulesFile collisions on .ofidd/rules.local.md
+              fs.symlinkSync(secretFile, path.join(s50.dir, ".ofidd/rules.local.md"));
+              const r50Sym = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Sym.state, "broken");
+              assert.ok(r50Sym.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50Sym.localRulesFile.targetState, "symlink");
+              fs.unlinkSync(path.join(s50.dir, ".ofidd/rules.local.md"));
+              fs.mkdirSync(path.join(s50.dir, ".ofidd/rules.local.md"));
+              const r50Dir = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50Dir.state, "broken");
+              assert.ok(r50Dir.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50Dir.localRulesFile.targetState, "not_file");
+              fs.rmdirSync(path.join(s50.dir, ".ofidd/rules.local.md"));
+              const s50GitErr = seedIntact("s50-broken-git", "github");
+              writeText(s50GitErr.dir, ".git", "gitdir: /nonexistent-ofidd-local-gitdir\n");
+              writeText(s50GitErr.dir, ".ofidd/rules.local.md", "# Broken git\n");
+              const r50GitErr = inspectSetup(s50GitErr.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50GitErr.state, "broken");
+              assert.ok(r50GitErr.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50GitErr.localRulesFile.targetState, "git_error");
+              const r50EpCol = inspectSetup(s50.dir, { targetRef: "v0.1.0", entrypoint: ".ofidd/rules.local.md", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50EpCol.state, "broken");
+              assert.ok(r50EpCol.reasons.includes("unsafe_entrypoint"));
+              assert.ok(r50EpCol.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50EpCol.localRulesFile.targetState, "collision");
+              const s50RulesCol = seedIntact("s50-rules-col", "github", { extraConfig: { rulesFile: ".ofidd/rules.local.md" } });
+              const r50RulesCol = inspectSetup(s50RulesCol.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50RulesCol.state, "broken");
+              assert.ok(r50RulesCol.reasons.includes("unsafe_rules_file"));
+              assert.ok(r50RulesCol.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50RulesCol.localRulesFile.targetState, "collision");
+
+              // 50e. External mode: global + per-repo local overlay (primary + linked worktree), collision, symlink, mismatch, promotion
+              writeText(extRuleDir, "rules.local.md", "# External per-repo local rules\n");
+              try {
+                for (const targetRepo of [extRepo, wtB]) {
+                  const rExtOverlay = inspectSetup(targetRepo, { externalDir: extRuleDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                  assert.equal(rExtOverlay.activeMode, "external");
+                  assert.equal(rExtOverlay.state, "up-to-date");
+                  assert.deepEqual(rExtOverlay.globalRulesFile, { path: globalOverlayPath, source: "auto", status: "ok" });
+                  assert.deepEqual(rExtOverlay.localRulesFile, { path: "rules.local.md", source: "auto", status: "ok" });
+                  assert.deepEqual(rExtOverlay.external.localRulesFile, { path: "rules.local.md", source: "auto", status: "ok" });
+                  assert.equal(rExtOverlay.effective.globalRulesFile, globalOverlayPath);
+                  assert.equal(rExtOverlay.effective.localRulesFile, "rules.local.md");
+                  assert.deepEqual(rExtOverlay.footprintLeaks, []);
+                }
+                // External rulesFile collision with rules.local.md
+                writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api", rulesFile: "rules.local.md" }));
+                const rExtCol = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                assert.equal(rExtCol.state, "broken");
+                assert.ok(rExtCol.reasons.includes("unsafe_rules_file"));
+                assert.ok(rExtCol.reasons.includes("unsafe_local_rules_file"));
+                assert.equal(rExtCol.rulesFile.targetState, "collision");
+                assert.equal(rExtCol.localRulesFile.targetState, "collision");
+                writeText(extRuleDir, "config.json", JSON.stringify({ version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/api" }));
+              } finally {
+                fs.unlinkSync(path.join(extRuleDir, "rules.local.md"));
+              }
+              // External symlink localRulesFile -> broken
+              fs.symlinkSync(secretFile, path.join(extRuleDir, "rules.local.md"));
+              try {
+                const rExtLocalSym = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                assert.equal(rExtLocalSym.state, "broken");
+                assert.ok(rExtLocalSym.reasons.includes("unsafe_local_rules_file"));
+                assert.equal(rExtLocalSym.localRulesFile.targetState, "symlink");
+              } finally {
+                fs.unlinkSync(path.join(extRuleDir, "rules.local.md"));
+              }
+              // External repoId mismatch never exposes mismatched localRulesFile
+              writeText(extDirCustom, "rules.local.md", "# Wrong repo local overlay\n");
+              const rExtMismatchOverlay = inspectSetup(extRepo, { externalDir: extDirCustom, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(rExtMismatchOverlay.state, "broken");
+              assert.deepEqual(rExtMismatchOverlay.localRulesFile, { path: null, source: "none", status: "none" });
+              // External -> in-repo promotion surfaces external.localRulesFile while keeping in-repo localRulesFile none
+              writeText(promoExtInit.external.externalDir, "rules.local.md", "# Promo ext local rules\n");
+              writeText(ofiddHome, "rules.local.md", "# Global promo rules\n");
+              try {
+                const rPromoOverlay = inspectSetup(promoRepo, { inRepo: true, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+                assert.equal(rPromoOverlay.activeMode, "in-repo");
+                assert.equal(rPromoOverlay.state, "uninitialized");
+                assert.deepEqual(rPromoOverlay.external.localRulesFile, { path: "rules.local.md", source: "auto", status: "ok" });
+                assert.deepEqual(rPromoOverlay.localRulesFile, { path: null, source: "none", status: "none" });
+                assert.deepEqual(rPromoOverlay.globalRulesFile, { path: path.join(fs.realpathSync(ofiddHome), "rules.local.md"), source: "auto", status: "ok" });
+              } finally {
+                fs.unlinkSync(path.join(ofiddHome, "rules.local.md"));
+              }
+
+              // 50f. Global overlay safety: symlinked file, symlinked dir (with vs without rules.local.md), directory, repo containment
+              const symOverlayEmptyTarget = path.join(persistentParent, "sym-overlay-empty-target");
+              const symOverlayEmptyLink = path.join(persistentParent, "sym-overlay-empty-link");
+              fs.mkdirSync(symOverlayEmptyTarget, { recursive: true });
+              fs.symlinkSync(symOverlayEmptyTarget, symOverlayEmptyLink);
+              const rGlobalSymEmpty = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: symOverlayEmptyLink }, homeDir: overlayFakeHome });
+              assert.equal(rGlobalSymEmpty.state, "up-to-date");
+              assert.deepEqual(rGlobalSymEmpty.globalRulesFile, { path: null, source: "none", status: "none" });
+              writeText(symOverlayEmptyTarget, "rules.local.md", "# Behind symlink dir\n");
+              const rGlobalSymDirPresent = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: symOverlayEmptyLink }, homeDir: overlayFakeHome });
+              assert.equal(rGlobalSymDirPresent.state, "broken");
+              assert.ok(rGlobalSymDirPresent.reasons.includes("unsafe_global_rules_file"));
+              assert.equal(rGlobalSymDirPresent.globalRulesFile.targetState, "symlink");
+
+              const symGlobalFileHome = path.join(persistentParent, "sym-global-file-home");
+              fs.mkdirSync(symGlobalFileHome, { recursive: true });
+              fs.symlinkSync(secretFile, path.join(symGlobalFileHome, "rules.local.md"));
+              const rGlobalSymFile = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: symGlobalFileHome }, homeDir: overlayFakeHome });
+              assert.equal(rGlobalSymFile.state, "broken");
+              assert.ok(rGlobalSymFile.reasons.includes("unsafe_global_rules_file"));
+              assert.equal(rGlobalSymFile.globalRulesFile.targetState, "symlink");
+
+              const dirGlobalHome = path.join(persistentParent, "dir-global-home");
+              fs.mkdirSync(path.join(dirGlobalHome, "rules.local.md"), { recursive: true });
+              const rGlobalNotFile = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: dirGlobalHome }, homeDir: overlayFakeHome });
+              assert.equal(rGlobalNotFile.state, "broken");
+              assert.ok(rGlobalNotFile.reasons.includes("unsafe_global_rules_file"));
+              assert.equal(rGlobalNotFile.globalRulesFile.targetState, "not_file");
+
+              const insideRepoHome = path.join(s50.dir, ".tmp-ofidd-home");
+              writeText(insideRepoHome, "rules.local.md", "# Inside target repo\n");
+              try {
+                const rGlobalInside = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: insideRepoHome }, homeDir: overlayFakeHome });
+                assert.equal(rGlobalInside.state, "broken");
+                assert.ok(rGlobalInside.reasons.includes("unsafe_global_rules_file"));
+                assert.equal(rGlobalInside.globalRulesFile.targetState, "inside_target_or_git_repo");
+              } finally {
+                fs.rmSync(insideRepoHome, { recursive: true, force: true });
+              }
+              writeText(nonTmpParent, "rules.local.md", "# Enclosing target repo\n");
+              try {
+                const rGlobalEnclosing = inspectSetup(nonTmpRepo, { inRepo: true, targetRef: "v0.1.0", env: { OFIDD_HOME: nonTmpParent }, homeDir: overlayFakeHome });
+                assert.equal(rGlobalEnclosing.state, "broken");
+                assert.ok(rGlobalEnclosing.reasons.includes("unsafe_global_rules_file"));
+                assert.equal(rGlobalEnclosing.globalRulesFile.targetState, "contains_target_repo");
+              } finally {
+                fs.unlinkSync(path.join(nonTmpParent, "rules.local.md"));
+              }
+
+              // 50g. Non-blocking global sandbox denial vs. blocking active external local overlay denial (non-root POSIX)
+              if (typeof process.getuid === "function" && process.getuid() !== 0) {
+                const lockedGlobalHome = path.join(persistentParent, "locked-global-home");
+                writeText(lockedGlobalHome, "rules.local.md", "# Locked global overlay\n");
+                fs.chmodSync(lockedGlobalHome, 0o000);
+                try {
+                  const rInRepoBlockedGlobal = inspectSetup(s50.dir, { targetRef: "v0.1.0", env: { OFIDD_HOME: lockedGlobalHome }, homeDir: overlayFakeHome });
+                  assert.equal(rInRepoBlockedGlobal.state, "up-to-date");
+                  assert.equal(rInRepoBlockedGlobal.intact, true);
+                  assert.equal(rInRepoBlockedGlobal.sandboxBlocked, false);
+                  assert.equal(rInRepoBlockedGlobal.globalRulesFile.status, "sandbox_blocked");
+                  assert.equal(rInRepoBlockedGlobal.effective.globalRulesFile, null);
+
+                  const rExtBlockedGlobal = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0", env: { OFIDD_HOME: lockedGlobalHome }, homeDir: overlayFakeHome });
+                  assert.equal(rExtBlockedGlobal.activeMode, "external");
+                  assert.equal(rExtBlockedGlobal.state, "up-to-date");
+                  assert.equal(rExtBlockedGlobal.intact, true);
+                  assert.equal(rExtBlockedGlobal.sandboxBlocked, false);
+                  assert.equal(rExtBlockedGlobal.globalRulesFile.status, "sandbox_blocked");
+                  assert.equal(rExtBlockedGlobal.effective.globalRulesFile, null);
+                } finally {
+                  fs.chmodSync(lockedGlobalHome, 0o700);
+                }
+
+                // Active external workspace rules.local.md EACCES still fails closed as blocked
+                const lockedExtLocal = path.join(extRuleDir, "rules.local.md");
+                writeText(extRuleDir, "rules.local.md", "# Locked external local overlay\n");
+                fs.chmodSync(lockedExtLocal, 0o000);
+                try {
+                  const rExtLocalBlocked = inspectSetup(extRepo, { externalDir: extRuleDir, targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                  assert.equal(rExtLocalBlocked.activeMode, "external");
+                  assert.equal(rExtLocalBlocked.state, "blocked");
+                  assert.equal(rExtLocalBlocked.sandboxBlocked, true);
+                  assert.equal(rExtLocalBlocked.localRulesFile.status, "sandbox_blocked");
+                } finally {
+                  fs.chmodSync(lockedExtLocal, 0o600);
+                  fs.unlinkSync(lockedExtLocal);
+                }
+              }
+
+              // 50h. CLI end-to-end output includes globalRulesFile & localRulesFile
+              writeText(s50.dir, ".ofidd/rules.local.md", "# CLI local overlay\n");
+              try {
+                const cliOverlays = JSON.parse(execFileSync(
+                  "node",
+                  ["skills/ofidd/scripts/inspect-setup.mjs", "--repo", s50.dir, "--target-ref", "v0.1.0"],
+                  { encoding: "utf8", env: { ...process.env, OFIDD_HOME: overlayHome } },
+                ));
+                assert.equal(cliOverlays.state, "up-to-date");
+                assert.equal(cliOverlays.globalRulesFile.path, globalOverlayPath);
+                assert.equal(cliOverlays.globalRulesFile.status, "ok");
+                assert.deepEqual(cliOverlays.localRulesFile, { path: ".ofidd/rules.local.md", source: "auto", status: "ok" });
+                assert.equal(cliOverlays.effective.globalRulesFile, globalOverlayPath);
+                assert.equal(cliOverlays.effective.localRulesFile, ".ofidd/rules.local.md");
+              } finally {
+                fs.unlinkSync(path.join(s50.dir, ".ofidd/rules.local.md"));
+              }
             } finally {
               fs.rmSync(persistentParent, { recursive: true, force: true });
             }
