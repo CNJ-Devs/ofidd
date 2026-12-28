@@ -1972,7 +1972,7 @@ jobs:
               const customVol = path.join(persistentParent, "fake-tmpdir");
               fs.mkdirSync(customVol, { recursive: true });
               for (const envVar of ["TMPDIR", "TEMP", "TMP"]) {
-                assert.equal(inspectSetup(extRepo, { externalDir: path.join(customVol, "ext"), targetRef: "v0.1.0", env: { [envVar]: customVol } }).external.safety.reason, "volatile_temp_dir");
+                assert.equal(inspectSetup(extRepo, { externalDir: path.join(customVol, "ext"), targetRef: "v0.1.0", env: { [envVar]: customVol }, homeDir: fakeHome }).external.safety.reason, "volatile_temp_dir");
               }
               const symTarget = path.join(persistentParent, "real-ext");
               const symLink = path.join(persistentParent, "sym-ext");
@@ -2928,11 +2928,208 @@ jobs:
                 }
               }
 
+              // runRollbackCheck passes with valid global + local overlays
+              writeText(extRuleDir, "rules.local.md", "# Valid external local overlay\n");
+              try {
+                const rbValidOverlays = await runRollbackCheck(extRepo, {
+                  externalDir: extRuleDir, files: ["README.md"], env: overlayEnv, homeDir: overlayFakeHome,
+                });
+                assert.equal(rbValidOverlays.configured, true);
+                assert.equal(rbValidOverlays.required, false);
+              } finally {
+                fs.unlinkSync(path.join(extRuleDir, "rules.local.md"));
+              }
+
               // runRollbackCheck fails closed on unsafe_global_rules_file
               await assert.rejects(
                 () => runRollbackCheck(extRepo, { externalDir: extRuleDir, files: ["README.md"], env: { OFIDD_HOME: symGlobalFileHome }, homeDir: overlayFakeHome }),
                 /unsafe_global_rules_file/,
               );
+
+              // 50j. Round-2 hardening regressions: core.ignorecase=yes & GIT_LITERAL_PATHSPECS=1, symlinked OFIDD_HOME->externalDir, host case-sensitivity independence, deleted config+gitignore with retained pointer, promotion cross-layer collision vs dormant isolation, and single-read coincident root
+              // (1) core.ignorecase=yes (Git bool alias) + ambient GIT_LITERAL_PATHSPECS=1 still catch tracked .OFIDD/rules.local.md
+              gitRun(s50Case.dir, ["config", "core.ignorecase", "yes"]);
+              const prevLiteralPathspecs = process.env.GIT_LITERAL_PATHSPECS;
+              process.env.GIT_LITERAL_PATHSPECS = "1";
+              try {
+                const r50BoolAlias = inspectSetup(s50Case.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+                assert.equal(r50BoolAlias.state, "broken");
+                assert.ok(r50BoolAlias.reasons.includes("unsafe_local_rules_file"));
+                assert.equal(r50BoolAlias.localRulesFile.targetState, "tracked");
+              } finally {
+                if (prevLiteralPathspecs === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+                else process.env.GIT_LITERAL_PATHSPECS = prevLiteralPathspecs;
+              }
+
+              // (2) Symlinked OFIDD_HOME pointing to valid --external-dir does NOT bypass symlink check when rules.local.md exists
+              const symHomeToExt = path.join(persistentParent, "sym-home-to-coincident");
+              fs.symlinkSync(sharedExtRoot, symHomeToExt);
+              try {
+                const r50SymCoincident = inspectSetup(extRepo, {
+                  externalDir: sharedExtRoot, targetRef: "v0.1.0", env: { OFIDD_HOME: symHomeToExt }, homeDir: overlayFakeHome,
+                });
+                assert.equal(r50SymCoincident.activeMode, "external");
+                assert.equal(r50SymCoincident.state, "broken");
+                assert.ok(r50SymCoincident.reasons.includes("unsafe_global_rules_file"));
+                assert.equal(r50SymCoincident.globalRulesFile.targetState, "symlink");
+              } finally {
+                fs.unlinkSync(symHomeToExt);
+              }
+
+              // (3) Case-sensitive host FS (e.g., Linux): distinct case-only externalDir vs OFIDD_HOME are NOT conflated by target repo core.ignorecase=true
+              const caseHostLower = path.join(persistentParent, "case-host-ofidd");
+              const caseHostUpper = path.join(persistentParent, "case-host-OFIDD");
+              fs.mkdirSync(caseHostLower, { recursive: true });
+              fs.mkdirSync(caseHostUpper, { recursive: true });
+              const hostIsCaseSensitive = (() => {
+                try {
+                  const stL = fs.lstatSync(caseHostLower, { bigint: true });
+                  const stU = fs.lstatSync(caseHostUpper, { bigint: true });
+                  return stL.dev !== stU.dev || stL.ino !== stU.ino;
+                } catch {
+                  return false;
+                }
+              })();
+              if (hostIsCaseSensitive) {
+                const caseHostRepo = initGitRepo("s50-case-host-repo", "https://gitlab.com/team-a/shared/case-host.git");
+                gitRun(caseHostRepo, ["config", "core.ignorecase", "true"]);
+                writeText(caseHostLower, "config.json", JSON.stringify({
+                  version: 1, ref: "v0.1.0", repoId: "gitlab.com/team-a/shared/case-host",
+                }));
+                writeText(caseHostLower, "rules.local.md", "# Lower ext local overlay\n");
+                writeText(caseHostUpper, "rules.local.md", "# Upper global overlay\n");
+                const r50DistinctCase = inspectSetup(caseHostRepo, {
+                  externalDir: caseHostLower, targetRef: "v0.1.0", env: { OFIDD_HOME: caseHostUpper }, homeDir: overlayFakeHome,
+                });
+                assert.equal(r50DistinctCase.activeMode, "external");
+                assert.equal(r50DistinctCase.state, "up-to-date");
+                assert.equal(r50DistinctCase.globalRulesFile.status, "ok");
+                assert.equal(r50DistinctCase.globalRulesFile.path, path.join(fs.realpathSync(caseHostUpper), "rules.local.md"));
+                assert.equal(r50DistinctCase.localRulesFile.status, "ok");
+                assert.equal(r50DistinctCase.localRulesFile.path, "rules.local.md");
+              }
+
+              // (4) Deleted .ofidd/config.json + .ofidd/.gitignore with retained AGENTS.md pointer requires .ofidd/rules.local.md to be ignored (and runRollbackCheck fails closed)
+              const s50DelCfg = seedIntact("s50-deleted-cfg-unignored-local", "github");
+              gitRun(s50DelCfg.dir, ["init", "-q", "-b", "main"]);
+              gitRun(s50DelCfg.dir, ["add", "."]);
+              gitRun(s50DelCfg.dir, ["commit", "-q", "-m", "init"]);
+              fs.unlinkSync(path.join(s50DelCfg.dir, ".ofidd/config.json"));
+              fs.unlinkSync(path.join(s50DelCfg.dir, ".ofidd/.gitignore"));
+              writeText(s50DelCfg.dir, ".ofidd/rules.local.md", "# Unignored local with deleted config\n");
+              const r50DelCfg = inspectSetup(s50DelCfg.dir, { targetRef: "v0.1.0", env: overlayEnv, homeDir: overlayFakeHome });
+              assert.equal(r50DelCfg.state, "broken");
+              assert.ok(r50DelCfg.reasons.includes("missing_ofidd_config"));
+              assert.ok(r50DelCfg.reasons.includes("unsafe_local_rules_file"));
+              assert.equal(r50DelCfg.localRulesFile.targetState, "not_ignored");
+              await assert.rejects(
+                () => runRollbackCheck(s50DelCfg.dir, { files: ["README.md"], env: overlayEnv, homeDir: overlayFakeHome }),
+                /unsafe_local_rules_file/,
+              );
+
+              // (5) --in-repo promotion flags cross-layer collision on transferable external.rulesFile, while dormant binding stays isolated from active in-repo setup
+              const r50PromoCol = inspectSetup(extRepo, {
+                inRepo: true, externalDir: crossExtDir, targetRef: "v0.1.0", env: { OFIDD_HOME: crossGlobalHome }, homeDir: overlayFakeHome,
+              });
+              assert.equal(r50PromoCol.activeMode, "in-repo");
+              assert.equal(r50PromoCol.external.bindingPresent, true);
+              assert.equal(r50PromoCol.external.rulesFile.status, "unsafe");
+              assert.equal(r50PromoCol.external.rulesFile.targetState, "collision");
+              assert.equal(r50PromoCol.globalRulesFile.status, "ok");
+              const s50DormantCol = seedIntact("s50-dormant-col", "github");
+              gitRun(s50DormantCol.dir, ["init", "-q", "-b", "main"]);
+              gitRun(s50DormantCol.dir, ["remote", "add", "origin", "https://github.com/oss/dormant-col.git"]);
+              gitRun(s50DormantCol.dir, ["add", "."]);
+              gitRun(s50DormantCol.dir, ["commit", "-q", "-m", "init"]);
+              const dormantColExt = path.join(persistentParent, "dormant-col-ext");
+              const dormantColGlobal = path.join(dormantColExt, "personal");
+              writeText(dormantColExt, "config.json", JSON.stringify({
+                version: 1, ref: "v0.1.0", repoId: "github.com/oss/dormant-col", rulesFile: "personal/rules.local.md",
+              }));
+              writeText(dormantColGlobal, "rules.local.md", "# Dormant colliding global\n");
+              const r50DormantCol = inspectSetup(s50DormantCol.dir, {
+                externalDir: dormantColExt, targetRef: "v0.1.0", env: { OFIDD_HOME: dormantColGlobal }, homeDir: overlayFakeHome,
+              });
+              assert.equal(r50DormantCol.activeMode, "in-repo");
+              assert.equal(r50DormantCol.externalBindingDormant, true);
+              assert.equal(r50DormantCol.state, "up-to-date");
+              assert.equal(r50DormantCol.intact, true);
+              assert.equal(r50DormantCol.globalRulesFile.status, "ok");
+              assert.equal(r50DormantCol.external.rulesFile.targetState, "collision");
+
+              // (6) Coincident --external-dir === OFIDD_HOME reads rules.local.md at most once across active external (normal + unsafe child), --in-repo promotion, and dormant binding
+              const countOverlayReads = (targetFile, fn) => {
+                const targetReal = fs.realpathSync(targetFile);
+                let reads = 0;
+                const origOpenSync = fs.openSync;
+                const origReadFileSync = fs.readFileSync;
+                const matches = (p) => {
+                  if (typeof p !== "string") return false;
+                  try {
+                    return fs.realpathSync(p) === targetReal;
+                  } catch {
+                    return path.resolve(p) === targetReal;
+                  }
+                };
+                fs.openSync = function wrappedOpenSync(p, ...rest) {
+                  if (matches(p)) reads += 1;
+                  return origOpenSync.call(this, p, ...rest);
+                };
+                fs.readFileSync = function wrappedReadFileSync(p, ...rest) {
+                  if (matches(p)) reads += 1;
+                  return origReadFileSync.call(this, p, ...rest);
+                };
+                try {
+                  return { result: fn(), reads };
+                } finally {
+                  fs.openSync = origOpenSync;
+                  fs.readFileSync = origReadFileSync;
+                }
+              };
+              const sharedOverlayFile = path.join(sharedExtRoot, "rules.local.md");
+              // Active external normal
+              const readActive = countOverlayReads(sharedOverlayFile, () =>
+                inspectSetup(extRepo, { externalDir: sharedExtRoot, targetRef: "v0.1.0", env: { OFIDD_HOME: sharedExtRoot }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(readActive.result.state, "up-to-date");
+              assert.equal(readActive.reads, 1);
+              // Active external with unrelated unsafe child (prep symlink)
+              const prepSymPath = path.join(sharedExtRoot, "prep");
+              fs.symlinkSync(persistentParent, prepSymPath);
+              try {
+                const readUnsafeChild = countOverlayReads(sharedOverlayFile, () =>
+                  inspectSetup(extRepo, { externalDir: sharedExtRoot, targetRef: "v0.1.0", env: { OFIDD_HOME: sharedExtRoot }, homeDir: overlayFakeHome }),
+                );
+                assert.equal(readUnsafeChild.result.state, "broken");
+                assert.ok(readUnsafeChild.result.reasons.includes("unsafe_external_dir"));
+                assert.equal(readUnsafeChild.result.globalRulesFile.status, "none");
+                assert.equal(readUnsafeChild.reads, 1);
+              } finally {
+                fs.unlinkSync(prepSymPath);
+              }
+              // --in-repo promotion
+              const readPromo = countOverlayReads(sharedOverlayFile, () =>
+                inspectSetup(extRepo, { inRepo: true, externalDir: sharedExtRoot, targetRef: "v0.1.0", env: { OFIDD_HOME: sharedExtRoot }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(readPromo.result.activeMode, "in-repo");
+              assert.equal(readPromo.result.globalRulesFile.status, "ok");
+              assert.equal(readPromo.result.external.localRulesFile.status, "ok");
+              assert.equal(readPromo.reads, 1);
+              // Dormant external binding
+              const dormantSharedExt = path.join(persistentParent, "dormant-shared-ext");
+              writeText(dormantSharedExt, "config.json", JSON.stringify({
+                version: 1, ref: "v0.1.0", repoId: "github.com/oss/dormant-col",
+              }));
+              writeText(dormantSharedExt, "rules.local.md", "# Dormant coincident overlay\n");
+              const readDormant = countOverlayReads(path.join(dormantSharedExt, "rules.local.md"), () =>
+                inspectSetup(s50DormantCol.dir, { externalDir: dormantSharedExt, targetRef: "v0.1.0", env: { OFIDD_HOME: dormantSharedExt }, homeDir: overlayFakeHome }),
+              );
+              assert.equal(readDormant.result.activeMode, "in-repo");
+              assert.equal(readDormant.result.externalBindingDormant, true);
+              assert.equal(readDormant.result.state, "up-to-date");
+              assert.equal(readDormant.result.globalRulesFile.status, "ok");
+              assert.equal(readDormant.result.external.localRulesFile.status, "ok");
+              assert.equal(readDormant.reads, 1);
             } finally {
               fs.rmSync(persistentParent, { recursive: true, force: true });
             }
