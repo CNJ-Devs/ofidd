@@ -99,7 +99,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 ## Skills
 
-이 저장소를 설치(`npx skills add CNJ-Devs/ofidd`)하면 핵심 Skill 1개와 선택적·호스트 비의존 운영 Skills 3개가 제공되며, 동반 추천 `trust-gates` Skill과 함께 사용하면 결정론적 검증 루프가 완성됩니다:
+이 저장소를 설치(`npx skills add CNJ-Devs/ofidd`)하면 핵심 Skill 1개와 선택적·호스트 비의존 운영 Skills 3개가 제공되며, 동반 추천 `trust-gates` 및 `truth-lines` Skills와 함께 사용하면 결정론적 검증과 화이트박스 정렬·리뷰 루프가 완성됩니다:
 
 | Skill | 역할 |
 | :--- | :--- |
@@ -108,8 +108,9 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(선택)* | 작업 단위 diff, 최종 `HEAD` 검증 게이트 + `guard`, 미리보기 확인 기반 PR/MR 발행 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(선택)* | fail-closed 준비 점검, Squash 우선(제한된 대체 전략 포함), 안전한 병합 후 정리 |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(동반 추천)* | 결정론적 검증 게이트를 위한 권장 동반 Skill — 별도 저장소(`npx skills add CNJ-Devs/trust-gates`) |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(동반 추천)* | 구현 전 정렬, 논리 완결성 감사, 그린 이후 독립 화이트박스 리뷰를 위한 권장 동반 Skill — 별도 저장소(`npx skills add CNJ-Devs/truth-lines`) |
 
-*OFIDD는 어떤 검사 러너와도 단독으로 동작하며, `trust-gates`(`init` 시 설치 안내)와 결합할 때 완전한 엔드투엔드 검증 루프를 발휘합니다.*
+*OFIDD는 어떤 검사 러너나 리뷰 워크플로와도 단독으로 동작하며, `trust-gates`와 `truth-lines`(모두 `init` 시 권장되며 자유롭게 교체 가능)와 결합할 때 완전한 엔드투엔드 검증 및 화이트박스 리뷰 루프를 발휘합니다.*
 
 ## 아키텍처
 
