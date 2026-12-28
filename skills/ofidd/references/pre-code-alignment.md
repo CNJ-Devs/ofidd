@@ -16,7 +16,7 @@ The following three dimensions are a suggested way to organize pre-code alignmen
 ## Alignment Discipline
 
 - **Raw sources beat summaries**: Read primary source documents directly; never treat an AI summary as authoritative over its underlying source.
-- **Separate locked vs. open**: Explicitly distinguish locked product/architecture rules, implementation freedom, and deferred items (route deferred work to Issues via [Issue Governance](issue-governance.md)).
+- **Separate locked, open, and out-of-scope**: Explicitly distinguish locked product/architecture rules, implementation freedom, deferred items (route deferred work to Issues via [Issue Governance](issue-governance.md)), and explicit non-goals or trust/operating boundaries.
 - **Lock cases before execution**: When deriving an untracked case matrix before implementation (e.g., acceptance checklists or blind-evaluation cases), keep it in untracked alignment materials and lock each expected verdict and any passing threshold before the first run — never set or relax expectations after seeing the output. (Tracked automated tests and fixtures are source code owned by the repository's test suite or deterministic verification gates, not alignment drafts; see [Evidence Trail](evidence-trail.md#5-boundaries).)
 - **Consistency & authority boundary**: Minimize unnecessary overlap across materials and check for contradictions before coding. When materials conflict or a required product/architecture rule is missing, do not guess, pick a side, or invent rules — stop and escalate to the human owner.
 
