@@ -99,7 +99,7 @@ Sin comandos especiales — pídeselo a tu agente en lenguaje natural:
 
 ## Skills
 
-Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill principal y tres skills operativos opcionales e independientes de la plataforma; combinarlo con el skill complementario `trust-gates` completa el ciclo de verificación determinista:
+Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill principal y tres skills operativos opcionales e independientes de la plataforma; combinarlo con los skills complementarios `trust-gates` y `truth-lines` completa el ciclo de verificación determinista y alineación/revisión de caja blanca:
 
 | Skill | Función |
 | :--- | :--- |
@@ -108,8 +108,9 @@ Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(opcional)* | Diffs acotados a la tarea, gates de verificación + `guard` en `HEAD` final y publicación PR/MR confirmada |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(opcional)* | Comprobación fail-closed, Squash por defecto con alternativas acotadas y limpieza segura tras el merge |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(complemento)* | Skill complementario recomendado para gates de verificación determinista — repositorio separado (`npx skills add CNJ-Devs/trust-gates`) |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(complemento)* | Skill complementario recomendado para alineación pre-código, auditorías de cierre lógico y revisión independiente de caja blanca tras el verde — repositorio separado (`npx skills add CNJ-Devs/truth-lines`) |
 
-*OFIDD funciona de forma independiente con cualquier ejecutor de checks y se combina con `trust-gates` (recomendado durante `init`) para ofrecer su ciclo completo de verificación de extremo a extremo.*
+*OFIDD funciona de forma independiente con cualquier ejecutor de checks o flujo de revisión, y se combina con `trust-gates` y `truth-lines` (ambos recomendados durante `init` y libremente reemplazables) para ofrecer su ciclo completo de verificación y revisión de caja blanca de extremo a extremo.*
 
 ## Arquitectura
 
