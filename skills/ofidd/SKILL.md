@@ -23,8 +23,8 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 1. [Three-Tier Information Funnel](references/three-tier-funnel.md) — Three-tier admission filter, Single-Owner rules, doc headers, and exemptions.
 2. [Live Code Anchors](references/code-anchors.md) — Verifiable `@review-note` assertions and `TODO(#id)` / `FIXME(#id)` Issue closed loops.
 3. [Issue Governance](references/issue-governance.md) — Present-truth repo boundary, `Type × Status` taxonomy, and two-layer evidence.
-4. [Evidence Trail](references/evidence-trail.md) — Two-track verification gates (deterministic checks and zero-context blind evaluation), commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
-5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, authority escalation, and post-landing retirement.
+4. [Evidence Trail](references/evidence-trail.md) — Two-track verification gates (deterministic checks and zero-context blind evaluation), independent white-box review discipline, commit-locked source anchors, objective PR proof, rollback and recovery evidence, and default-branch Git commit messages.
+5. [Pre-Code Alignment](references/pre-code-alignment.md) — Untracked pre-code alignment materials, logic closure, authority escalation, and post-landing retirement.
 6. [Inspection Criteria](references/inspection-criteria.md) — Evaluation integrity, context-first reading, shared inspection criteria, and caller-neutral finding classification.
 
 ## Engineering Harness & Deployment Modes
