@@ -418,6 +418,22 @@ export function isIgnoredByGitignore(rules, relPath, { isDir = false, caseInsens
   return matchPathRules(rules, normalized, isDir, caseInsensitive);
 }
 
+function buildCleanGitPathspecEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (
+      upper === 'GIT_LITERAL_PATHSPECS' ||
+      upper === 'GIT_GLOB_PATHSPECS' ||
+      upper === 'GIT_NOGLOB_PATHSPECS' ||
+      upper === 'GIT_ICASE_PATHSPECS'
+    ) {
+      delete env[key];
+    }
+  }
+  return env;
+}
+
 function detectCaseInsensitive(realRoot) {
   if (CASE_FOLD) return true;
   try {
@@ -425,7 +441,7 @@ function detectCaseInsensitive(realRoot) {
   } catch {
     return false;
   }
-  const res = spawnSync('git', ['-C', realRoot, 'config', '--local', '--get', 'core.ignorecase'], {
+  const res = spawnSync('git', ['-C', realRoot, 'config', '--local', '--type=bool', '--get', 'core.ignorecase'], {
     encoding: 'utf8',
   });
   return res.status === 0 && res.stdout.trim().toLowerCase() === 'true';
@@ -497,12 +513,23 @@ function isSameOrInside(candidate, baseDir) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
 }
 
-function sameCanonicalPath(pathA, pathB, caseInsensitive = CASE_FOLD) {
+function sameCanonicalPath(pathA, pathB) {
   if (!pathA || !pathB) return false;
   try {
     const a = resolveCanonicalPath(pathA);
     const b = resolveCanonicalPath(pathB);
-    return caseInsensitive || CASE_FOLD ? a.toLowerCase() === b.toLowerCase() : a === b;
+    if (CASE_FOLD) return a.toLowerCase() === b.toLowerCase();
+    if (a === b) return true;
+    if (a.toLowerCase() === b.toLowerCase()) {
+      try {
+        const stA = fs.lstatSync(a, { bigint: true });
+        const stB = fs.lstatSync(b, { bigint: true });
+        return stA.dev === stB.dev && stA.ino === stB.ino && stA.ino !== 0n;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -1686,6 +1713,7 @@ function checkGitIgnoreStatus(realRoot, relPath) {
   if (gitState === 'unsafe') return 'error';
   const res = spawnSync('git', ['-C', realRoot, 'check-ignore', '-q', '--no-index', '--', `./${relPath}`], {
     stdio: 'ignore',
+    env: buildCleanGitPathspecEnv(),
   });
   if (!res.error && res.status === 0) return 'ignored';
   if (!res.error && res.status === 1) return 'not_ignored';
@@ -1700,6 +1728,7 @@ function checkGitTrackedStatus(realRoot, relPath, caseInsensitive = false) {
   const res = spawnSync('git', ['-C', realRoot, 'ls-files', '-z', '--cached', '--', pathspec], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    env: buildCleanGitPathspecEnv(),
   });
   if (res.error || res.status !== 0) return 'error';
   return res.stdout.split('\0').some(Boolean) ? 'tracked' : 'untracked';
@@ -1789,9 +1818,8 @@ function inspectInRepoLocalRulesFile(
   return { path: relPath, source: 'auto', status: 'ok' };
 }
 
-function inspectGlobalRulesFile(externalRoot, gitInfo) {
+function inspectGlobalRulesFile(externalRoot, gitInfo, dirCheck = checkDirComponentsSafety(externalRoot)) {
   const candidatePath = path.join(externalRoot, DEFAULT_EXTERNAL_LOCAL_RULES_FILE);
-  const dirCheck = checkDirComponentsSafety(externalRoot);
   if (dirCheck.sandboxBlocked) {
     return {
       path: candidatePath,
@@ -2522,7 +2550,67 @@ function resolveEffectiveExternalConfig(
   };
 }
 
-function inspectExternalOptionalFiles(extDir, extConfigInfo, repoId, caseInsensitive) {
+function projectExternalLocalFromGlobal(globalInfo, extDir, extConfigInfo, repoId, caseInsensitive) {
+  const none = { path: null, source: 'none', status: 'none' };
+  const isMismatched = extConfigInfo.status === 'valid' && extConfigInfo.value.repoId !== repoId;
+  if (isMismatched) return none;
+  const { rulesFile, rollbackCheckScript } = extConfigInfo.status === 'valid' ? extConfigInfo.value : {};
+  const forbiddenPaths = [
+    'config.json',
+    DEFAULT_EXTERNAL_RULES_FILE,
+    rulesFile,
+    DEFAULT_EXTERNAL_ROLLBACK_CHECK,
+    rollbackCheckScript,
+  ].filter(Boolean);
+  const forbiddenKeys = new Set(forbiddenPaths.map(p => normalizeCollisionKey(p, caseInsensitive)));
+  if (forbiddenKeys.has(normalizeCollisionKey(DEFAULT_EXTERNAL_LOCAL_RULES_FILE, caseInsensitive))) {
+    return {
+      path: DEFAULT_EXTERNAL_LOCAL_RULES_FILE,
+      source: 'auto',
+      status: 'unsafe',
+      targetState: 'collision',
+      symlinkPath: null,
+    };
+  }
+  if (!globalInfo || globalInfo.status === 'none') return none;
+  if (globalInfo.status === 'ok') {
+    return { path: DEFAULT_EXTERNAL_LOCAL_RULES_FILE, source: 'auto', status: 'ok' };
+  }
+  if (globalInfo.status === 'sandbox_blocked') {
+    return {
+      path: DEFAULT_EXTERNAL_LOCAL_RULES_FILE,
+      source: 'auto',
+      status: 'sandbox_blocked',
+      targetState: 'sandbox_blocked',
+      symlinkPath: null,
+    };
+  }
+  let relSymlink = null;
+  if (globalInfo.symlinkPath && extDir) {
+    try {
+      relSymlink =
+        path.relative(resolveCanonicalPath(extDir), globalInfo.symlinkPath).replace(/\\/g, '/') ||
+        DEFAULT_EXTERNAL_LOCAL_RULES_FILE;
+    } catch {
+      relSymlink = DEFAULT_EXTERNAL_LOCAL_RULES_FILE;
+    }
+  }
+  return {
+    path: DEFAULT_EXTERNAL_LOCAL_RULES_FILE,
+    source: 'auto',
+    status: 'unsafe',
+    targetState: globalInfo.targetState ?? 'unreadable',
+    symlinkPath: relSymlink,
+  };
+}
+
+function inspectExternalOptionalFiles(
+  extDir,
+  extConfigInfo,
+  repoId,
+  caseInsensitive,
+  { preinspectedLocalRulesFile } = {},
+) {
   const none = { path: null, source: 'none', status: 'none' };
   const isMismatched = extConfigInfo.status === 'valid' && extConfigInfo.value.repoId !== repoId;
   if (isMismatched) {
@@ -2533,10 +2621,13 @@ function inspectExternalOptionalFiles(extDir, extConfigInfo, repoId, caseInsensi
     caseInsensitive,
     forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_LOCAL_RULES_FILE, DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
   });
-  const extLocalRulesFileInfo = inspectOptionalExternalFile(extDir, undefined, DEFAULT_EXTERNAL_LOCAL_RULES_FILE, {
-    caseInsensitive,
-    forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile, DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
-  });
+  const extLocalRulesFileInfo =
+    preinspectedLocalRulesFile !== undefined
+      ? preinspectedLocalRulesFile
+      : inspectOptionalExternalFile(extDir, undefined, DEFAULT_EXTERNAL_LOCAL_RULES_FILE, {
+          caseInsensitive,
+          forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile, DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
+        });
   const extRollbackCheckScriptInfo = inspectOptionalExternalFile(extDir, rollbackCheckScript, DEFAULT_EXTERNAL_ROLLBACK_CHECK, {
     caseInsensitive,
     forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile, DEFAULT_EXTERNAL_LOCAL_RULES_FILE].filter(Boolean),
@@ -2724,13 +2815,76 @@ export function inspectSetup(
   const prepDraftsState = matchingExternalBinding ? inspectExternalPrepDrafts(extPaths) : 'none';
   const hasExternalPrepDrafts =
     prepDraftsState === 'present' ? true : prepDraftsState === 'empty' || prepDraftsState === 'none' ? false : null;
+  const isExternalMode = !inRepo && !hasBuiltInSetup && externalRequestedOrFound;
+  const globalDirCheck = globalRootInfo ? checkDirComponentsSafety(globalRootInfo.externalRoot) : null;
+  const externalDirCoincidesWithGlobalRoot = Boolean(
+    globalRootInfo &&
+      baseExtSafety.safe &&
+      globalDirCheck?.safe &&
+      sameCanonicalPath(extPaths.externalDir, globalRootInfo.externalRoot),
+  );
+  const shouldInspectExtOptionalFiles =
+    canInspectExtConfig && !hasMultipleExistingExternalBindings && (isExternalMode || matchingExternalBinding);
   const noneFile = { path: null, source: 'none', status: 'none' };
-  const extOptionalFiles =
-    canInspectExtConfig &&
-      !hasMultipleExistingExternalBindings &&
-      ((!hasBuiltInSetup && externalRequestedOrFound) || matchingExternalBinding)
+
+  let globalRulesFileInfo;
+  let extOptionalFiles;
+  if (isExternalMode) {
+    extOptionalFiles = shouldInspectExtOptionalFiles
       ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, caseInsensitive)
       : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile };
+    const extLocalOwnsCoincident = Boolean(
+      externalDirCoincidesWithGlobalRoot &&
+        shouldInspectExtOptionalFiles &&
+        !(extConfigInfo.status === 'valid' && extConfigInfo.value.repoId !== gitInfo.repoId),
+    );
+    globalRulesFileInfo = extLocalOwnsCoincident
+      ? { path: null, source: 'none', status: 'none' }
+      : globalRootError
+        ? { path: null, source: 'auto', status: 'unsafe', targetState: 'invalid_external_root', symlinkPath: null }
+        : inspectGlobalRulesFile(globalRootInfo.externalRoot, gitInfo, globalDirCheck);
+  } else {
+    globalRulesFileInfo = globalRootError
+      ? { path: null, source: 'auto', status: 'unsafe', targetState: 'invalid_external_root', symlinkPath: null }
+      : inspectGlobalRulesFile(globalRootInfo.externalRoot, gitInfo, globalDirCheck);
+    const preinspectedLocalRulesFile = externalDirCoincidesWithGlobalRoot
+      ? projectExternalLocalFromGlobal(globalRulesFileInfo, extPaths.externalDir, extConfigInfo, gitInfo.repoId, caseInsensitive)
+      : undefined;
+    extOptionalFiles = shouldInspectExtOptionalFiles
+      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, caseInsensitive, {
+          preinspectedLocalRulesFile,
+        })
+      : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile };
+    if (globalRulesFileInfo.status === 'ok' && baseExtSafety.safe) {
+      if (
+        extOptionalFiles.extRulesFileInfo.status === 'ok' &&
+        sameCanonicalPath(globalRulesFileInfo.path, path.join(extPaths.externalDir, extOptionalFiles.extRulesFileInfo.path))
+      ) {
+        extOptionalFiles.extRulesFileInfo = {
+          path: extOptionalFiles.extRulesFileInfo.path,
+          source: extOptionalFiles.extRulesFileInfo.source,
+          status: 'unsafe',
+          targetState: 'collision',
+          symlinkPath: null,
+        };
+      }
+      if (
+        extOptionalFiles.extRollbackCheckScriptInfo.status === 'ok' &&
+        sameCanonicalPath(
+          globalRulesFileInfo.path,
+          path.join(extPaths.externalDir, extOptionalFiles.extRollbackCheckScriptInfo.path),
+        )
+      ) {
+        extOptionalFiles.extRollbackCheckScriptInfo = {
+          path: extOptionalFiles.extRollbackCheckScriptInfo.path,
+          source: extOptionalFiles.extRollbackCheckScriptInfo.source,
+          status: 'unsafe',
+          targetState: 'collision',
+          symlinkPath: null,
+        };
+      }
+    }
+  }
 
   const publicExternalMeta = {
     source: extPaths.source,
@@ -2765,29 +2919,21 @@ export function inspectSetup(
   };
 
   // External harness mode branch (only when --in-repo is not requested and no built-in in-repo setup exists)
-  if (!inRepo && !hasBuiltInSetup && externalRequestedOrFound) {
+  if (isExternalMode) {
     const footprintLeaks = scanFootprintLeaks(realRoot, { templatesDir, entrypoint, gitInfo });
     let { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo } = extOptionalFiles;
-    const externalDirCoincidesWithGlobalRoot = Boolean(
-      globalRootInfo && extSafety.safe && sameCanonicalPath(extPaths.externalDir, globalRootInfo.externalRoot, caseInsensitive),
-    );
-    let globalRulesFileInfo = externalDirCoincidesWithGlobalRoot
-      ? { path: null, source: 'none', status: 'none' }
-      : globalRootError
-        ? { path: null, source: 'auto', status: 'unsafe', targetState: 'invalid_external_root', symlinkPath: null }
-        : inspectGlobalRulesFile(globalRootInfo.externalRoot, gitInfo);
 
-    if (globalRulesFileInfo.status === 'ok' && extSafety.safe) {
+    if (globalRulesFileInfo.status === 'ok' && baseExtSafety.safe) {
       if (
         extRulesFileInfo.status === 'ok' &&
-        sameCanonicalPath(globalRulesFileInfo.path, path.join(extPaths.externalDir, extRulesFileInfo.path), caseInsensitive)
+        sameCanonicalPath(globalRulesFileInfo.path, path.join(extPaths.externalDir, extRulesFileInfo.path))
       ) {
         globalRulesFileInfo = { path: globalRulesFileInfo.path, source: 'auto', status: 'unsafe', targetState: 'collision', symlinkPath: null };
         extRulesFileInfo = { path: extRulesFileInfo.path, source: extRulesFileInfo.source, status: 'unsafe', targetState: 'collision', symlinkPath: null };
       }
       if (
         extRollbackCheckScriptInfo.status === 'ok' &&
-        sameCanonicalPath(globalRulesFileInfo.path, path.join(extPaths.externalDir, extRollbackCheckScriptInfo.path), caseInsensitive)
+        sameCanonicalPath(globalRulesFileInfo.path, path.join(extPaths.externalDir, extRollbackCheckScriptInfo.path))
       ) {
         globalRulesFileInfo = { path: globalRulesFileInfo.path, source: 'auto', status: 'unsafe', targetState: 'collision', symlinkPath: null };
         extRollbackCheckScriptInfo = { path: extRollbackCheckScriptInfo.path, source: extRollbackCheckScriptInfo.source, status: 'unsafe', targetState: 'collision', symlinkPath: null };
@@ -2902,9 +3048,6 @@ export function inspectSetup(
   }
 
   // Built-in in-repo mode (default, and always wins when built-in setup exists or --in-repo is specified)
-  const globalRulesFileInfo = globalRootError
-    ? { path: null, source: 'auto', status: 'unsafe', targetState: 'invalid_external_root', symlinkPath: null }
-    : inspectGlobalRulesFile(globalRootInfo.externalRoot, gitInfo);
   const externalBindingDormant = Boolean(hasBuiltInSetup && matchingExternalBinding);
   const dormantExternalDrafts = externalBindingDormant ? hasExternalPrepDrafts : false;
 
@@ -2942,17 +3085,6 @@ export function inspectSetup(
   }
 
   if (mainInfo.status === 'missing') {
-    const reasons = new Set();
-    if (localInfo.status === 'unsafe') reasons.add('unsafe_local_config');
-    if (localInfo.status === 'invalid_json') reasons.add('invalid_local_json');
-    if (localInfo.status === 'schema_invalid') reasons.add('schema_invalid_local_config');
-    if (entrypointInfo.status === 'unsafe') reasons.add('unsafe_entrypoint');
-    if (ofiddGitignoreInfo.status === 'unsafe') reasons.add('unsafe_ofidd_gitignore');
-    if (rootGitignoreInfo.status === 'unsafe') reasons.add('unsafe_root_gitignore');
-    const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons, {
-      requireLocalIgnored: false,
-    });
-
     const priorEvidence = detectPriorEvidence(
       realRoot,
       localInfo,
@@ -2963,6 +3095,17 @@ export function inspectSetup(
     for (const sig of builtInSignals) {
       if (!priorEvidence.includes(sig)) priorEvidence.push(sig);
     }
+
+    const reasons = new Set();
+    if (localInfo.status === 'unsafe') reasons.add('unsafe_local_config');
+    if (localInfo.status === 'invalid_json') reasons.add('invalid_local_json');
+    if (localInfo.status === 'schema_invalid') reasons.add('schema_invalid_local_config');
+    if (entrypointInfo.status === 'unsafe') reasons.add('unsafe_entrypoint');
+    if (ofiddGitignoreInfo.status === 'unsafe') reasons.add('unsafe_ofidd_gitignore');
+    if (rootGitignoreInfo.status === 'unsafe') reasons.add('unsafe_root_gitignore');
+    const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons, {
+      requireLocalIgnored: priorEvidence.length > 0,
+    });
 
     if (priorEvidence.length > 0) {
       reasons.add('missing_ofidd_config');
