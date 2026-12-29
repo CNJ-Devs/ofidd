@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CNJ-Devs/trust-gates/63782576ab60543d79f973da657bf03270129ac4/skills/trust-gates/assets/templates/trust-gates.schema.json",
+  "version": 2,
+  "ref": "63782576ab60543d79f973da657bf03270129ac4",
+  "receiptPath": ".trust-gates/runtime/receipt.json",
+  "gates": [
+    {
+      "id": "L0:templates",
+      "command": "bash scripts/verify-templates.sh",
+      "budgetMs": 5000
+    },
+    {
+      "id": "L0:yaml-and-skills",
+      "command": "ruby scripts/verify-yaml-and-skills.rb",
+      "budgetMs": 5000
+    },
+    {
+      "id": "L0:svg-and-markdown",
+      "command": "python3 scripts/verify-svg-and-markdown.py",
+      "budgetMs": 5000
+    },
+    {
+      "id": "L1:schemas-and-scripts",
+      "command": "bash scripts/verify-schemas-and-scripts.sh",
+      "budgetMs": 60000
+    }
+  ]
+}

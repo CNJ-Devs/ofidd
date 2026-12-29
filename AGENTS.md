@@ -17,4 +17,6 @@ This repository is the canonical home of **Invariant-Driven Development (IDD)** 
 
 ## Verification Checks
 
-Before opening or updating a PR—and after any subsequent edits before merge—run all checks defined in [`.github/workflows/verify.yml`](.github/workflows/verify.yml) (the single source of truth for all automated repository checks) on the latest `HEAD`.
+Before opening or updating a PR—and after any subsequent edits before merge—run deterministic verification on the latest `HEAD` via the zero-copy `trust-gates` runner pinned in [`.trust-gates/config.json`](.trust-gates/config.json) (see [`.github/workflows/verify.yml`](.github/workflows/verify.yml) for CI parity):
+
+- Local installed skill: `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo .` (or `npx --yes --package=github:CNJ-Devs/trust-gates#<ref> -- trust-gates-run --repo .` using the pinned `ref` from `.trust-gates/config.json`).
