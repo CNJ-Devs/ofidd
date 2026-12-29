@@ -15,6 +15,7 @@ import {
   validateAgainstSchema,
 } from "../skills/ofidd/scripts/inspect-setup.mjs";
 import { runRollbackCheck } from "../skills/ofidd/scripts/run-rollback-check.mjs";
+import { runHygieneChecks } from "../skills/ofidd/scripts/check-hygiene.mjs";
 import { writeTemplates } from "../skills/ofidd/scripts/render-templates.mjs";
 
 assert.ok(process.env.TMP_AJV, "TMP_AJV must be set (run via bash scripts/verify-schemas-and-scripts.sh)");
@@ -280,6 +281,29 @@ for (const tracker of [trackerBase, null]) {
   assertSchemaParity(validateLocal, localSchema, { tracker }, false, "local tracker override");
 }
 
+const noAutonomy = { issue: "none", pr: "none", merge: "none" };
+assert.deepEqual(mainSchema.properties.autonomy, externalSchema.properties.autonomy);
+for (const [stage, level] of Object.entries(noAutonomy)) {
+  assert.equal(mainSchema.properties.autonomy.properties[stage].default, level);
+}
+for (const [validate, schema, base] of [
+  [validateMain, mainSchema, liveConfig],
+  [validateLocal, localSchema, {}],
+  [validateExternal, externalSchema, validExternalBase],
+]) {
+  const check = (autonomy, expected) => assertSchemaParity(
+    validate, schema, { ...base, autonomy }, expected, `${schema.title} autonomy ${JSON.stringify(autonomy)}`,
+  );
+  check({}, true);
+  check(null, schema === localSchema);
+  for (const invalid of ["low", false, 1, [], { publish: "medium" }]) check(invalid, false);
+  for (const stage of Object.keys(noAutonomy)) {
+    for (const level of ["none", "low", "medium"]) check({ [stage]: level }, true);
+    check({ [stage]: null }, schema === localSchema);
+    for (const invalid of ["high", "", true, 1, [], {}]) check({ [stage]: invalid }, false);
+  }
+}
+
 const validatePolicy = ajv.compile(policySchema);
 const dimension = { id: "public-api", question: "Does the public API change?", criteria: "Inspect exports.", tier: "high" };
 const floor = { id: "interfaces", paths: ["src/**/api?.*", "*.idl"], tier: "medium" };
@@ -413,6 +437,7 @@ try {
   assert.deepEqual(r03.rulesFile, { path: null, source: "none", status: "none" });
   assert.equal(r03.effective.rulesFile, null);
   assert.equal(r03.effective.tracker, null);
+  assert.deepEqual(r03.effective.autonomy, noAutonomy);
   assert.deepEqual(r03.rollbackCheckScript, r01.rollbackCheckScript);
   assert.equal(r03.effective.rollbackCheckScript, null);
   const s03BenignRoot = seedIntact("s03-github-benign-root", "github", { rootGitignore: ".DS_Store\nnode_modules/\n" });
@@ -444,6 +469,48 @@ try {
   assert.equal(invalidTracker.state, "broken");
   assert.ok(invalidTracker.reasons.includes("schema_invalid_main_config"));
   assert.equal(invalidTracker.effective, null);
+
+  {
+    const tracked = { issue: "medium", pr: "none", merge: "low" };
+    const { dir, cfg } = seedIntact("autonomy", "github", { extraConfig: { autonomy: tracked } });
+    const inspect = () => inspectSetup(dir, { targetRef: cfg.ref });
+    assert.deepEqual(inspect().effective.autonomy, tracked);
+    for (const [autonomy, expected] of [
+      [{}, tracked],
+      [{ issue: "low", pr: "medium" }, { issue: "low", pr: "medium", merge: "low" }],
+      [{ issue: null, pr: "low" }, { issue: "none", pr: "low", merge: "low" }],
+      [{ merge: "none" }, { ...tracked, merge: "none" }],
+      [null, noAutonomy],
+    ]) {
+      writeText(dir, ".ofidd/config.local.json", JSON.stringify({ autonomy }));
+      const report = inspect();
+      assert.equal(report.state, "up-to-date");
+      assert.deepEqual(report.effective.autonomy, expected);
+      assert.deepEqual(report.config.main.value.autonomy, tracked);
+      assert.deepEqual(report.config.local.value.autonomy, autonomy);
+    }
+
+    for (const [raw, reason] of [
+      ["{", "invalid_local_json"],
+      [JSON.stringify({ autonomy: { merge: "high" } }), "schema_invalid_local_config"],
+    ]) {
+      writeText(dir, ".ofidd/config.local.json", raw);
+      const report = inspect();
+      assert.equal(report.state, "broken");
+      assert.ok(report.reasons.includes(reason));
+      assert.deepEqual(report.effective.autonomy, noAutonomy);
+    }
+    fs.unlinkSync(path.join(dir, ".ofidd/config.local.json"));
+    fs.symlinkSync("config.json", path.join(dir, ".ofidd/config.local.json"));
+    const unsafe = inspect();
+    assert.ok(unsafe.reasons.includes("unsafe_local_config"));
+    assert.deepEqual(unsafe.effective.autonomy, noAutonomy);
+    fs.unlinkSync(path.join(dir, ".ofidd/config.local.json"));
+    fs.unlinkSync(path.join(dir, "AGENTS.md"));
+    const broken = inspect();
+    assert.ok(broken.reasons.includes("missing_entrypoint"));
+    assert.deepEqual(broken.effective.autonomy, noAutonomy);
+  }
 
   // 5. Customization + null opt-out + RFC 7396 local override/clear
   const s05 = seedIntact("s05-custom-local", "github", {
@@ -1701,6 +1768,160 @@ try {
       return dir;
     };
 
+    for (const [repo, setup] of [["autonomy-git", "autonomy-git"], ["autonomy-parent", "autonomy-parent/app"]]) {
+      const autonomy = { issue: "medium", pr: "low", merge: "none" };
+      const { dir, cfg } = seedIntact(setup, "github", { extraConfig: { autonomy } });
+      const local = ".ofidd/config.local.json";
+      const raw = JSON.stringify({ autonomy: { merge: "medium" } });
+      const inspect = () => inspectSetup(dir, { targetRef: cfg.ref });
+      const assertUnsafeLocal = targetState => {
+        const report = inspect();
+        assert.equal(report.state, "broken");
+        assert.equal(report.intact, false);
+        assert.ok(report.reasons.includes("unsafe_local_config"));
+        assert.equal(report.config.local.targetState, targetState);
+        assert.equal(report.config.local.valid, false);
+        assert.deepEqual(report.effective.autonomy, noAutonomy);
+      };
+      gitRun(makeCase(repo), ["init", "-q", "-b", "main"]);
+      writeText(dir, local, raw);
+      assert.deepEqual(inspect().effective.autonomy, { ...autonomy, merge: "medium" });
+      writeText(dir, ".ofidd/.gitignore", CANONICAL_OFIDD_GITIGNORE + "!config.local.json\n");
+      assertUnsafeLocal("not_ignored");
+      writeText(dir, ".ofidd/.gitignore", CANONICAL_OFIDD_GITIGNORE);
+      gitRun(dir, ["add", "-f", local]);
+      assertUnsafeLocal("tracked");
+      fs.unlinkSync(path.join(dir, local));
+      assertUnsafeLocal("tracked");
+      writeText(dir, local, raw);
+      gitRun(dir, ["commit", "-q", "-m", "Track local config"]);
+      assertUnsafeLocal("tracked");
+      gitRun(dir, ["rm", "--cached", "-q", local]);
+      assertUnsafeLocal("tracked");
+    }
+
+    {
+      const dir = initGitRepo("autonomy-base");
+      const config = ".ofidd/config.json";
+      const local = ".ofidd/config.local.json";
+      const stale = { issue: "none", pr: "medium", merge: "medium" };
+      const { cfg } = seedIntact("autonomy-base", "github", { extraConfig: { autonomy: stale } });
+      const inspect = baseRef => inspectSetup(dir, { baseRef, targetRef: cfg.ref });
+      const cli = ref => JSON.parse(execFileSync(process.execPath, [
+        "skills/ofidd/scripts/inspect-setup.mjs", "--repo", dir, "--base", ref,
+      ], { encoding: "utf8" }));
+      const assertClosed = report => {
+        assert.equal(report.autonomySource, "trusted_base");
+        assert.equal(report.autonomyBaseVerified, false);
+        assert.deepEqual(report.effective.autonomy, noAutonomy);
+      };
+      gitRun(dir, ["add", "."]);
+      gitRun(dir, ["commit", "-qm", "Allow merges"]);
+      gitRun(dir, ["branch", "stale"]);
+      writeText(dir, config, JSON.stringify({ ...cfg, autonomy: { issue: "low", merge: "none" } }));
+      gitRun(dir, ["commit", "-qam", "Revoke merges"]);
+      gitRun(dir, ["checkout", "-qb", "invalid"]);
+      writeText(dir, config, "{");
+      gitRun(dir, ["commit", "-qam", "Corrupt JSON"]);
+      writeText(dir, config, JSON.stringify({ ...cfg, autonomy: { merge: "high" } }));
+      gitRun(dir, ["commit", "-qam", "Invalid schema"]);
+      gitRun(dir, ["checkout", "-q", "stale"]);
+
+      const base = inspect("main");
+      assert.deepEqual(base.effective.autonomy, { ...noAutonomy, issue: "low" });
+      assert.equal(base.autonomySource, "trusted_base");
+      assert.equal(base.autonomyBaseVerified, true);
+      assert.deepEqual(base.config.main.value.autonomy, stale);
+      const preview = inspect();
+      assert.equal(preview.autonomySource, "worktree");
+      assert.equal(preview.autonomyBaseVerified, false);
+      assert.deepEqual(preview.effective.autonomy, stale);
+      const fromCli = cli("main");
+      assert.equal(fromCli.autonomyBaseVerified, true);
+      assert.deepEqual(fromCli.effective.autonomy, base.effective.autonomy);
+      const tip = gitRun(dir, ["rev-parse", "main"]).trim();
+      const pinned = inspectSetup(dir, { baseRef: tip, env: { GIT_DIR: "/invalid", GIT_WORK_TREE: "/invalid" } });
+      assert.deepEqual(pinned.effective.autonomy, base.effective.autonomy);
+
+      writeText(dir, local, JSON.stringify({ autonomy: { issue: null, pr: "low", merge: "medium" } }));
+      assert.deepEqual(inspect("main").effective.autonomy, { issue: "none", pr: "low", merge: "medium" });
+      assertClosed(cli("unknown-base"));
+      for (const ref of ["", "stale^", "invalid^", "invalid"]) assertClosed(inspect(ref));
+      writeText(dir, local, "{");
+      assertClosed(inspect("main"));
+      fs.unlinkSync(path.join(dir, local));
+      fs.unlinkSync(path.join(dir, "AGENTS.md"));
+      assertClosed(inspect("main"));
+      fs.unlinkSync(path.join(dir, config));
+      assertClosed(inspect("main"));
+    }
+
+    for (const [key, file, previous, tightened] of [
+      ["changeTieringPolicyFile", ".ofidd/change-tiering-policy.json", JSON.stringify(policy),
+        JSON.stringify({ ...policy, protectedPaths: [{ ...floor, tier: "high" }] })],
+      ["rollbackCheckScript", defaultCheck, "export default () => ({ required: false, reasons: [] });\n",
+        "export default () => ({ required: true, reasons: ['Migration'] });\n"],
+    ]) {
+      const { dir, cfg } = seedIntact(`autonomy-${key}`, "github", { extraConfig: { autonomy: { pr: "low" } } });
+      const inspect = ref => JSON.parse(execFileSync(process.execPath, [
+        "skills/ofidd/scripts/inspect-setup.mjs", "--repo", dir, "--base", ref,
+      ], { encoding: "utf8" }));
+      const assertClosed = ref => {
+        const report = inspect(ref);
+        assert.equal(report.intact, true);
+        assert.equal(report.autonomyBaseVerified, false, `${key} at ${ref}`);
+        assert.deepEqual(report.effective.autonomy, noAutonomy);
+      };
+      gitRun(dir, ["init", "-q", "-b", "main"]);
+      gitRun(dir, ["add", "."]);
+      gitRun(dir, ["commit", "-qm", "Before governance input"]);
+      writeText(dir, file, previous);
+      gitRun(dir, ["add", file]);
+      gitRun(dir, ["commit", "-qm", "Add governance input"]);
+      gitRun(dir, ["branch", "stale"]);
+      writeText(dir, file, tightened);
+      gitRun(dir, ["commit", "-qam", "Tighten on target"]);
+      gitRun(dir, ["checkout", "-q", "stale"]);
+      writeText(dir, ".ofidd/config.local.json", JSON.stringify({ autonomy: { merge: "medium" } }));
+      assertClosed("main");
+      assertClosed("stale^");
+      fs.unlinkSync(path.join(dir, file));
+      assertClosed("main");
+
+      writeText(dir, file, tightened);
+      const reconciled = inspect("main");
+      assert.equal(reconciled.autonomyBaseVerified, true);
+      assert.deepEqual(reconciled.effective.autonomy, { issue: "none", pr: "low", merge: "medium" });
+      const moved = `checks/${path.basename(file)}`;
+      writeText(dir, moved, tightened);
+      gitRun(dir, ["add", moved]);
+      writeText(dir, ".ofidd/config.json", JSON.stringify({ ...cfg, [key]: moved }));
+      assertClosed("main");
+    }
+
+    {
+      const dir = makeCase("autonomy-staged-only");
+      const local = ".ofidd/config.local.json";
+      gitRun(dir, ["init", "-q", "-b", "main"]);
+      writeText(dir, local, JSON.stringify({ autonomy: { merge: "medium" } }));
+      gitRun(dir, ["add", "-f", local]);
+      fs.unlinkSync(path.join(dir, local));
+      const assertTracked = () => {
+        const report = inspectSetup(dir);
+        assert.equal(report.state, "broken");
+        assert.ok(report.reasons.includes("unsafe_local_config"));
+        assert.equal(report.config.local.targetState, "tracked");
+      };
+      assertTracked();
+      const scan = checks => runHygieneChecks({ repo: dir, checks });
+      await assert.rejects(scan("git-tracking-boundary"), /unsafe_local_config/);
+      gitRun(dir, ["commit", "-qm", "Track local override alone"]);
+      gitRun(dir, ["rm", "--cached", "-q", local]);
+      assertTracked();
+      assert.equal((await scan("git-tracking-boundary")).exitCode, 0);
+      await assert.rejects(scan("doc-links"), /unsafe_local_config/);
+    }
+
     // 37. normalizeRepoId & deriveRepoKey
     const ghId = normalizeRepoId("git@github.com:CNJ-Devs/OFIDD.git");
     assert.equal(ghId, "github.com/cnj-devs/ofidd");
@@ -1776,6 +1997,18 @@ try {
     assert.deepEqual(extAuto.effective.skills, { companion: "declined" });
     assert.equal(extAuto.effective.rulesFile, null);
     assert.equal(extAuto.effective.tracker, null);
+    assert.deepEqual(extAuto.effective.autonomy, noAutonomy);
+    {
+      const externalDir = path.join(persistentParent, "autonomy-binding");
+      const autonomy = { issue: "low", merge: "medium" };
+      writeText(externalDir, "config.json", JSON.stringify({ ...validExternalBase, repoId: extAuto.external.repoId, autonomy }));
+      const report = inspectSetup(extRepo, { externalDir, targetRef: validExternalBase.ref, env: extEnv, homeDir: fakeHome });
+      assert.equal(report.state, "up-to-date");
+      assert.deepEqual(report.effective.autonomy, { ...noAutonomy, ...autonomy });
+      const withBase = inspectSetup(extRepo, { externalDir, baseRef: "unknown-base", env: extEnv, homeDir: fakeHome });
+      assert.deepEqual(withBase.effective.autonomy, report.effective.autonomy);
+      assert.deepEqual(report.config.external.value.autonomy, autonomy);
+    }
     const trackerDir = path.join(persistentParent, "tracker-binding");
     const inspectTracker = tracker => {
       writeText(trackerDir, "config.json", JSON.stringify({ ...validExternalBase, repoId: extAuto.external.repoId, tracker }));

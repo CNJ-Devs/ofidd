@@ -104,8 +104,8 @@ Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt ei
 | Skill | Aufgabe |
 | :--- | :--- |
 | **[`ofidd`](../skills/ofidd/SKILL.md)** *(Kern)* | Kanonische IDD-Prinzipien, Playbooks (`init`, `upgrade`, `repair`, `write`, `guard`, `audit`) und Vorlagen |
-| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und bestätigte Issue-Änderungen |
-| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `guard` auf dem finalen `HEAD` und bestätigte PR/MR-Veröffentlichung |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und Autorisierung von Issue-Änderungen |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `guard` auf dem finalen `HEAD` und Autorisierung der PR/MR-Veröffentlichung |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed-Bereitschaftsprüfung, Squash als Standard mit begrenzten Alternativen und sicheres Cleanup nach dem Merge |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Standard-Begleiter)* | Austauschbarer Standard-Begleit-Skill für deterministische Verifikations-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
 | **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(Standard-Begleiter)* | Austauschbarer Standard-Begleit-Skill für Pre-Code-Abstimmung, Logik-Vollständigkeits-Audits und unabhängiges White-Box-Review nach grünem Gate — separates Repository (`npx skills add CNJ-Devs/truth-lines`) |

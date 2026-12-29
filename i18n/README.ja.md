@@ -104,8 +104,8 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | Skill | 役割 |
 | :--- | :--- |
 | **[`ofidd`](../skills/ofidd/SKILL.md)** *（コア）* | IDD の正規原則、Playbooks（`init`、`upgrade`、`repair`、`write`、`guard`、`audit`）、テンプレート |
-| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、プレビュー確認付き変更 |
-| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `guard`、プレビュー確認付き PR/MR 公開 |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、Issue 変更の権限確認 |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `guard`、PR/MR 公開の権限確認 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（任意）* | fail-closed の準備確認、Squash 優先（制限付きフォールバックあり）、安全なマージ後クリーンアップ |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（既定コンパニオン）* | 決定論的検証ゲート用の既定・差し替え可能コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
 | **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *（既定コンパニオン）* | 実装前アラインメント・論理閉包監査・グリーン後の独立ホワイトボックスレビュー用既定・差し替え可能コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/truth-lines`） |
