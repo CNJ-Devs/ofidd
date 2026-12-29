@@ -122,3 +122,10 @@ A repository (or an external binding) may maintain one deterministic check for [
   - *External*: `rollbackCheckScript` is `<external-dir>`-relative, must be readable and safe, and must not collide with `config.json`, `prep/`, `runtime/`, `worktrees/`, or the configured or default rules file; fail closed as `blocked` on sandbox read denial, or `broken` per §5 on any violation (including missing declared, unsafe, or unreadable targets).
 
 During initial setup, when no rollback check is already present or being migrated and rollback-sensitive surfaces are detected (unless explicitly excluded by the owner), copy and adapt [`rollback-check.mjs`](../assets/templates/rollback-check.mjs) to an unused path (default `<state-root>/scripts/rollback-check.mjs`, or another unused path declared via `rollbackCheckScript`); otherwise omit it by default (owners may always add or adapt it on demand). The starter is never rendered, installed blindly on every repository, or included in `templates` digests.
+
+In unrelated changes, require explicit owner authorization to add, modify, weaken, replace, or remove a rollback check. When a change introduces a rollback-sensitive surface that no active check covers, propose coverage according to the active mode:
+
+- **In-repo**: Propose a separate repository Issue for the owner to add or extend the tracked check. Apply the [Pre-Issue Admission Gates](../references/issue-governance.md#pre-issue-admission-gates) to the coverage gap, checking for duplicates and verifying that the default branch lacks coverage even if the new files exist only in the active diff. Use only [default-branch source anchors](../references/evidence-trail.md#4-commit-locked-source-anchors).
+- **External**: Propose adding or extending the external binding's out-of-repo check directly to the owner. Never propose or file a target-repository Issue for this check (§2).
+
+In both modes, the current change still requires [semantic review and any applicable recovery evidence](../references/evidence-trail.md#rollback-and-recovery).
