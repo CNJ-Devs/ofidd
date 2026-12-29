@@ -12,8 +12,9 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
    - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** for full-scope inspections from [Inspection Criteria](../references/inspection-criteria.md#prerequisite-context-first-reading): inspect small repositories in one lightweight pass; on large multi-domain repositories, run read-only bounded domain batches anchored by shared cross-cutting roots followed by the cross-domain synthesis pass.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
-   - For a configured external `tracker`, perform live reads and approved cleanup writes per [`write`](write.md) step 3.
-   - Evaluate the inventory against the shared checks, finding classifications (**Rule Violation** vs. **Advisory Observation**), and fail-closed check failures in [Inspection Criteria](../references/inspection-criteria.md) (applying [External Mode Adaptations](../harness/external-mode.md) on non-OFIDD repositories in external mode), and assign each item an action:
+   - After step 1 validates governance rules, run [`check-hygiene.mjs`](../scripts/check-hygiene.mjs) with `--repo . --scope repo` for all registered checks. Pass `--entrypoint <path>` for a non-default entrypoint, `--offline` when offline, and the active setup mode flags (including `--external` with any `--external-dir <dir>` and `--remote <name>` overrides in external mode).
+   - For step 3, record exit `2`, status `error`, or malformed output as `high`. Prioritize each `block` finding as `high` or `medium` by impact. Verify `UNVERIFIED (offline)` anchors live when possible per [Live Code Anchors](../references/code-anchors.md), following [`write`](write.md) step 3 for external tracker reads and approved cleanup writes. Assign remaining `warn` and `unverified` findings `low` priority.
+   - Complete the semantic review of the full inventory against [Inspection Criteria](../references/inspection-criteria.md) (applying [External Mode Adaptations](../harness/external-mode.md) on non-OFIDD repositories in external mode), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
      - `DEDUP` — Duplicated rules, agent entrypoints, or parallel Tier-3 specs, runbooks, or checklists; consolidate into the single canonical owner (or extract only the shared core while keeping genuine local deltas) and replace extras with links (or a one-line pointer or symlink for host-required aliases).
@@ -39,5 +40,5 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
    - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
 
 4. **Post-Cleanup Verification**
-   - After applying approved cleanups, re-check the shared checks from [Inspection Criteria](../references/inspection-criteria.md) (including cross-domain relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
+   - After applying approved cleanups, rerun `check-hygiene.mjs` as in step 2, repeat the semantic checks from [Inspection Criteria](../references/inspection-criteria.md) (including cross-domain relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).
    - Once cleanup checks pass and changes are ready to publish, offer the optional `ofidd-pr` skill (if installed) as the next step — never push or open a PR unprompted.
