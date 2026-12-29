@@ -23,7 +23,7 @@ jobs:
           node-version: 20
 
       - name: Run Trust Gates baseline
-        run: npx --yes --package=https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/63782576ab60543d79f973da657bf03270129ac4 -- trust-gates-run --repo .
+        run: npx --yes --package=https://github.com/CNJ-Devs/trust-gates/archive/fbd28200a42ac6331007d18ffc3a03dab3b7dd99.tar.gz -- trust-gates-run --repo .
 
       - name: Check PR rollback declaration
         if: github.event_name == 'pull_request'

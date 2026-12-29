@@ -1,7 +1,7 @@
 {
-  "$schema": "https://raw.githubusercontent.com/CNJ-Devs/trust-gates/63782576ab60543d79f973da657bf03270129ac4/skills/trust-gates/assets/templates/trust-gates.schema.json",
+  "$schema": "https://raw.githubusercontent.com/CNJ-Devs/trust-gates/fbd28200a42ac6331007d18ffc3a03dab3b7dd99/skills/trust-gates/assets/templates/trust-gates.schema.json",
   "version": 2,
-  "ref": "63782576ab60543d79f973da657bf03270129ac4",
+  "ref": "fbd28200a42ac6331007d18ffc3a03dab3b7dd99",
   "receiptPath": ".trust-gates/runtime/receipt.json",
   "gates": [
     {

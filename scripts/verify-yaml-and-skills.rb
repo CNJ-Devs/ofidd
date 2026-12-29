@@ -301,16 +301,17 @@ wf_commands = verify_wf["jobs"].values.flat_map do |job|
   steps.map { |s| s.is_a?(Hash) && s["run"].is_a?(String) ? s["run"] : nil }.compact.flat_map { |cmd| split_shell_commands(cmd) }
 end
 
-expected_codeload_url = "https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/#{tg_ref}"
+expected_archive_url = "https://github.com/CNJ-Devs/trust-gates/archive/#{tg_ref}.tar.gz"
+archive_url_re = %r{\A(?i:https://github\.com/CNJ-Devs/trust-gates/)archive/([^\s'"`;|&()]+)\.tar\.gz\z}
 wf_tg_tokens = wf_commands.flatten.select { |tok| tok.match?(/CNJ-Devs\/trust-gates/i) }
 assert(!wf_tg_tokens.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
 wf_tg_tokens.each do |tok|
   url = tok.sub(/\A(?:-p|--package)=/, "")
-  pin = url[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
+  pin = url[archive_url_re, 1]
   label = (pin.nil? || pin.empty?) ? "<unpinned-or-unsupported:#{tok}>" : pin
   assert(
     !pin.nil? && pin == tg_ref,
-    ".github/workflows/verify.yml trust-gates ref (#{label}) != #{tg_cfg_path} ref (#{tg_ref}); use #{expected_codeload_url}"
+    ".github/workflows/verify.yml trust-gates ref (#{label}) != #{tg_cfg_path} ref (#{tg_ref}); use #{expected_archive_url}"
   )
 end
 
@@ -349,13 +350,13 @@ has_pinned_runner = wf_commands.any? do |tokens|
   next false if rejected_opt || exec_cmd != "trust-gates-run"
 
   pkg_values.any? do |val|
-    pin = val[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
+    pin = val[archive_url_re, 1]
     !pin.nil? && pin == tg_ref
   end
 end
 assert(
   has_pinned_runner,
-  ".github/workflows/verify.yml must run `npx ... --package=#{expected_codeload_url} -- trust-gates-run ...` in a single executable command"
+  ".github/workflows/verify.yml must run `npx ... --package=#{expected_archive_url} -- trust-gates-run ...` in a single executable command"
 )
 
 puts "yaml_files=#{ymls.length} json_templates=#{json_templates.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skills=#{skill_files.length} desc_lens=#{desc_lens.join(",")} trust_gates=#{tg["gates"].length}"
