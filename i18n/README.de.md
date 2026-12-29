@@ -99,7 +99,7 @@ Keine Befehle nötig — sprich deinen Agenten einfach in natürlicher Sprache a
 
 ## Skills
 
-Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt einen Kern-Skill und drei optionale, plattformunabhängige Betriebs-Skills bereit; die Kombination mit den Begleit-Skills `trust-gates` und `truth-lines` vervollständigt den deterministischen Verifikations- und White-Box-Abstimmungs-/Review-Kreislauf:
+Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt einen Kern-Skill und drei optionale, plattformunabhängige Betriebs-Skills bereit; die Kombination mit den Standard-Begleit-Skills `trust-gates` und `truth-lines` vervollständigt den deterministischen Verifikations- und White-Box-Abstimmungs-/Review-Kreislauf:
 
 | Skill | Aufgabe |
 | :--- | :--- |
@@ -107,10 +107,10 @@ Die Installation dieses Repositories (`npx skills add CNJ-Devs/ofidd`) stellt ei
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(optional)* | Vorprüfungen für Issues, orthogonale Labels, zweischichtige Evidenz, Anker-Checks und bestätigte Issue-Änderungen |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(optional)* | Aufgabenspezifische Diffs, Verifikations-Gates + `guard` auf dem finalen `HEAD` und bestätigte PR/MR-Veröffentlichung |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed-Bereitschaftsprüfung, Squash als Standard mit begrenzten Alternativen und sicheres Cleanup nach dem Merge |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Begleiter)* | Empfohlener Begleit-Skill für deterministische Verifikations-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
-| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(Begleiter)* | Empfohlener Begleit-Skill für Pre-Code-Abstimmung, Logik-Vollständigkeits-Audits und unabhängiges White-Box-Review nach grünem Gate — separates Repository (`npx skills add CNJ-Devs/truth-lines`) |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(Standard-Begleiter)* | Austauschbarer Standard-Begleit-Skill für deterministische Verifikations-Gates — separates Repository (`npx skills add CNJ-Devs/trust-gates`) |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(Standard-Begleiter)* | Austauschbarer Standard-Begleit-Skill für Pre-Code-Abstimmung, Logik-Vollständigkeits-Audits und unabhängiges White-Box-Review nach grünem Gate — separates Repository (`npx skills add CNJ-Devs/truth-lines`) |
 
-*OFIDD funktioniert eigenständig mit jedem Check-Runner oder Review-Workflow und spielt mit `trust-gates` und `truth-lines` (beide während `init` empfohlen und frei austauschbar) zusammen, um seinen vollständigen Ende-zu-Ende-Verifikations- und White-Box-Review-Kreislauf auszuschöpfen.*
+*OFIDD funktioniert eigenständig mit jedem Check-Runner oder Review-Workflow; `trust-gates` und `truth-lines` werden während `init` standardmäßig aktiviert (und bleiben jederzeit frei austauschbar oder abwählbar), um den vollständigen Ende-zu-Ende-Verifikations- und White-Box-Review-Kreislauf bereitzustellen.*
 
 ## Architektur
 

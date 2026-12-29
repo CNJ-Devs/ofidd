@@ -99,7 +99,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 ## Skills 套件
 
-安装本仓库（`npx skills add CNJ-Devs/ofidd`）即提供 1 个核心 Skill 与 3 个可选、宿主无关的操作型 Skills；搭配配套推荐的 `trust-gates` 与 `truth-lines` Skills 可补齐确定性验证与白盒对齐/审查闭环：
+安装本仓库（`npx skills add CNJ-Devs/ofidd`）即提供 1 个核心 Skill 与 3 个可选、宿主无关的操作型 Skills；搭配默认伴生的 `trust-gates` 与 `truth-lines` Skills 可补齐确定性验证与白盒对齐/审查闭环：
 
 | Skill | 职责 |
 | :--- | :--- |
@@ -107,10 +107,10 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（可选）* | 建单前准入、正交标签、双层证据、锚点核验与预览确认后的 Issue 变更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（可选）* | 任务级 diff、最终 `HEAD` 验证门禁 + `guard`，以及预览确认后的 PR/MR 发布 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（可选）* | fail-closed 就绪检查、默认 Squash（含受限回退策略）与安全的合并后清理 |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（配套推荐）* | 推荐的确定性验证门禁配套 Skill——独立仓库（`npx skills add CNJ-Devs/trust-gates`） |
-| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *（配套推荐）* | 推荐的编码前对齐、逻辑闭环审计与绿灯后独立白盒审查配套 Skill——独立仓库（`npx skills add CNJ-Devs/truth-lines`） |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（默认伴生）* | 默认可替换的确定性验证门禁伴生 Skill——独立仓库（`npx skills add CNJ-Devs/trust-gates`） |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *（默认伴生）* | 默认可替换的编码前对齐、逻辑闭环审计与绿灯后独立白盒审查伴生 Skill——独立仓库（`npx skills add CNJ-Devs/truth-lines`） |
 
-*OFIDD 可单独搭配任意检查运行器或审查流程使用；与 `trust-gates` 和 `truth-lines` 配合（两者均在 `init` 时主动推荐，且支持自由替换）可发挥完整的端到端验证与白盒审查闭环能力。*
+*OFIDD 可单独搭配任意检查运行器或审查流程使用；`trust-gates` 和 `truth-lines` 会在 `init` 时默认启用（仍可随时自由替换或退出），以提供完整的端到端验证与白盒审查闭环。*
 
 ## 架构
 

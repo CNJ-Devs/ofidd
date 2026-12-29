@@ -97,7 +97,7 @@ No commands needed — just ask your agent in plain language:
 
 ## Skills
 
-Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core skill and three optional, host-agnostic operational skills; pairing with the companion `trust-gates` and `truth-lines` skills completes the deterministic verification and white-box alignment/review loop:
+Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core skill and three optional, host-agnostic operational skills; pairing with the default companion `trust-gates` and `truth-lines` skills completes the deterministic verification and white-box alignment/review loop:
 
 | Skill | Role |
 | :--- | :--- |
@@ -105,10 +105,10 @@ Installing this repository (`npx skills add CNJ-Devs/ofidd`) provides one core s
 | **[`ofidd-issue`](skills/ofidd-issue/SKILL.md)** *(optional)* | Pre-issue admission, orthogonal labels, two-layer evidence, anchor checks, and preview-confirmed Issue mutations |
 | **[`ofidd-pr`](skills/ofidd-pr/SKILL.md)** *(optional)* | Task-scoped diffs, final-`HEAD` verification gates + `guard`, and preview-confirmed PR/MR publication |
 | **[`ofidd-merge`](skills/ofidd-merge/SKILL.md)** *(optional)* | Fail-closed readiness checks, Squash-first merging with bounded fallbacks, and safe post-merge cleanup |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(companion)* | Recommended companion skill for deterministic verification gating — separate repo (`npx skills add CNJ-Devs/trust-gates`) |
-| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(companion)* | Recommended companion skill for pre-code alignment, logic closure audits, and post-green independent white-box review — separate repo (`npx skills add CNJ-Devs/truth-lines`) |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(default companion)* | Default swappable companion skill for deterministic verification gating — separate repo (`npx skills add CNJ-Devs/trust-gates`) |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(default companion)* | Default swappable companion skill for pre-code alignment, logic closure audits, and post-green independent white-box review — separate repo (`npx skills add CNJ-Devs/truth-lines`) |
 
-*OFIDD works standalone with any check runner or review workflow, and pairs with `trust-gates` and `truth-lines` (both recommended during `init`, and freely replaceable) to deliver its full end-to-end verification and white-box review loop.*
+*OFIDD works standalone with any check runner or review workflow; `trust-gates` and `truth-lines` are enabled by default during `init` (and remain freely replaceable or opt-outable) to deliver the full end-to-end verification and white-box review loop.*
 
 ## Architecture
 
