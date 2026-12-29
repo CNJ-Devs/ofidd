@@ -2,7 +2,6 @@
 # frozen_string_literal: true
 
 require "json"
-require "shellwords"
 require "uri"
 require "yaml"
 
@@ -138,7 +137,7 @@ if tg.key?("$schema")
       parsed_schema_uri.query.nil? && parsed_schema_uri.fragment.nil?,
       "#{tg_cfg_path}: $schema must use canonical https raw.githubusercontent.com URL without custom port/query/fragment (#{schema_uri.inspect})"
     )
-    schema_ref = parsed_schema_uri.path[%r{\A/CNJ-Devs/trust-gates/(.+?)/skills/trust-gates/assets/templates/trust-gates\.schema\.json\z}i, 1]
+    schema_ref = parsed_schema_uri.path[%r{\A(?i:/CNJ-Devs/trust-gates/)(.+?)/skills/trust-gates/assets/templates/trust-gates\.schema\.json\z}, 1]
     assert(
       !schema_ref.nil? && schema_ref == tg_ref,
       "#{tg_cfg_path}: $schema ref (#{schema_ref || "<invalid>"}) != ref (#{tg_ref})"
@@ -202,63 +201,96 @@ tg["gates"].each do |g|
   end
 end
 
-def strip_shell_comments(line)
-  out = +""
-  quote = nil
-  escaped = false
-  line.each_char.with_index do |ch, idx|
-    if escaped
-      out << ch
-      escaped = false
-    elsif quote == "'"
-      out << ch
-      quote = nil if ch == "'"
-    elsif quote == '"'
-      if ch == "\\"
-        out << ch
-        escaped = true
-      else
-        out << ch
-        quote = nil if ch == '"'
-      end
-    elsif ch == "\\"
-      out << ch
-      escaped = true
-    elsif ch == "'" || ch == '"'
-      out << ch
-      quote = ch
-    elsif ch == "#" && (idx == 0 || line[idx - 1].match?(/\s/))
-      break
-    else
-      out << ch
-    end
-  end
-  out
-end
-
 def split_shell_commands(script)
   commands = []
-  joined = script.gsub(/\\\r?\n/, "")
-  joined.each_line do |raw_line|
-    clean = strip_shell_comments(raw_line).strip
-    next if clean.empty?
+  current_cmd = []
+  current_tok = nil
+  quote = nil
+  i = 0
+  len = script.length
 
-    tokens = begin
-      Shellwords.shellsplit(clean)
-    rescue ArgumentError
-      clean.split(/\s+/)
+  flush_tok = lambda do
+    unless current_tok.nil?
+      current_cmd << current_tok
+      current_tok = nil
     end
-    current = []
-    tokens.each do |tok|
-      if %w[&& || ; |].include?(tok)
-        commands << current unless current.empty?
-        current = []
-      else
-        current << tok
-      end
-    end
-    commands << current unless current.empty?
   end
+  flush_cmd = lambda do
+    flush_tok.call
+    unless current_cmd.empty?
+      commands << current_cmd
+      current_cmd = []
+    end
+  end
+
+  while i < len
+    ch = script[i]
+    if quote == "'"
+      if ch == "'"
+        quote = nil
+      else
+        current_tok ||= +""
+        current_tok << ch
+      end
+      i += 1
+    elsif quote == '"'
+      if ch == "\\" && i + 1 < len
+        nxt = script[i + 1]
+        if nxt == "\n"
+          i += 2
+        elsif nxt == "\r" && script[i + 2] == "\n"
+          i += 3
+        elsif %w[" \\ $ `].include?(nxt)
+          current_tok ||= +""
+          current_tok << nxt
+          i += 2
+        else
+          current_tok ||= +""
+          current_tok << ch
+          i += 1
+        end
+      elsif ch == '"'
+        quote = nil
+        i += 1
+      else
+        current_tok ||= +""
+        current_tok << ch
+        i += 1
+      end
+    elsif ch == "\\" && i + 1 < len
+      nxt = script[i + 1]
+      if nxt == "\n"
+        i += 2
+      elsif nxt == "\r" && script[i + 2] == "\n"
+        i += 3
+      else
+        current_tok ||= +""
+        current_tok << nxt
+        i += 2
+      end
+    elsif ch == "'" || ch == '"'
+      current_tok ||= +""
+      quote = ch
+      i += 1
+    elsif ch == "#" && current_tok.nil?
+      i += 1 while i < len && script[i] != "\n"
+    elsif ch == "\n" || ch == "\r" || ch == ";" || ch == "|" || ch == "&"
+      flush_cmd.call
+      if (ch == "&" || ch == "|") && script[i + 1] == ch
+        i += 2
+      else
+        i += 1
+      end
+    elsif ch.match?(/[ \t]/)
+      flush_tok.call
+      i += 1
+    else
+      current_tok ||= +""
+      current_tok << ch
+      i += 1
+    end
+  end
+  flush_cmd.call
   commands
 end
 
@@ -273,7 +305,7 @@ expected_codeload_url = "https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz
 wf_tg_tokens = wf_commands.flatten.select { |tok| tok.match?(/CNJ-Devs\/trust-gates/i) }
 assert(!wf_tg_tokens.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
 wf_tg_tokens.each do |tok|
-  url = tok.sub(/\A--package=/, "")
+  url = tok.sub(/\A(?:-p|--package)=/, "")
   pin = url[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
   label = (pin.nil? || pin.empty?) ? "<unpinned-or-unsupported:#{tok}>" : pin
   assert(
@@ -289,20 +321,33 @@ has_pinned_runner = wf_commands.any? do |tokens|
   cmd_argv = tokens[cmd_start..-1]
   next false unless cmd_argv.first == "npx"
 
-  dash_idx = cmd_argv.index("--")
-  opt_tokens = dash_idx ? cmd_argv[1...dash_idx] : cmd_argv[1..-1]
-  run_tokens = dash_idx ? cmd_argv[(dash_idx + 1)..-1] : cmd_argv[1..-1]
-  has_tg_run = dash_idx ? (run_tokens && run_tokens.first == "trust-gates-run") : run_tokens.include?("trust-gates-run")
-  next false unless has_tg_run
-
   pkg_values = []
-  opt_tokens.each_with_index do |tok, i|
-    if tok.start_with?("--package=")
-      pkg_values << tok.sub(/\A--package=/, "")
-    elsif (tok == "--package" || tok == "-p") && i + 1 < opt_tokens.length
-      pkg_values << opt_tokens[i + 1]
+  exec_cmd = nil
+  idx = 1
+  rejected_opt = false
+  while idx < cmd_argv.length
+    tok = cmd_argv[idx]
+    if tok == "--"
+      exec_cmd = cmd_argv[idx + 1]
+      break
+    elsif tok == "-c" || tok == "--call" || tok.start_with?("--call=")
+      rejected_opt = true
+      break
+    elsif tok.start_with?("--package=") || tok.start_with?("-p=")
+      pkg_values << tok.sub(/\A(?:-p|--package)=/, "")
+      idx += 1
+    elsif tok == "--package" || tok == "-p"
+      pkg_values << cmd_argv[idx + 1] if idx + 1 < cmd_argv.length
+      idx += 2
+    elsif tok.start_with?("-")
+      idx += 1
+    else
+      exec_cmd = tok
+      break
     end
   end
+  next false if rejected_opt || exec_cmd != "trust-gates-run"
+
   pkg_values.any? do |val|
     pin = val[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
     !pin.nil? && pin == tg_ref
