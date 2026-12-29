@@ -12,7 +12,7 @@ description: >-
 
 # `ofidd-merge` — OFIDD Merge Operations
 
-> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/issue-governance.md`, `references/inspection-criteria.md`, `harness/project-config.md` (resolving repository governance rules, optional local overlays, and the optional rollback check), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `references/pre-code-alignment.md`, and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
+> **Prerequisite**: Load the `ofidd` skill as the canonical rule and template source — specifically `references/evidence-trail.md`, `references/issue-governance.md`, `references/inspection-criteria.md`, `harness/project-config.md` (resolving repository governance rules, optional local overlays, rollback check, and change tiering policy), `harness/external-mode.md` (when operating in external mode on a non-OFIDD repository), `references/pre-code-alignment.md`, `playbooks/write.md` step 6 (local preview), and `assets/templates/commit-message.md`. Do not restate canonical commit formats or evidence rules here.
 
 ## Workflow
 
@@ -34,6 +34,7 @@ description: >-
 - Per `ofidd`'s `references/evidence-trail.md`, finalize the authoritative `Rollback:` for Squash or merge commit only when blind `git revert` is unsafe. For rebase, verify it on the branch commit introducing each risk.
 
 ### 3. Preview & Confirm Before Merging
+- Lead the local merge preview with the mechanical blast radius, computed Change Tier, and matched signals from the local preview procedure in `ofidd`’s `playbooks/write.md` step 6.
 - Show one concrete merge proposal: repository, PR/MR identifier and URL, `base ← head` with exact full head SHA, merge method, live readiness summary (CI checks, discussions, approvals, pre-review checks, auto-closing Issues if any), and the proposed landing commit message in a fenced block (or the verified branch commit list when using rebase).
 - Wait for explicit user confirmation before merging. Preserve exact user edits to the commit message. If the PR/MR head SHA changes or the target base branch advances before execution, stop and re-verify readiness against the current head and base. Neither passing CI nor formal approval grants merge consent automatically.
 

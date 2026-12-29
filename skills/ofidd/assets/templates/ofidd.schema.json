@@ -97,6 +97,12 @@
       "$ref": "#/$defs/repoRelPath",
       "pattern": "[^/]\\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$"
     },
+    "changeTieringPolicyFile": {
+      "type": "string",
+      "description": "Path relative to the repository for the optional change tiering policy.",
+      "$ref": "#/$defs/repoRelPath",
+      "pattern": "[^/]\\.json$"
+    },
     "rollbackCheckScript": {
       "type": "string",
       "description": "Tracked ES module exporting a deterministic rollback-check function (when omitted, .ofidd/scripts/rollback-check.mjs is auto-discovered if present).",

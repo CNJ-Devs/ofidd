@@ -113,6 +113,12 @@
       "$ref": "#/$defs/extRelPath",
       "pattern": "[^/]\\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$"
     },
+    "changeTieringPolicyFile": {
+      "type": "string",
+      "description": "Path relative to the external directory for the optional change tiering policy.",
+      "$ref": "#/$defs/extRelPath",
+      "pattern": "[^/]\\.json$"
+    },
     "rollbackCheckScript": {
       "type": "string",
       "description": "Path relative to the external directory for an ES module exporting a deterministic rollback-check function (when omitted, <external-dir>/scripts/rollback-check.mjs is auto-discovered if present).",
