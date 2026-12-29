@@ -19,4 +19,5 @@ This repository is the canonical home of **Invariant-Driven Development (IDD)** 
 
 Before opening or updating a PR—and after any subsequent edits before merge—run deterministic verification on the latest `HEAD` via the zero-copy `trust-gates` runner pinned in [`.trust-gates/config.json`](.trust-gates/config.json) (see [`.github/workflows/verify.yml`](.github/workflows/verify.yml) for CI parity):
 
-- Local installed skill: `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo .` (or `npx --yes --package=github:CNJ-Devs/trust-gates#<ref> -- trust-gates-run --repo .` using the pinned `ref` from `.trust-gates/config.json`).
+- Uncommitted edits (local ratchet against `HEAD`): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo .`
+- Before opening or updating a PR (local-first branch ratchet across all branch commits; add `--human-approved` only for explicitly human-authorized gate changes): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo . --branch --base main` (or `npx --yes --package=https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/<ref> -- trust-gates-run --repo . --branch --base main` using the pinned `ref` from `.trust-gates/config.json`).

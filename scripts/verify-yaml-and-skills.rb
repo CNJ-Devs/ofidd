@@ -108,7 +108,7 @@ tg = JSON.parse(File.read(tg_cfg_path))
 assert(tg.is_a?(Hash), "#{tg_cfg_path}: root must be an object")
 allowed_tg_keys = %w[$schema version ref receiptPath rulesFile gates]
 assert((tg.keys - allowed_tg_keys).empty?, "#{tg_cfg_path}: unknown keys #{(tg.keys - allowed_tg_keys).inspect}")
-assert(tg["version"] == 2, "#{tg_cfg_path}: version must be 2")
+assert(tg["version"].is_a?(Integer) && tg["version"] == 2, "#{tg_cfg_path}: version must be integer 2")
 tg_ref = tg["ref"]
 semver_re = /\A(?:refs\/tags\/)?v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/
 valid_tg_ref = tg_ref.is_a?(String) && (
@@ -116,16 +116,66 @@ valid_tg_ref = tg_ref.is_a?(String) && (
   (!tg_ref.end_with?(".lock") && tg_ref.match?(semver_re))
 )
 assert(valid_tg_ref, "#{tg_cfg_path}: ref must be an immutable commit SHA or SemVer tag (got #{tg_ref.inspect})")
+
+if tg.key?("$schema")
+  schema_uri = tg["$schema"]
+  assert(
+    schema_uri.is_a?(String) && schema_uri.match?(/\A[^\s\u0000-\u001f\u007f\u0085\u2028\u2029]+\z/),
+    "#{tg_cfg_path}: $schema must be a valid non-empty URI string"
+  )
+  if schema_uri.match?(%r{\Ahttps?://raw\.githubusercontent\.com/CNJ-Devs/trust-gates/}i)
+    schema_ref = schema_uri[%r{\Ahttps://raw\.githubusercontent\.com/CNJ-Devs/trust-gates/(.+?)/skills/trust-gates/assets/templates/trust-gates\.schema\.json\z}i, 1]
+    assert(
+      !schema_ref.nil? && schema_ref == tg_ref,
+      "#{tg_cfg_path}: $schema ref (#{schema_ref || "<invalid>"}) != ref (#{tg_ref})"
+    )
+  end
+end
+
+if tg.key?("receiptPath")
+  rp = tg["receiptPath"]
+  valid_rp = rp.nil? || (
+    rp.is_a?(String) &&
+    rp.match?(/\A[^\s\u0000-\u001f\u007f\u0085\u2028\u2029](?:[^\u0000-\u001f\u007f\u0085\u2028\u2029]*[^\s\u0000-\u001f\u007f\u0085\u2028\u2029])?\z/) &&
+    !rp.match?(/\A~[\\\/]*\z/) &&
+    !rp.match?(/[\\\/]\z/) &&
+    !rp.match?(/(?:\A|[\\\/])\.{1,2}\z/)
+  )
+  assert(valid_rp, "#{tg_cfg_path}: invalid receiptPath (#{rp.inspect})")
+end
+
+if tg.key?("rulesFile")
+  rf = tg["rulesFile"]
+  valid_rf = rf.is_a?(String) &&
+    rf.match?(/\A[^\/\\\s\u0000-\u001f\u007f\u0085\u2028\u2029](?:[^\\\u0000-\u001f\u007f\u0085\u2028\u2029]*[^\/\\\s\u0000-\u001f\u007f\u0085\u2028\u2029])?\z/) &&
+    !rf.match?(/(?:\A|\/)\.\.?(?:\/|\z)/) &&
+    !rf.match?(/(?:\A|\/)\.git\.*(?:\/|\z)/i) &&
+    !rf.match?(/\A[A-Za-z]:/) &&
+    !rf.include?("//") &&
+    rf.match?(/[^\/]\.(?:md|markdown)\z/i)
+  assert(valid_rf, "#{tg_cfg_path}: invalid rulesFile (#{rf.inspect})")
+  assert(File.file?(rf) && !File.symlink?(rf), "#{tg_cfg_path}: rulesFile must exist as a regular non-symlink file (#{rf.inspect})")
+  rf_parts = rf.split("/")
+  rf_parts.each_index do |idx|
+    partial = rf_parts[0..idx].join("/")
+    assert(!File.symlink?(partial), "#{tg_cfg_path}: rulesFile path contains symlink segment (#{partial.inspect})")
+  end
+  assert(
+    File.realpath(rf).start_with?("#{File.realpath(Dir.pwd)}/"),
+    "#{tg_cfg_path}: rulesFile escapes repository root (#{rf.inspect})"
+  )
+end
+
 assert(tg["gates"].is_a?(Array) && !tg["gates"].empty?, "#{tg_cfg_path}: gates must be a non-empty array")
 allowed_gate_keys = %w[id command budgetMs allowSkipped]
 seen_gate_ids = {}
 tg["gates"].each do |g|
   assert(g.is_a?(Hash), "#{tg_cfg_path}: gate entry must be an object")
   assert((g.keys - allowed_gate_keys).empty?, "#{tg_cfg_path}: unknown gate keys #{(g.keys - allowed_gate_keys).inspect}")
-  assert(g["id"].is_a?(String) && !g["id"].strip.empty?, "#{tg_cfg_path}: gate id must be a non-empty string")
+  assert(g["id"].is_a?(String) && !g["id"].include?("\0") && !g["id"].strip.empty?, "#{tg_cfg_path}: gate id must be a non-empty NUL-free string")
   assert(!seen_gate_ids[g["id"]], "#{tg_cfg_path}: duplicate gate id #{g["id"].inspect}")
   seen_gate_ids[g["id"]] = true
-  assert(g["command"].is_a?(String) && !g["command"].strip.empty?, "#{tg_cfg_path}: gate command must be a non-empty string")
+  assert(g["command"].is_a?(String) && !g["command"].include?("\0") && !g["command"].strip.empty?, "#{tg_cfg_path}: gate command must be a non-empty NUL-free string")
   if g.key?("budgetMs")
     assert(g["budgetMs"].is_a?(Integer) && g["budgetMs"] >= 1, "#{tg_cfg_path}: budgetMs must be a positive integer")
   end
@@ -134,16 +184,31 @@ tg["gates"].each do |g|
   end
 end
 
-if tg["$schema"].is_a?(String)
-  schema_ref = tg["$schema"][%r{\Ahttps://raw\.githubusercontent\.com/CNJ-Devs/trust-gates/([^/]+)/skills/trust-gates/}, 1]
-  assert(schema_ref.nil? || schema_ref == tg_ref, "#{tg_cfg_path}: $schema ref (#{schema_ref}) != ref (#{tg_ref})")
-end
+verify_wf = YAML.safe_load(File.read(".github/workflows/verify.yml"))
+assert(verify_wf.is_a?(Hash) && verify_wf["jobs"].is_a?(Hash), ".github/workflows/verify.yml: missing jobs mapping")
+wf_run_scripts = verify_wf["jobs"].values.flat_map do |job|
+  steps = job.is_a?(Hash) && job["steps"].is_a?(Array) ? job["steps"] : []
+  steps.filter_map do |s|
+    next unless s.is_a?(Hash) && s["run"].is_a?(String)
 
-verify_wf_raw = File.read(".github/workflows/verify.yml")
-wf_pins = verify_wf_raw.scan(/github:CNJ-Devs\/trust-gates(?:#([^\s'"`]*))?(?=$|[\s'"`])/).flatten
-assert(!wf_pins.empty?, ".github/workflows/verify.yml must invoke pinned github:CNJ-Devs/trust-gates#<ref>")
-wf_pins.each do |pin|
-  assert(pin == tg_ref, ".github/workflows/verify.yml trust-gates ref (#{pin || "<unpinned>"}) != #{tg_cfg_path} ref (#{tg_ref})")
+    s["run"].lines.reject { |l| l.lstrip.start_with?("#") }.join
+  end
 end
+wf_tg_tokens = wf_run_scripts.flat_map do |cmd|
+  cmd.scan(/(?:github:|https?:\/\/(?:codeload\.)?github\.com\/)CNJ-Devs\/trust-gates[^\s'"`;|&()]*/i)
+end
+assert(!wf_tg_tokens.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
+wf_tg_tokens.each do |tok|
+  pin = tok[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
+  label = (pin.nil? || pin.empty?) ? "<unpinned-or-unsupported:#{tok}>" : pin
+  assert(
+    !pin.nil? && pin == tg_ref,
+    ".github/workflows/verify.yml trust-gates ref (#{label}) != #{tg_cfg_path} ref (#{tg_ref}); use https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/<ref>"
+  )
+end
+assert(
+  wf_run_scripts.any? { |cmd| cmd.include?("trust-gates-run") && cmd.match?(%r{(?i:https://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/)#{Regexp.escape(tg_ref)}(?=$|[\s'"`;|&()])}) },
+  ".github/workflows/verify.yml must run trust-gates-run from the pinned codeload tarball ref (#{tg_ref})"
+)
 
 puts "yaml_files=#{ymls.length} json_templates=#{json_templates.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skills=#{skill_files.length} desc_lens=#{desc_lens.join(",")} trust_gates=#{tg["gates"].length}"
