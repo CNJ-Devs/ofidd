@@ -99,7 +99,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 
 ## Skills
 
-このリポジトリをインストール（`npx skills add CNJ-Devs/ofidd`）すると、1 つのコア Skill と 3 つの任意・ホスト非依存の操作 Skill が提供されます。コンパニオン推奨の `trust-gates` および `truth-lines` Skill と組み合わせることで、決定論的検証とホワイトボックス整合・レビューのループが完成します：
+このリポジトリをインストール（`npx skills add CNJ-Devs/ofidd`）すると、1 つのコア Skill と 3 つの任意・ホスト非依存の操作 Skill が提供されます。既定コンパニオンの `trust-gates` および `truth-lines` Skill と組み合わせることで、決定論的検証とホワイトボックス整合・レビューのループが完成します：
 
 | Skill | 役割 |
 | :--- | :--- |
@@ -107,10 +107,10 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *（任意）* | Issue 作成前ゲート、直交ラベル、二層証跡、アンカー確認、プレビュー確認付き変更 |
 | **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *（任意）* | タスク単位の差分、最終 `HEAD` の検証ゲート + `guard`、プレビュー確認付き PR/MR 公開 |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *（任意）* | fail-closed の準備確認、Squash 優先（制限付きフォールバックあり）、安全なマージ後クリーンアップ |
-| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（コンパニオン推奨）* | 決定論的検証ゲート用の推奨コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
-| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *（コンパニオン推奨）* | 実装前アラインメント・論理閉包監査・グリーン後の独立ホワイトボックスレビュー用推奨コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/truth-lines`） |
+| **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *（既定コンパニオン）* | 決定論的検証ゲート用の既定・差し替え可能コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/trust-gates`） |
+| **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *（既定コンパニオン）* | 実装前アラインメント・論理閉包監査・グリーン後の独立ホワイトボックスレビュー用既定・差し替え可能コンパニオン Skill — 別リポジトリ（`npx skills add CNJ-Devs/truth-lines`） |
 
-*OFIDD は任意のチェックランナーやレビュー手順と単独でも動作し、`trust-gates` と `truth-lines`（いずれも `init` 時に導入を推奨、自由に差し替え可能）と組み合わせることで完全なエンドツーエンドの検証・ホワイトボックスレビューループを発揮します。*
+*OFIDD は任意のチェックランナーやレビュー手順と単独でも動作します。`trust-gates` と `truth-lines` は `init` 時に既定で有効化され（いつでも自由に差し替え・オプトアウト可能）、完全なエンドツーエンドの検証・ホワイトボックスレビューループを提供します。*
 
 ## アーキテクチャ
 
