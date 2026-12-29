@@ -104,8 +104,8 @@ Instalar este repositorio (`npx skills add CNJ-Devs/ofidd`) proporciona un skill
 | Skill | Función |
 | :--- | :--- |
 | **[`ofidd`](../skills/ofidd/SKILL.md)** *(principal)* | Principios canónicos de IDD, playbooks (`init`, `upgrade`, `repair`, `write`, `guard`, `audit`) y plantillas |
-| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(opcional)* | Admisión previa de Issues, etiquetas ortogonales, evidencia en dos capas, verificación de anclajes y mutaciones confirmadas |
-| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(opcional)* | Diffs acotados a la tarea, gates de verificación + `guard` en `HEAD` final y publicación PR/MR confirmada |
+| **[`ofidd-issue`](../skills/ofidd-issue/SKILL.md)** *(opcional)* | Admisión previa de Issues, etiquetas ortogonales, evidencia en dos capas, verificación de anclajes y autorización de cambios en Issues |
+| **[`ofidd-pr`](../skills/ofidd-pr/SKILL.md)** *(opcional)* | Diffs acotados a la tarea, gates de verificación + `guard` en `HEAD` final y autorización para publicar PR/MR |
 | **[`ofidd-merge`](../skills/ofidd-merge/SKILL.md)** *(opcional)* | Comprobación fail-closed, Squash por defecto con alternativas acotadas y limpieza segura tras el merge |
 | **[`trust-gates`](https://github.com/CNJ-Devs/trust-gates)** *(complemento por defecto)* | Skill complementario por defecto e intercambiable para gates de verificación determinista — repositorio separado (`npx skills add CNJ-Devs/trust-gates`) |
 | **[`truth-lines`](https://github.com/CNJ-Devs/truth-lines)** *(complemento por defecto)* | Skill complementario por defecto e intercambiable para alineación pre-código, auditorías de cierre lógico y revisión independiente de caja blanca tras el verde — repositorio separado (`npx skills add CNJ-Devs/truth-lines`) |

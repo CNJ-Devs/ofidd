@@ -22,13 +22,13 @@ Load [Project Config & Sync](../harness/project-config.md). Upgrades or switches
 
 3. **Upgrade Atomically (Non-Destructive)**
    - Follow atomic writes, rollback, and backup cleanup per [Project Config & Sync](../harness/project-config.md).
-   - **External mode (`activeMode: "external"`)**: Atomically update only `ref` in `<external-dir>/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings), with zero writes to the target repository.
+   - **External mode (`activeMode: "external"`)**: Atomically update only `ref` in `<external-dir>/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings including `autonomy`), with zero writes to the target repository.
    - **In-repo mode (`activeMode: "in-repo"`)**: Using the target `ref`'s renderer:
      - **Only unmodified or newly added (absent on disk) templates and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite`.
      - **Any customization, pre-existing `equal_to_target`/`conflict`/`unsafe` target on an added path, or opt-out** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations and conflicts per [Project Config & Sync](../harness/project-config.md) before editing, copy only unmodified or absent newly added templates, apply confirmed choices, leave `equal_to_target` and opted-out paths untouched, and remove `<tmp>` afterward.
      - Retain obsolete files on disk unless the owner explicitly confirmed their removal in step 2.
      - Reconcile `.ofidd/.gitignore` per [Project Config & Sync §4](../harness/project-config.md#4-non-destructive-sync) only for updates identified in step 2. Otherwise leave it intact.
-     - Atomically update `.ofidd/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings such as `$schema`, `host`, `tracker`, `skills`, `rulesFile`, `rollbackCheckScript`, and `changeTieringPolicyFile`, and dropping obsolete keys from `templates`); never overwrite `.ofidd/config.local.json` or `.ofidd/rules.local.md`.
+     - Atomically update `.ofidd/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings such as `$schema`, `host`, `tracker`, `skills`, `autonomy`, `rulesFile`, `rollbackCheckScript`, and `changeTieringPolicyFile`, and dropping obsolete keys from `templates`); never overwrite `.ofidd/config.local.json` or `.ofidd/rules.local.md`.
      - Only for requested, authorized sync verified in step 2, create missing labels and apply owner-confirmed changes per [Project Config & Sync §4](../harness/project-config.md#4-non-destructive-sync). Otherwise skip sync.
 
 4. **Verify**
