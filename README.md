@@ -65,7 +65,7 @@ Keeping persistent prose specs alongside code (a pattern widely promoted under *
 | **Code-inferable behavior** | Source code, types, and authoritative configs/schemas *(zero prose)* |
 | **Non-inferable local context** | Inline comment or `@review-note` |
 | **Cross-cutting invariants** | Rare Tier-3 doc (`Owns` / `Excludes` / `Recheck when`) |
-| **Bugs & future work** | Issue tracker (`Type × Status`, linked via `TODO(#id)`) |
+| **Bugs & future work** | Issue tracker (`Type × Status`, linked via `TODO(<issue-ref>)`) |
 | **Pre-code alignment** | Untracked (external or gitignored, e.g., `.ofidd/prep/`), retired once landed |
 | **Verification proof** | PR body & Git commit message |
 
@@ -124,8 +124,9 @@ OFIDD enforces its own single-owner rule inside `skills/ofidd/` as a strict one-
 ## Scope
 
 - **Owns:** codebase clarity, drift prevention, issue governance, and evidence provenance — agnostic to language, application framework, test runner, or CI stack.
-- **Prerequisites:** Git, Node.js >= 20 (for deterministic helper scripts; zero third-party packages), GitHub Issues & Pull Requests or GitLab Issues & Merge Requests (for the full loop), and a coding agent.
-- **Not yet supported:** hosts other than GitHub and GitLab, external Issue trackers, or repos without a PR/MR workflow.
+- **Prerequisites:** Git, Node.js >= 20 (for deterministic helper scripts; zero third-party packages), GitHub Pull Requests or GitLab Merge Requests (for the full loop), and a coding agent.
+- **Issue tracking** defaults to the Git host (`TODO(#142)`). Set [`tracker`](skills/ofidd/harness/project-config.md) in the active `config.json` to use external keys (e.g., `TODO(ENG-142)`) in code and PR/MR links.
+- **Not yet supported:** hosts other than GitHub and GitLab or repos without a PR/MR workflow.
 - **Out of scope:** upstream specification repos (RFCs, protocol standards) where prose is the primary deliverable.
 
 ## License
