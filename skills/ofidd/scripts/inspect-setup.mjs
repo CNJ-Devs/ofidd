@@ -18,6 +18,8 @@ import {
   readFileNoFollowVerified,
 } from './render-templates.mjs';
 
+const POLICY_NAME = 'change-tiering-policy.json';
+const DEFAULT_POLICY = `.ofidd/${POLICY_NAME}`;
 const DEFAULT_RULES_FILE = '.ofidd/rules.md';
 const DEFAULT_LOCAL_RULES_FILE = '.ofidd/rules.local.md';
 const DEFAULT_ROLLBACK_CHECK = '.ofidd/scripts/rollback-check.mjs';
@@ -242,6 +244,7 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
     return JSON.parse(readFileNoFollowVerified(realTplRoot, filename));
   };
   return {
+    policySchema: loadOne('ofidd.change-tiering-policy.schema.json'),
     mainSchema: loadOne('ofidd.schema.json'),
     localSchema: loadOne('ofidd.local.schema.json'),
     externalSchema: loadOne('ofidd.external.schema.json'),
@@ -597,7 +600,7 @@ function stripTrailingNewline(value) {
   return process.platform === 'win32' ? str.replace(/\r?\n$/, '') : str.replace(/\n$/, '');
 }
 
-function buildSanitizedGitEnv(baseEnv = process.env) {
+export function buildSanitizedGitEnv(baseEnv = process.env) {
   const env = { ...process.env };
   if (baseEnv && baseEnv !== process.env) {
     const winFold = process.platform === 'win32';
@@ -2223,18 +2226,23 @@ function checkGitIgnoreStatus(realRoot, relPath, env = process.env) {
   return 'error';
 }
 
-function checkGitTrackedStatus(realRoot, relPath, caseInsensitive = false, env = process.env) {
+function checkGitTrackedStatus(realRoot, relPath, { caseInsensitive = false, env = process.env, requireRegular = false } = {}) {
   const gitState = inspectGitEntry(realRoot);
   if (gitState === 'missing') return 'no_git';
   if (gitState === 'unsafe') return 'error';
   const pathspec = `${caseInsensitive ? ':(icase,literal)' : ':(literal)'}${relPath}`;
-  const res = spawnSync('git', ['-C', realRoot, 'ls-files', '-z', '--cached', '--', pathspec], {
+  const res = spawnSync('git', ['-C', realRoot, 'ls-files', '--cached', '--stage', '-z', '--', pathspec], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     env: buildSanitizedGitEnv(env),
   });
   if (res.error || res.status !== 0) return 'error';
-  return res.stdout.split('\0').some(Boolean) ? 'tracked' : 'untracked';
+  // Local overlays forbid any indexed content. A shared policy needs its own stage-zero blob.
+  if (!requireRegular) return res.stdout ? 'tracked' : 'untracked';
+  return res.stdout.split('\0').some(record => {
+    const match = /^(?:100644|100755) [0-9a-f]+ 0\t(.*)$/s.exec(record);
+    return match && match[1] === relPath;
+  }) ? 'tracked' : 'untracked';
 }
 
 function inspectInRepoLocalRulesFile(
@@ -2256,7 +2264,7 @@ function inspectInRepoLocalRulesFile(
   }
 
   const inspected = safeInspectExistingTarget(realRoot, relPath);
-  const gitTracked = checkGitTrackedStatus(realRoot, relPath, caseInsensitive, env);
+  const gitTracked = checkGitTrackedStatus(realRoot, relPath, { caseInsensitive, env });
 
   if (inspected.state === 'missing') {
     if (gitTracked === 'tracked') {
@@ -2449,6 +2457,37 @@ function inspectGlobalRulesFile(externalRoot, gitInfo, dirCheck = checkDirCompon
     };
   }
   return { path: resolvedPath, source: 'auto', status: 'ok' };
+}
+
+function inspectPolicy(root, info, schema, gitOptions) {
+  if (info.status !== 'ok') return info;
+  if (gitOptions) {
+    const tracked = checkGitTrackedStatus(root, info.path, { ...gitOptions, requireRegular: true });
+    if (tracked !== 'tracked') {
+      return { ...info, status: 'unsafe', targetState: tracked === 'error' ? 'git_error' : tracked };
+    }
+  }
+  let policy;
+  try {
+    policy = JSON.parse(readFileNoFollowVerified(fs.realpathSync(root), info.path));
+  } catch (err) {
+    const status = err instanceof SyntaxError ? 'invalid_json'
+      : !gitOptions && isAccessDeniedError(err) ? 'sandbox_blocked' : 'unsafe';
+    return { ...info, status, errors: [err.message] };
+  }
+  const { valid, errors } = validateAgainstSchema(policy, schema);
+  if (valid) {
+    const ids = new Set();
+    for (const { id } of [...policy.dimensions, ...(policy.protectedPaths ?? [])]) {
+      if (ids.has(id)) errors.push(`Duplicate change tiering policy id: ${id}`);
+      ids.add(id);
+    }
+  }
+  return errors.length ? { ...info, status: 'schema_invalid', errors } : info;
+}
+
+function addPolicyReason(reasons, info) {
+  if (!['none', 'ok'].includes(info.status)) reasons.add(`${info.status}_change_tiering_policy`);
 }
 
 function inspectOptionalFile(
@@ -3037,6 +3076,7 @@ function resolveEffectiveExternalConfig(
   extPaths,
   extRulesFileInfo,
   extRollbackCheckScriptInfo,
+  extPolicyInfo,
   globalRulesFileInfo,
   extLocalRulesFileInfo,
 ) {
@@ -3053,6 +3093,7 @@ function resolveEffectiveExternalConfig(
     rulesFile: extRulesFileInfo.status === 'ok' ? extRulesFileInfo.path : null,
     globalRulesFile: globalRulesFileInfo.status === 'ok' ? globalRulesFileInfo.path : null,
     localRulesFile: extLocalRulesFileInfo.status === 'ok' ? extLocalRulesFileInfo.path : null,
+    changeTieringPolicyFile: extPolicyInfo.status === 'ok' ? extPolicyInfo.path : null,
     rollbackCheckScript: extRollbackCheckScriptInfo.status === 'ok' ? extRollbackCheckScriptInfo.path : null,
   };
 }
@@ -3104,14 +3145,22 @@ function inspectExternalOptionalFiles(
   extDir,
   extConfigInfo,
   repoId,
+  policySchema,
   { preinspectedLocalRulesFile, forbiddenCanonicalPaths = [] } = {},
 ) {
   const none = { path: null, source: 'none', status: 'none' };
   const isMismatched = extConfigInfo.status === 'valid' && extConfigInfo.value.repoId !== repoId;
   if (isMismatched) {
-    return { extRulesFileInfo: none, extLocalRulesFileInfo: none, extRollbackCheckScriptInfo: none };
+    return { extRulesFileInfo: none, extLocalRulesFileInfo: none, extRollbackCheckScriptInfo: none, extPolicyInfo: none };
   }
   const { rulesFile, rollbackCheckScript } = extConfigInfo.status === 'valid' ? extConfigInfo.value : {};
+  const extPolicyInfo = inspectPolicy(extDir, inspectOptionalExternalFile(
+    extDir, extConfigInfo.value?.changeTieringPolicyFile, POLICY_NAME, {
+      forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile, DEFAULT_EXTERNAL_LOCAL_RULES_FILE,
+        DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
+      forbiddenCanonicalPaths,
+    },
+  ), policySchema);
   const extRulesFileInfo = inspectOptionalExternalFile(extDir, rulesFile, DEFAULT_EXTERNAL_RULES_FILE, {
     forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_LOCAL_RULES_FILE, DEFAULT_EXTERNAL_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
     forbiddenCanonicalPaths,
@@ -3126,7 +3175,7 @@ function inspectExternalOptionalFiles(
     forbiddenPaths: ['config.json', DEFAULT_EXTERNAL_RULES_FILE, rulesFile, DEFAULT_EXTERNAL_LOCAL_RULES_FILE].filter(Boolean),
     forbiddenCanonicalPaths,
   });
-  return { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo };
+  return { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo, extPolicyInfo };
 }
 
 export function inspectSetup(
@@ -3149,7 +3198,7 @@ export function inspectSetup(
   }
 
   const realRoot = assertValidOutDir(repoDir);
-  const { mainSchema, localSchema, externalSchema } = loadProjectSchemas(templatesDir);
+  const { mainSchema, localSchema, externalSchema, policySchema } = loadProjectSchemas(templatesDir);
 
   const entrypointValidation = validateAgainstSchema(entrypoint, mainSchema.$defs.repoRelPath, mainSchema, 'entrypoint');
   if (!entrypointValidation.valid) {
@@ -3345,7 +3394,7 @@ export function inspectSetup(
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
   const localInfo = inspectConfigFile(realRoot, '.ofidd/config.local.json', localSchema);
   const entrypointKey = normalizeCollisionKey(entrypoint, caseInsensitive);
-  const entrypointInfo = [DEFAULT_RULES_FILE, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK].some(
+  const entrypointInfo = [DEFAULT_RULES_FILE, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK, DEFAULT_POLICY].some(
     p => normalizeCollisionKey(p, caseInsensitive) === entrypointKey,
   )
     ? { path: entrypoint, status: 'unsafe', targetState: 'collision', symlinkPath: null, hasPointer: false }
@@ -3428,8 +3477,8 @@ export function inspectSetup(
   let extOptionalFiles;
   if (isExternalMode) {
     extOptionalFiles = shouldInspectExtOptionalFiles
-      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId)
-      : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile };
+      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, policySchema)
+      : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile, extPolicyInfo: noneFile };
     const extLocalOwnsCoincident = Boolean(
       externalDirCoincidesWithGlobalRoot &&
         shouldInspectExtOptionalFiles &&
@@ -3497,11 +3546,11 @@ export function inspectSetup(
     const forbiddenCanonicalPaths =
       globalRulesFileInfo.status === 'ok' && baseExtSafety.safe ? [globalRulesFileInfo.path] : [];
     extOptionalFiles = shouldInspectExtOptionalFiles
-      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, {
+      ? inspectExternalOptionalFiles(extPaths.externalDir, extConfigInfo, gitInfo.repoId, policySchema, {
           preinspectedLocalRulesFile,
           forbiddenCanonicalPaths,
         })
-      : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile };
+      : { extRulesFileInfo: noneFile, extLocalRulesFileInfo: noneFile, extRollbackCheckScriptInfo: noneFile, extPolicyInfo: noneFile };
   }
 
   const publicExternalMeta = {
@@ -3526,6 +3575,7 @@ export function inspectSetup(
     rulesFile: extOptionalFiles.extRulesFileInfo,
     localRulesFile: extOptionalFiles.extLocalRulesFileInfo,
     rollbackCheckScript: extOptionalFiles.extRollbackCheckScriptInfo,
+    changeTieringPolicyFile: extOptionalFiles.extPolicyInfo,
     config: extConfigInfo,
     safety: {
       safe: extSafety.safe,
@@ -3539,12 +3589,13 @@ export function inspectSetup(
   // External harness mode branch (only when --in-repo is not requested and no built-in in-repo setup exists)
   if (isExternalMode) {
     const footprintLeaks = scanFootprintLeaks(realRoot, { templatesDir, entrypoint, gitInfo, env });
-    let { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo } = extOptionalFiles;
+    let { extRulesFileInfo, extLocalRulesFileInfo, extRollbackCheckScriptInfo, extPolicyInfo } = extOptionalFiles;
     const anyExtSandboxBlocked = Boolean(
       extSandboxBlocked ||
         extRulesFileInfo.status === 'sandbox_blocked' ||
         extLocalRulesFileInfo.status === 'sandbox_blocked' ||
         extRollbackCheckScriptInfo.status === 'sandbox_blocked' ||
+        extPolicyInfo.status === 'sandbox_blocked' ||
         prepDraftsState === 'blocked',
     );
 
@@ -3569,6 +3620,7 @@ export function inspectSetup(
       if (globalRulesFileInfo.status === 'unsafe') reasons.add('unsafe_global_rules_file');
       state = 'broken';
     } else {
+      addPolicyReason(reasons, extPolicyInfo);
       if (extRulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
       else if (extRulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
       if (extLocalRulesFileInfo.status === 'unsafe') reasons.add('unsafe_local_rules_file');
@@ -3602,6 +3654,7 @@ export function inspectSetup(
             extPaths,
             extRulesFileInfo,
             extRollbackCheckScriptInfo,
+            extPolicyInfo,
             globalRulesFileInfo,
             extLocalRulesFileInfo,
           );
@@ -3646,6 +3699,7 @@ export function inspectSetup(
       globalRulesFile: globalRulesFileInfo,
       localRulesFile: extLocalRulesFileInfo,
       rollbackCheckScript: extRollbackCheckScriptInfo,
+      changeTieringPolicyFile: extPolicyInfo,
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
@@ -3682,13 +3736,21 @@ export function inspectSetup(
       ...options,
       forbiddenPaths: [...forbiddenPaths, DEFAULT_RULES_FILE, rulesFile, DEFAULT_LOCAL_RULES_FILE].filter(Boolean),
     });
+    const policyInfo = inspectPolicy(realRoot, inspectOptionalFile(
+      realRoot, mainInfo.value?.changeTieringPolicyFile, DEFAULT_POLICY, {
+        ...options,
+        forbiddenPaths: [...forbiddenPaths, DEFAULT_RULES_FILE, rulesFile, DEFAULT_LOCAL_RULES_FILE,
+          DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
+      },
+    ), policySchema, options);
+    addPolicyReason(reasons, policyInfo);
     if (rulesFileInfo.status === 'missing') reasons.add('missing_rules_file');
     else if (rulesFileInfo.status === 'unsafe') reasons.add('unsafe_rules_file');
     if (localRulesFileInfo.status === 'unsafe') reasons.add('unsafe_local_rules_file');
     if (globalRulesFileInfo.status === 'unsafe') reasons.add('unsafe_global_rules_file');
     if (rollbackCheckScriptInfo.status === 'missing') reasons.add('missing_rollback_check_script');
     else if (rollbackCheckScriptInfo.status === 'unsafe') reasons.add('unsafe_rollback_check_script');
-    return { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo };
+    return { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo, policyInfo };
   }
 
   if (mainInfo.status === 'missing') {
@@ -3711,7 +3773,7 @@ export function inspectSetup(
     if (entrypointInfo.status === 'unsafe') reasons.add('unsafe_entrypoint');
     if (ofiddGitignoreInfo.status === 'unsafe') reasons.add('unsafe_ofidd_gitignore');
     if (rootGitignoreInfo.status === 'unsafe') reasons.add('unsafe_root_gitignore');
-    const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons, {
+    const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo, policyInfo } = inspectRepositoryFiles(reasons, {
       requireLocalIgnored: priorEvidence.length > 0,
     });
 
@@ -3754,6 +3816,7 @@ export function inspectSetup(
         globalRulesFile: globalRulesFileInfo,
         localRulesFile: localRulesFileInfo,
         rollbackCheckScript: rollbackCheckScriptInfo,
+        changeTieringPolicyFile: policyInfo,
         templates: {},
         recordedManifestVerified: false,
         missingTemplateKeys: [],
@@ -3786,6 +3849,7 @@ export function inspectSetup(
       globalRulesFile: globalRulesFileInfo,
       localRulesFile: localRulesFileInfo,
       rollbackCheckScript: rollbackCheckScriptInfo,
+      changeTieringPolicyFile: policyInfo,
       templates: {},
       recordedManifestVerified: false,
       missingTemplateKeys: [],
@@ -3958,13 +4022,14 @@ export function inspectSetup(
     }
   }
 
-  const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo } = inspectRepositoryFiles(reasons, {
+  const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo, policyInfo } = inspectRepositoryFiles(reasons, {
     requireLocalIgnored: true,
   });
   if (effective) {
     effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
     effective.globalRulesFile = globalRulesFileInfo.status === 'ok' ? globalRulesFileInfo.path : null;
     effective.localRulesFile = localRulesFileInfo.status === 'ok' ? localRulesFileInfo.path : null;
+    effective.changeTieringPolicyFile = policyInfo.status === 'ok' ? policyInfo.path : null;
     effective.rollbackCheckScript = rollbackCheckScriptInfo.status === 'ok' ? rollbackCheckScriptInfo.path : null;
   }
 
@@ -4007,6 +4072,7 @@ export function inspectSetup(
     globalRulesFile: globalRulesFileInfo,
     localRulesFile: localRulesFileInfo,
     rollbackCheckScript: rollbackCheckScriptInfo,
+    changeTieringPolicyFile: policyInfo,
     templates: templatesReport,
     recordedManifestVerified,
     missingTemplateKeys,
