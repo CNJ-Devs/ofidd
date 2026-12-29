@@ -15,6 +15,7 @@ if [[ "$git_helpers" = /* && -f "$git_helpers/git" && -x "$git_helpers/git" ]]; 
 fi
 export OFIDD_HOME="$tmp_ofidd_home" TMP_AJV="$tmp_ajv"
 unset XDG_CONFIG_HOME
+node skills/ofidd/scripts/check-hygiene.mjs --repo . --scope repo --offline --format table
 node --test tests/change-tiering/*.test.mjs &
 tiering_pid=$!
 node --test tests/hygiene/*.test.mjs &
