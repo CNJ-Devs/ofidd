@@ -2,6 +2,8 @@
 # frozen_string_literal: true
 
 require "json"
+require "shellwords"
+require "uri"
 require "yaml"
 
 Dir.chdir(File.expand_path("..", __dir__))
@@ -120,11 +122,23 @@ assert(valid_tg_ref, "#{tg_cfg_path}: ref must be an immutable commit SHA or Sem
 if tg.key?("$schema")
   schema_uri = tg["$schema"]
   assert(
-    schema_uri.is_a?(String) && schema_uri.match?(/\A[^\s\u0000-\u001f\u007f\u0085\u2028\u2029]+\z/),
+    schema_uri.is_a?(String) && !schema_uri.empty? && !schema_uri.match?(/[\u0000-\u0020\u007f\u0085\u2028\u2029]/),
     "#{tg_cfg_path}: $schema must be a valid non-empty URI string"
   )
-  if schema_uri.match?(%r{\Ahttps?://raw\.githubusercontent\.com/CNJ-Devs/trust-gates/}i)
-    schema_ref = schema_uri[%r{\Ahttps://raw\.githubusercontent\.com/CNJ-Devs/trust-gates/(.+?)/skills/trust-gates/assets/templates/trust-gates\.schema\.json\z}i, 1]
+  parsed_schema_uri = begin
+    URI.parse(schema_uri)
+  rescue URI::InvalidURIError
+    nil
+  end
+  assert(!parsed_schema_uri.nil?, "#{tg_cfg_path}: $schema must be a syntactically valid URI (#{schema_uri.inspect})")
+  if parsed_schema_uri.host && parsed_schema_uri.host.downcase == "raw.githubusercontent.com" &&
+     parsed_schema_uri.path.to_s.match?(%r{\A/CNJ-Devs/trust-gates/}i)
+    assert(
+      parsed_schema_uri.scheme == "https" && parsed_schema_uri.port == 443 && parsed_schema_uri.userinfo.nil? &&
+      parsed_schema_uri.query.nil? && parsed_schema_uri.fragment.nil?,
+      "#{tg_cfg_path}: $schema must use canonical https raw.githubusercontent.com URL without custom port/query/fragment (#{schema_uri.inspect})"
+    )
+    schema_ref = parsed_schema_uri.path[%r{\A/CNJ-Devs/trust-gates/(.+?)/skills/trust-gates/assets/templates/trust-gates\.schema\.json\z}i, 1]
     assert(
       !schema_ref.nil? && schema_ref == tg_ref,
       "#{tg_cfg_path}: $schema ref (#{schema_ref || "<invalid>"}) != ref (#{tg_ref})"
@@ -136,7 +150,9 @@ if tg.key?("receiptPath")
   rp = tg["receiptPath"]
   valid_rp = rp.nil? || (
     rp.is_a?(String) &&
-    rp.match?(/\A[^\s\u0000-\u001f\u007f\u0085\u2028\u2029](?:[^\u0000-\u001f\u007f\u0085\u2028\u2029]*[^\s\u0000-\u001f\u007f\u0085\u2028\u2029])?\z/) &&
+    !rp.empty? &&
+    !rp.match?(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/) &&
+    !rp.match?(/\A\s|\s\z/) &&
     !rp.match?(/\A~[\\\/]*\z/) &&
     !rp.match?(/[\\\/]\z/) &&
     !rp.match?(/(?:\A|[\\\/])\.{1,2}\z/)
@@ -147,7 +163,9 @@ end
 if tg.key?("rulesFile")
   rf = tg["rulesFile"]
   valid_rf = rf.is_a?(String) &&
-    rf.match?(/\A[^\/\\\s\u0000-\u001f\u007f\u0085\u2028\u2029](?:[^\\\u0000-\u001f\u007f\u0085\u2028\u2029]*[^\/\\\s\u0000-\u001f\u007f\u0085\u2028\u2029])?\z/) &&
+    !rf.empty? &&
+    !rf.match?(/[\\\u0000-\u001f\u007f\u0085\u2028\u2029]/) &&
+    !rf.match?(/\A[\/\s]|[\/\s]\z/) &&
     !rf.match?(/(?:\A|\/)\.\.?(?:\/|\z)/) &&
     !rf.match?(/(?:\A|\/)\.git\.*(?:\/|\z)/i) &&
     !rf.match?(/\A[A-Za-z]:/) &&
@@ -184,31 +202,115 @@ tg["gates"].each do |g|
   end
 end
 
+def strip_shell_comments(line)
+  out = +""
+  quote = nil
+  escaped = false
+  line.each_char.with_index do |ch, idx|
+    if escaped
+      out << ch
+      escaped = false
+    elsif quote == "'"
+      out << ch
+      quote = nil if ch == "'"
+    elsif quote == '"'
+      if ch == "\\"
+        out << ch
+        escaped = true
+      else
+        out << ch
+        quote = nil if ch == '"'
+      end
+    elsif ch == "\\"
+      out << ch
+      escaped = true
+    elsif ch == "'" || ch == '"'
+      out << ch
+      quote = ch
+    elsif ch == "#" && (idx == 0 || line[idx - 1].match?(/\s/))
+      break
+    else
+      out << ch
+    end
+  end
+  out
+end
+
+def split_shell_commands(script)
+  commands = []
+  joined = script.gsub(/\\\r?\n/, "")
+  joined.each_line do |raw_line|
+    clean = strip_shell_comments(raw_line).strip
+    next if clean.empty?
+
+    tokens = begin
+      Shellwords.shellsplit(clean)
+    rescue ArgumentError
+      clean.split(/\s+/)
+    end
+    current = []
+    tokens.each do |tok|
+      if %w[&& || ; |].include?(tok)
+        commands << current unless current.empty?
+        current = []
+      else
+        current << tok
+      end
+    end
+    commands << current unless current.empty?
+  end
+  commands
+end
+
 verify_wf = YAML.safe_load(File.read(".github/workflows/verify.yml"))
 assert(verify_wf.is_a?(Hash) && verify_wf["jobs"].is_a?(Hash), ".github/workflows/verify.yml: missing jobs mapping")
-wf_run_scripts = verify_wf["jobs"].values.flat_map do |job|
+wf_commands = verify_wf["jobs"].values.flat_map do |job|
   steps = job.is_a?(Hash) && job["steps"].is_a?(Array) ? job["steps"] : []
-  steps.filter_map do |s|
-    next unless s.is_a?(Hash) && s["run"].is_a?(String)
+  steps.map { |s| s.is_a?(Hash) && s["run"].is_a?(String) ? s["run"] : nil }.compact.flat_map { |cmd| split_shell_commands(cmd) }
+end
 
-    s["run"].lines.reject { |l| l.lstrip.start_with?("#") }.join
-  end
-end
-wf_tg_tokens = wf_run_scripts.flat_map do |cmd|
-  cmd.scan(/(?:github:|https?:\/\/(?:codeload\.)?github\.com\/)CNJ-Devs\/trust-gates[^\s'"`;|&()]*/i)
-end
+expected_codeload_url = "https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/#{tg_ref}"
+wf_tg_tokens = wf_commands.flatten.select { |tok| tok.match?(/CNJ-Devs\/trust-gates/i) }
 assert(!wf_tg_tokens.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
 wf_tg_tokens.each do |tok|
-  pin = tok[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
+  url = tok.sub(/\A--package=/, "")
+  pin = url[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
   label = (pin.nil? || pin.empty?) ? "<unpinned-or-unsupported:#{tok}>" : pin
   assert(
     !pin.nil? && pin == tg_ref,
-    ".github/workflows/verify.yml trust-gates ref (#{label}) != #{tg_cfg_path} ref (#{tg_ref}); use https://codeload.github.com/CNJ-Devs/trust-gates/tar.gz/<ref>"
+    ".github/workflows/verify.yml trust-gates ref (#{label}) != #{tg_cfg_path} ref (#{tg_ref}); use #{expected_codeload_url}"
   )
 end
+
+has_pinned_runner = wf_commands.any? do |tokens|
+  cmd_start = tokens.index { |t| !t.match?(/\A[A-Za-z_][A-Za-z0-9_]*=/) }
+  next false if cmd_start.nil?
+
+  cmd_argv = tokens[cmd_start..-1]
+  next false unless cmd_argv.first == "npx"
+
+  dash_idx = cmd_argv.index("--")
+  opt_tokens = dash_idx ? cmd_argv[1...dash_idx] : cmd_argv[1..-1]
+  run_tokens = dash_idx ? cmd_argv[(dash_idx + 1)..-1] : cmd_argv[1..-1]
+  has_tg_run = dash_idx ? (run_tokens && run_tokens.first == "trust-gates-run") : run_tokens.include?("trust-gates-run")
+  next false unless has_tg_run
+
+  pkg_values = []
+  opt_tokens.each_with_index do |tok, i|
+    if tok.start_with?("--package=")
+      pkg_values << tok.sub(/\A--package=/, "")
+    elsif (tok == "--package" || tok == "-p") && i + 1 < opt_tokens.length
+      pkg_values << opt_tokens[i + 1]
+    end
+  end
+  pkg_values.any? do |val|
+    pin = val[%r{\Ahttps://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/([^\s'"`;|&()]+)\z}i, 1]
+    !pin.nil? && pin == tg_ref
+  end
+end
 assert(
-  wf_run_scripts.any? { |cmd| cmd.include?("trust-gates-run") && cmd.match?(%r{(?i:https://codeload\.github\.com/CNJ-Devs/trust-gates/tar\.gz/)#{Regexp.escape(tg_ref)}(?=$|[\s'"`;|&()])}) },
-  ".github/workflows/verify.yml must run trust-gates-run from the pinned codeload tarball ref (#{tg_ref})"
+  has_pinned_runner,
+  ".github/workflows/verify.yml must run `npx ... --package=#{expected_codeload_url} -- trust-gates-run ...` in a single executable command"
 )
 
 puts "yaml_files=#{ymls.length} json_templates=#{json_templates.length} labels=#{labels.length} issue_templates=#{issue_templates.length} skills=#{skill_files.length} desc_lens=#{desc_lens.join(",")} trust_gates=#{tg["gates"].length}"
