@@ -21,3 +21,7 @@ Before opening or updating a PR—and after any subsequent edits before merge—
 
 - Uncommitted edits (local ratchet against `HEAD`): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo .`
 - Before opening or updating a PR (local-first branch ratchet across all branch commits; add `--human-approved` only for explicitly human-authorized gate changes): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo . --branch --base "$(git merge-base main HEAD)"` (or `npx --yes --package=https://github.com/CNJ-Devs/trust-gates/archive/<ref>.tar.gz -- trust-gates-run --repo . --branch --base "$(git merge-base main HEAD)"` using the pinned `ref` from `.trust-gates/config.json`).
+
+## White-Box Alignment & Review (`truth-lines`)
+
+For non-trivial changes in this repository, use the [`truth-lines`](https://github.com/CNJ-Devs/truth-lines) companion skill for pre-code alignment (when applicable) and post-green independent white-box review alongside the deterministic checks above. If it is not installed locally, install it (e.g., `npx skills add CNJ-Devs/truth-lines`) or consult the link above; if unavailable or offline, fall back directly to [`skills/ofidd/playbooks/write.md`](skills/ofidd/playbooks/write.md).
