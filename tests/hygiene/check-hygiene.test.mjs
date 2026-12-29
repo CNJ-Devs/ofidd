@@ -1,0 +1,659 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { formatTable, HYGIENE_CHECKS, runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
+import { buildManifest, CASE_FOLD, renderTemplates } from '../../skills/ofidd/scripts/render-templates.mjs';
+
+const exec = promisify(execFile);
+const script = new URL('../../skills/ofidd/scripts/check-hygiene.mjs', import.meta.url);
+const ids = [
+  'doc-headers', 'doc-links', 'empty-placeholders', 'duplicate-entrypoints',
+  'git-tracking-boundary', 'review-notes', 'todo-anchors',
+];
+const warn = { severity: 'warn', path: 'a.txt', line: null, message: 'warning', fix: 'fix' };
+const block = { severity: 'block', path: 'b.txt', line: 1, message: 'blocking' };
+const check = (id, status, ...findings) => ({ id, run: async () => ({ status, findings }) });
+
+// Avoid the platform launcher only when Git itself supplies an executable.
+function gitSearchPath() {
+  const env = { ...process.env, GIT_EXEC_PATH: undefined };
+  const dir = execFileSync('git', ['--exec-path'], { env, encoding: 'utf8' }).trim();
+  const binary = path.join(dir, 'git');
+  try {
+    if (!path.isAbsolute(dir) || !fs.statSync(binary).isFile()) return env.PATH;
+    fs.accessSync(binary, fs.constants.X_OK);
+    return [dir, env.PATH].filter(Boolean).join(path.delimiter);
+  } catch {
+    return env.PATH;
+  }
+}
+
+const gitPath = gitSearchPath();
+
+function fixture(t) {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hygiene-')));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const home = fs.mkdtempSync(path.join(os.homedir(), '.ofidd-hygiene-test-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined, PATH: gitPath };
+  if (process.platform === 'win32') env.USERPROFILE = home;
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/i.test(key)) env[key] = undefined;
+  }
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+    '-c', 'commit.gpgSign=false', ...args], { env, encoding: 'utf8', stdio: 'pipe' });
+  const write = (file, text = file) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text);
+  };
+  git('init', '-q');
+  const commit = message => {
+    git('add', '-A');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD').trim();
+  };
+  const node = (...args) => exec(process.execPath, args, { cwd: repo, env });
+  const cli = (...args) => node(fileURLToPath(script), ...args);
+  const run = options => runHygieneChecks({ repo, env, homeDir: home, ...options });
+  const context = async (options = {}) => {
+    let captured;
+    const report = await run({
+      ...options,
+      modules: [{ id: 'probe', run(ctx) { captured = ctx; return { status: 'pass', findings: [] }; } }],
+    });
+    assert.equal(report.exitCode, 0, JSON.stringify(report.results));
+    return captured;
+  };
+  return { repo, home, env, git, write, commit, cli, node, run, context };
+}
+
+test('CLI registers seven modules, validates every selection and keeps registry order', async t => {
+  const { cli } = fixture(t);
+  assert.ok(Object.isFrozen(HYGIENE_CHECKS));
+  assert.deepEqual(HYGIENE_CHECKS.map(check => check.id), ids);
+  for (const module of HYGIENE_CHECKS) {
+    assert.ok(module.description.trim());
+    assert.equal(typeof module.run, 'function');
+  }
+  const invalid = [
+    ['--unknown'], ['--checks', 'invalid', '--checks', 'doc-links'], ['--in-repo', '--external'], ['--format', 'invalid'],
+  ];
+  const [help, json, table] = await Promise.all([
+    cli('--help'),
+    cli('--offline', '--checks', 'doc-links', '--checks', 'doc-headers,doc-links', '--format', 'json'),
+    cli('--format', 'table', '--checks', 'doc-links'),
+    ...invalid.map(args => assert.rejects(cli(...args), err =>
+      err.code === 2 && err.stdout === '' && JSON.parse(err.stderr).status === 'error', args.join(' '))),
+  ]);
+  assert.match(help.stdout, /Usage: check-hygiene\.mjs/);
+  for (const id of ids) assert.ok(help.stdout.includes(id));
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.scope, 'diff');
+  assert.equal(report.activeMode, 'in-repo');
+  assert.equal(report.exitCode, 0);
+  assert.deepEqual(report.scopeFiles, []);
+  assert.deepEqual(report.results.map(r => r.id), ['doc-headers', 'doc-links']);
+  assert.equal(table.stdout, 'CHECK\tSTATUS\tFINDINGS\ndoc-links\tpass\t0\n');
+});
+
+test('API rejects invalid arguments, non-root paths and broken setup', async t => {
+  const { run, write, repo, home } = fixture(t);
+  write('nested/file');
+  for (const options of [
+    { checks: '' }, { checks: 'doc-links,invalid' }, { inRepo: true, externalDir: home }, { scope: 'invalid' },
+    { head: 'HEAD' }, { scope: 'repo', base: 'HEAD' }, { base: 'unknown-ref' }, { repo: home },
+    { repo: path.join(repo, 'nested') }, { entrypoint: '../outside' }, { externalDir: repo }, { remote: 'absent' },
+  ]) await assert.rejects(run(options));
+  write('.ofidd/config.json', '{');
+  await assert.rejects(run({ inRepo: true }), /broken setup/);
+  await assert.rejects(run({ env: { PATH: home } }), { code: 'ENOENT' });
+});
+
+test('unborn HEAD, frozen helpers, case-insensitive roots and in-repo path tracking', async t => {
+  const { repo, run, write, git, commit, env } = fixture(t);
+  write('.ofidd/rules.md', 'Rules');
+  await assert.rejects(run({ inRepo: true }), /Untracked rules file/);
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/scripts/rollback-check.mjs', 'throw new Error("must not execute")');
+  git('add', '.ofidd');
+  write('new.txt');
+  const alternate = path.join(path.dirname(repo), path.basename(repo).toUpperCase());
+  const seen = [];
+  const result = await run({
+    repo: fs.existsSync(alternate) ? alternate : repo, inRepo: true, offline: true, entrypoint: 'CUSTOM.md',
+    env: { ...env, GIT_DIR: '/invalid', GIT_WORK_TREE: '/invalid' },
+    modules: ['one', 'two'].map(id => ({ id, run(ctx) { seen.push(ctx); return { status: 'pass', findings: [] }; } })),
+  });
+  assert.equal(result.exitCode, 0);
+  const [ctx, other] = seen;
+  assert.equal(ctx, other);
+  assert.equal(fs.statSync(ctx.repoRoot).ino, fs.statSync(repo).ino);
+  assert.equal(ctx.entrypoint, 'CUSTOM.md');
+  assert.equal(ctx.rulesFile, '.ofidd/rules.md');
+  assert.equal(ctx.rollbackCheckScript, '.ofidd/scripts/rollback-check.mjs');
+  assert.equal(ctx.externalDir, null);
+  assert.equal(ctx.offline, true);
+  assert.equal(ctx.baseCommit, null);
+  assert.equal(ctx.headCommit, null);
+  assert.deepEqual(ctx.changes.map(c => c.status), ['added', 'added', 'added', 'untracked']);
+  assert.ok(ctx.changes.every(c => c.addedLines === null));
+  for (const value of [ctx, ctx.scopeFiles, ctx.allTrackedFiles, ctx.changes, ctx.changes[0], ctx.inspectFile,
+    ctx.readFile, ctx.inspection, ctx.inspection.config.main]) assert.ok(Object.isFrozen(value));
+  write('.ofidd/config.json', '{}');
+  commit('track config');
+  git('rm', '-q', '.ofidd/config.json');
+  await assert.rejects(run({ inRepo: true }), /missing_ofidd_config/);
+});
+
+test('historical inventory, blob reads, and changed line numbers come from the selected commits', async t => {
+  const { repo, write, git, commit, context, run } = fixture(t);
+  const odd = 'nested/tab\tand\nnewline.txt';
+  write('a.txt', 'one\ntwo\nthree\nfour\nfive\n');
+  write(odd, 'before\n');
+  write('removed');
+  write('changed-type');
+  const base = commit('base');
+  write('a.txt', 'first\ntwo\nthree\nextra\nfour\nlast\n');
+  write(odd, 'after\nsecond\n');
+  git('rm', '-q', 'removed', 'changed-type');
+  fs.symlinkSync('a.txt', path.join(repo, 'changed-type'));
+  write('only at head');
+  git('update-index', '--add', '--cacheinfo', `160000,${base},submodule`);
+  git('add', 'a.txt', odd, 'changed-type', 'only at head');
+  git('commit', '-qm', 'selected head');
+  const head = git('rev-parse', 'HEAD').trim();
+  git('rm', '-q', 'only at head', 'changed-type');
+  write('changed-type', 'now regular');
+  write('a.txt', 'later\n');
+  write('later');
+  fs.mkdirSync(path.join(repo, '.ofidd'));
+  fs.symlinkSync('../a.txt', path.join(repo, '.ofidd/rules.md'));
+  git('add', 'changed-type', 'later', 'a.txt', '.ofidd/rules.md');
+  git('commit', '-qm', 'different checkout');
+  fs.unlinkSync(path.join(repo, '.ofidd/rules.md'));
+  write('staged');
+  git('add', 'staged');
+
+  const ctx = await context({ base: 'HEAD^^', head: 'HEAD^' });
+  assert.equal(ctx.snapshotMode, 'commit');
+  assert.equal(ctx.baseCommit, base);
+  assert.equal(ctx.headCommit, head);
+  assert.deepEqual(ctx.allTrackedFiles, ['a.txt', 'changed-type', odd, 'only at head', 'submodule']);
+  assert.deepEqual(ctx.changes, [
+    { path: 'a.txt', status: 'modified', addedLines: [1, 4, 6] },
+    { path: 'changed-type', status: 'typechange', addedLines: null },
+    { path: odd, status: 'modified', addedLines: [1, 2] },
+    { path: 'only at head', status: 'added', addedLines: null },
+    { path: 'removed', status: 'deleted', addedLines: [] },
+    { path: 'submodule', status: 'added', addedLines: null },
+  ]);
+  assert.deepEqual(ctx.scopeFiles, ctx.changes.map(c => c.path));
+  assert.ok(Object.isFrozen(ctx.changes[0].addedLines));
+  assert.equal(ctx.readFile('a.txt'), 'first\ntwo\nthree\nextra\nfour\nlast\n');
+  assert.equal(ctx.readFile('only at head'), 'only at head');
+  assert.equal(ctx.inspectFile('a.txt').kind, 'file');
+  assert.deepEqual(ctx.inspectFile('nested'), { exists: true, kind: 'dir' });
+  assert.equal(ctx.inspectFile('SUBMODULE').kind, 'missing');
+  for (const file of ['a.txt/child', 'changed-type/child', 'submodule/child']) {
+    assert.equal(ctx.inspectFile(file).kind, 'unsafe');
+    assert.throws(() => ctx.readFile(file));
+  }
+  assert.deepEqual(ctx.inspectFile('changed-type'), { exists: true, kind: 'symlink', symlinkTarget: 'a.txt' });
+  assert.equal(ctx.inspectFile('submodule').kind, 'gitlink');
+  for (const file of ['removed', 'staged', 'later']) assert.deepEqual(ctx.inspectFile(file), { exists: false, kind: 'missing' });
+  for (const file of ['../outside', '.git/config', 'changed-type', 'removed', 'submodule']) assert.throws(() => ctx.readFile(file));
+  write('.ofidd/rules.md');
+  git('add', '.ofidd/rules.md');
+  await assert.rejects(run({ base, head }), /Untracked rules file/);
+  await assert.rejects(run({ base, head: 'HEAD' }), /regular file/);
+});
+
+test('worktree combines staged and unstaged edits, guards symlinks and keeps repo scope tracked', async t => {
+  const { repo, write, git, commit, context } = fixture(t);
+  write('a.txt', 'a\nb\nc\n');
+  write('deleted');
+  write('changed-type');
+  const base = commit('base');
+  git('update-index', '--add', '--cacheinfo', `160000,${base},submodule`);
+  write('a.txt', 'A\nb\nc\n');
+  write('staged');
+  git('add', 'a.txt', 'staged');
+  write('a.txt', 'A\nb\nC\n');
+  git('rm', '-q', 'deleted');
+  fs.unlinkSync(path.join(repo, 'changed-type'));
+  fs.symlinkSync('a.txt', path.join(repo, 'changed-type'));
+  write('nested/new\nfile');
+  fs.symlinkSync('nested', path.join(repo, 'linked-dir'));
+  fs.mkdirSync(path.join(repo, 'submodule'));
+  const ctx = await context();
+  assert.equal(ctx.snapshotMode, 'worktree');
+  assert.deepEqual(ctx.changes, [
+    { path: 'a.txt', status: 'modified', addedLines: [1, 3] },
+    { path: 'changed-type', status: 'typechange', addedLines: null },
+    { path: 'deleted', status: 'deleted', addedLines: [] },
+    { path: 'linked-dir', status: 'untracked', addedLines: null },
+    { path: 'nested/new\nfile', status: 'untracked', addedLines: null },
+    { path: 'staged', status: 'added', addedLines: null },
+    { path: 'submodule', status: 'added', addedLines: null },
+  ]);
+  assert.equal(ctx.inspectFile('nested').kind, 'dir');
+  assert.equal(ctx.inspectFile('submodule').kind, 'gitlink');
+  assert.equal(ctx.inspectFile('deleted').kind, 'missing');
+  assert.equal(ctx.inspectFile('a.txt').kind, 'file');
+  assert.deepEqual(ctx.inspectFile('changed-type'), { exists: true, kind: 'symlink', symlinkTarget: 'a.txt' });
+  assert.equal(ctx.readFile('a.txt'), 'A\nb\nC\n');
+  for (const file of ['../outside', '.git/config', 'linked-dir/new\nfile']) assert.equal(ctx.inspectFile(file).kind, 'unsafe');
+  for (const file of ['deleted', 'changed-type', 'submodule', 'linked-dir/new\nfile', '.git/config']) assert.throws(() => ctx.readFile(file));
+  const from = await context({ base });
+  assert.equal(from.snapshotMode, 'worktree');
+  assert.equal(from.headCommit, null);
+  assert.deepEqual(from.scopeFiles, ['a.txt', 'changed-type', 'deleted', 'staged', 'submodule']);
+  const all = await context({ scope: 'repo' });
+  assert.equal(all.changes, null);
+  assert.deepEqual(all.scopeFiles, ['a.txt', 'changed-type', 'staged', 'submodule']);
+  assert.deepEqual(all.scopeFiles, all.allTrackedFiles);
+  write('submodule/private.txt');
+  const alias = CASE_FOLD ? 'SUBMODULE' : 'submodule';
+  assert.equal(ctx.inspectFile(alias + '/private.txt').kind, 'unsafe');
+  assert.throws(() => ctx.readFile(alias + '/private.txt'));
+  if (fs.existsSync(path.join(repo, alias))) assert.equal(ctx.inspectFile(alias).kind, 'gitlink');
+  fs.rmSync(path.join(repo, 'submodule'), { recursive: true });
+  assert.deepEqual(ctx.inspectFile('submodule'), { exists: false, kind: 'missing' });
+  fs.symlinkSync('nested', path.join(repo, 'submodule'));
+  assert.deepEqual(ctx.inspectFile('submodule'), { exists: true, kind: 'symlink', symlinkTarget: 'nested' });
+  fs.unlinkSync(path.join(repo, 'submodule'));
+  write('submodule', 'not a directory');
+  assert.equal(ctx.inspectFile('submodule').kind, 'unsafe');
+  assert.throws(() => ctx.readFile('submodule'));
+});
+
+test('modified lines stay aligned across reverted, binary, mode-only and deletion-only changes', async t => {
+  const { repo, git, write, commit, context } = fixture(t);
+  git('config', 'diff.autoRefreshIndex', 'false');
+  git('config', 'core.filemode', 'true');
+  write('binary', 'old\0blob');
+  write('deleted-lines', 'keep\nremove\n');
+  write('mode');
+  write('reverted', 'original');
+  write('text', 'same\nold\n');
+  commit('base');
+  write('reverted', 'staged');
+  git('add', 'reverted');
+  write('reverted', 'original');
+  write('binary', 'new\0blob');
+  write('deleted-lines', 'keep\n');
+  fs.chmodSync(path.join(repo, 'mode'), 0o755);
+  write('text', 'same\nnew\n');
+  const index = fs.readFileSync(path.join(repo, '.git/index'));
+  const ctx = await context();
+  assert.deepEqual(ctx.changes, ['binary', 'deleted-lines', 'mode', 'reverted', 'text'].map(path => ({
+    path, status: 'modified', addedLines: path === 'text' ? [2] : [],
+  })));
+  const fromHead = await context({ base: 'HEAD' });
+  assert.deepEqual(fromHead.changes, ctx.changes.filter(change => change.path !== 'reverted'));
+  assert.deepEqual(fs.readFileSync(path.join(repo, '.git/index')), index);
+});
+
+test('external binding paths stay separate and footprint enforcement is independent of selection', async t => {
+  const { repo, home, git, write, commit, run, context } = fixture(t);
+  write('a.txt');
+  commit('initial');
+  git('remote', 'add', 'upstream', 'https://example.com/team/project.git');
+  write('a.txt', 'changed');
+  const externalDir = path.join(home, 'binding');
+  fs.mkdirSync(path.join(externalDir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(externalDir, 'rules.md'), 'Rules');
+  fs.writeFileSync(path.join(externalDir, 'scripts/rollback-check.mjs'), 'throw new Error("must not execute")');
+  const options = { externalDir, remote: 'upstream' };
+  const snapshot = () => fs.readdirSync(repo, { recursive: true }).sort().map(name => {
+    const file = path.join(repo, name);
+    const stat = fs.statSync(file);
+    return [name, stat.mtimeMs, stat.isFile() ? fs.readFileSync(file) : null];
+  });
+  const before = snapshot();
+  const unbound = await context(options);
+  assert.equal(unbound.activeMode, 'external');
+  assert.equal(unbound.inspection.state, 'uninitialized');
+  assert.equal(unbound.externalDir, null);
+  assert.equal(unbound.externalRulesFile, null);
+  assert.equal(unbound.externalRollbackCheckScript, null);
+  fs.writeFileSync(path.join(externalDir, 'config.json'), JSON.stringify({
+    version: 1, ref: 'v0.1.0', repoId: 'example.com/team/project',
+  }));
+  const bound = await context(options);
+  assert.equal(bound.externalDir, externalDir);
+  assert.equal(bound.externalRulesFile, 'rules.md');
+  assert.equal(bound.externalRollbackCheckScript, 'scripts/rollback-check.mjs');
+  for (const ctx of [unbound, bound]) {
+    assert.equal(ctx.rulesFile, null);
+    assert.equal(ctx.rollbackCheckScript, null);
+    assert.equal(ctx.offline, false);
+    assert.deepEqual(ctx.scopeFiles, ['a.txt']);
+  }
+  assert.deepEqual(snapshot(), before);
+  write('ofidd.json', '{}');
+  git('add', 'ofidd.json');
+  const selection = { ...options, checks: 'chosen', modules: [check('chosen', 'pass'), check('other', 'pass')] };
+  const report = await run({ ...selection, base: 'HEAD' });
+  assert.equal(report.exitCode, 1);
+  assert.deepEqual(report.results.map(r => r.id), ['external-footprint', 'chosen']);
+  assert.equal(report.results[0].status, 'fail');
+  assert.equal(report.results[0].findings.length, 1);
+  assert.equal(report.results[0].findings[0].severity, 'block');
+  assert.equal(report.results[0].findings[0].path, 'ofidd.json');
+  write('ofidd.local.json', '{}');
+  write('ofidd.external.json', '{}');
+  write('nested/ofidd.json', '{}');
+  commit('committed footprint');
+  const range = await run({ ...selection, external: true, base: 'HEAD^', head: 'HEAD' });
+  assert.equal(range.exitCode, 1);
+  assert.equal(range.results[0].id, 'external-footprint');
+  assert.deepEqual(range.results[0].findings.map(f => f.path).sort(), ['ofidd.external.json', 'ofidd.json', 'ofidd.local.json']);
+  write('.ofidd/rules.md', 'Local rules');
+  const withRules = commit('add in-repo rules');
+  git('rm', '-q', '.ofidd/rules.md', 'ofidd.json', 'ofidd.local.json', 'ofidd.external.json');
+  git('commit', '-qm', 'remove footprint');
+  // The clean checkout keeps the live directory scan from satisfying the historical assertion.
+  const historical = await run({ ...selection, external: true, base: 'HEAD~3', head: withRules });
+  assert.equal(historical.exitCode, 1);
+  assert.equal(historical.results[0].id, 'external-footprint');
+  assert.deepEqual(historical.results[0].findings.map(f => f.path).sort(),
+    ['.ofidd', 'ofidd.external.json', 'ofidd.json', 'ofidd.local.json']);
+  assert.equal((await run({ ...selection, base: 'HEAD^', head: 'HEAD' })).exitCode, 0);
+  write('.git/info/exclude', '[[:alpha:]]mp/\n');
+  await assert.rejects(run(selection), /git_exclude_scan_incomplete/);
+});
+
+test('external ranges inspect committed ignore rules, rendered templates and the selected entrypoint', async t => {
+  const { home, git, write, commit, run, cli } = fixture(t);
+  git('remote', 'add', 'origin', 'https://example.com/team/project.git');
+  const externalDir = path.join(home, 'binding');
+  const entrypoint = 'GUIDE.md';
+  write(entrypoint, 'Project guide');
+  const base = commit('clean base');
+  const copied = '.github/ISSUE_TEMPLATE/feature.yml';
+  const edited = '.gitlab/merge_request_templates/Default.md';
+  write(entrypoint, 'Follow ofidd here');
+  write('.gitignore', '/nested/.OFIDD/\n');
+  write(copied, renderTemplates('github')[copied].replaceAll('\n', '\r\n'));
+  write(edited, 'Custom Commit-Locked Source Anchor');
+  write('.github/pull_request_template.md', 'Project template');
+  const head = commit('add external footprint');
+  write('.gitignore', '[[:alpha:]]mp/\n');
+  const unsupported = commit('unsupported ignore syntax');
+  write(entrypoint, 'Project guide');
+  write('.gitignore', '!ofidd.json\n');
+  write(copied, 'Custom feature');
+  write(edited, 'Custom merge request');
+  commit('clean checkout');
+  const options = { external: true, externalDir, base, entrypoint, checks: 'doc-links' };
+  const report = await run({ ...options, head });
+  assert.equal(report.activeMode, 'external');
+  assert.equal(report.exitCode, 1);
+  assert.equal(report.results[0].id, 'external-footprint');
+  assert.deepEqual(report.results[0].findings.map(f => f.path).sort(), ['.gitignore', copied, edited, entrypoint].sort());
+  assert.equal((await run({ ...options, head: 'HEAD' })).exitCode, 0);
+  await assert.rejects(cli('--external', '--external-dir', externalDir, '--entrypoint', entrypoint,
+    '--base', base, '--head', unsupported), err =>
+    err.code === 2 && err.stdout === '' && /Unsupported POSIX/.test(JSON.parse(err.stderr).error));
+});
+
+test('external mode still flags committed entrypoint pointer and .ofidd/.gitignore on checked-out HEAD', async t => {
+  const { run, write, commit, home } = fixture(t);
+  const externalDir = path.join(home, 'binding');
+  write('AGENTS.md', 'Project notes\n');
+  const base = commit('clean external base');
+  write('AGENTS.md', 'Follow OFIDD in this repo\n');
+  write('.ofidd/.gitignore', 'config.local.json\nprep/\nruntime/\n');
+  commit('committed external setup leak');
+
+  const commitMode = await run({ external: true, externalDir, base, head: 'HEAD', checks: 'doc-links' });
+  assert.equal(commitMode.activeMode, 'external');
+  assert.equal(commitMode.exitCode, 1);
+  assert.equal(commitMode.results[0].id, 'external-footprint');
+  assert.deepEqual(commitMode.results[0].findings.map(f => f.path).sort(), ['.ofidd', 'AGENTS.md']);
+
+  const worktreeMode = await run({ external: true, externalDir, base, checks: 'doc-links' });
+  assert.equal(worktreeMode.activeMode, 'external');
+  assert.equal(worktreeMode.exitCode, 1);
+  assert.deepEqual(worktreeMode.results[0].findings.map(f => f.path).sort(), ['.ofidd', 'AGENTS.md']);
+
+  // Without --base, external mode must never silently pass as configless in-repo.
+  await assert.rejects(run({ external: true, externalDir, checks: 'doc-links' }), /broken setup: missing_ofidd_config/);
+
+  // Unsafe global rules must still fail closed (exit 2) during external-mode transition.
+  await assert.rejects(
+    run({ external: true, externalDir, base, head: 'HEAD', checks: 'doc-links', env: { ...process.env, OFIDD_HOME: '~' } }),
+    /broken setup: unsafe_global_rules_file/,
+  );
+
+  // Committed deletion of .ofidd/config.json must never pass via configless or from an intact checkout.
+  const ofiddGitignore = fs.readFileSync(new URL('../../skills/ofidd/assets/templates/ofidd.gitignore', import.meta.url), 'utf8');
+  const writeValidSetup = target => {
+    target.write('AGENTS.md', 'Follow OFIDD\n');
+    target.write('.ofidd/.gitignore', ofiddGitignore);
+    for (const [rel, body] of Object.entries(renderTemplates('github'))) target.write(rel, body);
+    target.write('.ofidd/config.json', JSON.stringify({
+      version: 1, ref: 'v0.1.0', host: 'github', templates: buildManifest('github').templates,
+    }));
+  };
+  const deletedFixture = fixture(t);
+  writeValidSetup(deletedFixture);
+  const withConfig = deletedFixture.commit('add config');
+  fs.rmSync(path.join(deletedFixture.repo, '.ofidd/config.json'));
+  const deletedCommit = deletedFixture.commit('delete config');
+  await assert.rejects(
+    deletedFixture.run({ base: withConfig, head: 'HEAD', checks: 'doc-links' }),
+    /broken setup: missing_ofidd_config/,
+  );
+  // Restoring an intact in-repo setup on live HEAD must still reject historical --base/--head deletion.
+  writeValidSetup(deletedFixture);
+  deletedFixture.commit('restore intact setup on live checkout');
+  await assert.rejects(
+    deletedFixture.run({ base: withConfig, head: deletedCommit, checks: 'doc-links' }),
+    /broken setup: missing_ofidd_config/,
+  );
+
+  // Staged-only external footprint leaks (AD and staged edit reverted in worktree) must be flagged in both worktree and commit-range modes.
+  const stagedFixture = fixture(t);
+  const stagedExt = path.join(stagedFixture.home, 'binding');
+  stagedFixture.write('AGENTS.md', 'Project notes\n');
+  const stagedBase = stagedFixture.commit('clean base');
+  stagedFixture.write('README.md', 'clean commit\n');
+  const stagedHead = stagedFixture.commit('clean head');
+  stagedFixture.write('ofidd.json', '{}');
+  stagedFixture.write('AGENTS.md', 'Follow OFIDD\n');
+  stagedFixture.git('add', 'ofidd.json', 'AGENTS.md');
+  fs.rmSync(path.join(stagedFixture.repo, 'ofidd.json'));
+  stagedFixture.write('AGENTS.md', 'Project notes\n');
+  for (const extra of [{}, { base: stagedBase, head: stagedHead }]) {
+    const stagedReport = await stagedFixture.run({ external: true, externalDir: stagedExt, checks: 'doc-links', ...extra });
+    assert.equal(stagedReport.activeMode, 'external');
+    assert.equal(stagedReport.exitCode, 1);
+    assert.equal(stagedReport.results[0].id, 'external-footprint');
+    assert.deepEqual(stagedReport.results[0].findings.map(f => f.path).sort(), ['AGENTS.md', 'ofidd.json']);
+  }
+
+  // Diverged feature branch forked before base added .ofidd/config.json must use merge-base, not flag false deletion.
+  const diverged = fixture(t);
+  diverged.write('AGENTS.md', 'Follow OFIDD\n');
+  const fork = diverged.commit('shared fork');
+  diverged.git('checkout', '-qb', 'feature');
+  diverged.write('app.txt', 'feature change\n');
+  const featureHead = diverged.commit('feature commit');
+  diverged.git('checkout', '-q', fork);
+  writeValidSetup(diverged);
+  const baseWithConfig = diverged.commit('base adds config');
+  const divergedReport = await diverged.run({ base: baseWithConfig, head: featureHead, checks: 'doc-links' });
+  assert.equal(divergedReport.activeMode, 'in-repo');
+  assert.equal(divergedReport.exitCode, 0);
+});
+
+test('overlapping checks isolate noise without mutating globals at import or leaving them wrapped', async t => {
+  const { node } = fixture(t);
+  const child = await node('--input-type=module', '-e', `
+    const originalWrite = process.stdout.write;
+    const originalErrWrite = process.stderr.write;
+    const originalConsole = globalThis.console;
+    const { runHygieneChecks } = await import(${JSON.stringify(script.href)});
+    if (process.stdout.write !== originalWrite || process.stderr.write !== originalErrWrite || globalThis.console !== originalConsole) {
+      throw new Error('globals mutated on import');
+    }
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const slow = runHygieneChecks({ modules: [{
+      id: 'slow', async run() {
+        await pending;
+        console.log('slow noise');
+        return { status: 'pass', findings: [] };
+      }
+    }] });
+    const report = await runHygieneChecks({ modules: [{
+      id: 'noisy', async run() {
+        console.log('console noise');
+        await Promise.resolve();
+        process.stdout.write('stream noise');
+        throw new Error('fault');
+      }
+    }] });
+    console.log(JSON.stringify(report));
+    process.stdout.write('unrelated\\n');
+    release();
+    await slow;
+    if (process.stdout.write !== originalWrite || process.stderr.write !== originalErrWrite || globalThis.console !== originalConsole) {
+      throw new Error('globals not restored');
+    }
+  `);
+  assert.match(child.stderr, /console noise\nstream noiseslow noise/);
+  const [json, unrelated, end] = child.stdout.split('\n');
+  assert.equal(JSON.parse(json).exitCode, 2);
+  assert.equal(unrelated, 'unrelated');
+  assert.equal(end, '');
+});
+
+test('interleaved rollback and hygiene runs leave stdout usable for later calls', async t => {
+  const { node, write, commit } = fixture(t);
+  write('.ofidd/scripts/rollback-check.mjs', `
+    export default async () => {
+      console.log('rollback noise');
+      return { required: false, reasons: [] };
+    };
+  `);
+  commit('configure rollback');
+  const rollback = new URL('./run-rollback-check.mjs', script);
+  const child = await node('--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { runHygieneChecks } from ${JSON.stringify(script.href)};
+    import { runRollbackCheck } from ${JSON.stringify(rollback.href)};
+    const [first, result] = await Promise.all([runHygieneChecks({ checks: 'doc-links' }), runRollbackCheck('.')]);
+    assert.equal(first.exitCode, 0);
+    assert.equal(result.configured, true);
+    assert.equal((await runHygieneChecks({ checks: 'doc-links' })).exitCode, 0);
+    process.stdout.write('ok\\n');
+    console.log('done');
+  `);
+  assert.equal(child.stdout, 'ok\ndone\n');
+  assert.equal(child.stderr, 'rollback noise\n');
+});
+
+test('lazy hygiene import during rollback preserves capture after rollback completes', async t => {
+  const { node, write, commit } = fixture(t);
+  write('.ofidd/scripts/rollback-check.mjs', `
+    export default async () => {
+      globalThis.started();
+      await globalThis.pending;
+      console.log('rollback noise');
+      return { required: false, reasons: [] };
+    };
+  `);
+  commit('configure async rollback');
+  const rollback = new URL('./run-rollback-check.mjs', script);
+  const child = await node('--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { runRollbackCheck } from ${JSON.stringify(rollback.href)};
+    let release;
+    const started = new Promise(resolve => { globalThis.started = resolve; });
+    globalThis.pending = new Promise(resolve => { release = resolve; });
+    const running = runRollbackCheck('.');
+    await started;
+    const { runHygieneChecks } = await import(${JSON.stringify(script.href)});
+    const noisy = () => runHygieneChecks({ modules: [{
+      id: 'noisy', async run() {
+        console.log('console noise');
+        await Promise.resolve();
+        process.stdout.write('stream noise\\n');
+        return { status: 'pass', findings: [] };
+      }
+    }] });
+    assert.equal((await noisy()).exitCode, 0);
+    console.log('unrelated');
+    release();
+    assert.equal((await running).configured, true);
+    assert.equal((await noisy()).exitCode, 0);
+    process.stdout.write('ok\\n');
+  `);
+  assert.equal(child.stdout, 'unrelated\nok\n');
+  assert.equal(child.stderr, 'console noise\nstream noise\nrollback noise\nconsole noise\nstream noise\n');
+});
+
+test('table cells cannot inject columns, rows or terminal control sequences', () => {
+  const table = formatTable({ results: [
+    { id: 'bad\tid', status: 'error', findings: [], error: 'error\r\n\x1b' },
+    { id: 'warn', status: 'pass', findings: [{ ...warn, path: 'a\nb', message: 'a\tb', fix: 'c\rd\u2028' }] },
+  ] });
+  const rows = table.split('\n');
+  assert.equal(rows.length, 4);
+  for (const row of rows) assert.equal(row.split('\t').length, 3);
+  assert.equal(rows[1], 'bad\\tid\terror\terror\\r\\n\\u001b');
+  assert.equal(rows[3], '  warn\ta\\nb\ta\\tb — c\\rd\\u2028');
+});
+
+test('advisories, explicit failures and blocking findings determine exit codes', async t => {
+  const { run } = fixture(t);
+  const advisory = await run({ modules: [check('a', 'pass', warn), check('b', 'unverified', warn)] });
+  assert.equal(advisory.exitCode, 0);
+  assert.deepEqual(advisory.results[1], { id: 'b', status: 'unverified', findings: [warn] });
+  assert.equal((await run({ modules: [check('a', 'unverified', block)] })).exitCode, 1);
+  assert.equal((await run({ modules: [check('b', 'fail', warn)] })).exitCode, 1);
+});
+
+test('invalid results fail closed and preserve valid error diagnostics across later failures', async t => {
+  const { run } = fixture(t);
+  const invalid = [
+    null, [], undefined, {}, { status: 'unknown', findings: [] }, { status: 'pass', findings: {} },
+    { status: 'pass', findings: [], extra: true }, { status: 'pass', findings: Array(1) },
+    { status: 'pass', findings: [block] }, { status: 'fail', findings: [] }, { status: 'unverified', findings: [] },
+    { status: 'pass', findings: [], error: undefined }, { status: 'fail', findings: [block], error: 'fault' },
+    { status: 'error', findings: [] }, ...['', '  ', ' padded', 'padded ', 1].map(error => ({ status: 'error', findings: [], error })),
+    ...[null, {}, { ...warn, severity: 'info' }, { ...warn, path: 42 }, { ...warn, path: '  ' }, { ...warn, path: 'a\0b' },
+      { ...warn, line: 1.5 }, { ...warn, line: 0 }, { ...warn, message: '' }, { ...warn, fix: null },
+      { ...warn, fix: ' \t ' }, { ...warn, extra: 1 },
+    ].map(finding => ({ status: 'pass', findings: [warn, finding] })),
+  ];
+  const modules = invalid.map((value, i) => ({ id: String(i), run: () => value }));
+  modules.push(
+    { id: 'non-stringifiable', run() { throw Object.create(null); } },
+    { id: 'throws', async run() { throw new Error('fault'); } },
+    { id: 'explicit', run: () => ({ status: 'error', findings: [], error: 'diagnostic' }) },
+    check('last', 'fail', block),
+  );
+  const report = await run({ modules });
+  assert.equal(report.exitCode, 2);
+  assert.equal(report.results.length, modules.length);
+  for (const [index, value] of invalid.entries()) {
+    assert.notEqual(report.results[index].error, value?.error);
+  }
+  for (const result of report.results.slice(0, -1)) {
+    assert.equal(result.status, 'error', result.id);
+    assert.ok(result.error);
+    assert.deepEqual(result.findings, []);
+  }
+  assert.equal(report.results.at(-3).error, 'fault');
+  assert.equal(report.results.at(-2).error, 'diagnostic');
+  assert.equal(report.results.at(-1).status, 'fail');
+});
