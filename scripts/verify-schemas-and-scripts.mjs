@@ -22,7 +22,7 @@ const require = createRequire(path.join(process.env.TMP_AJV, "index.js"));
 const Ajv2020 = require("ajv/dist/2020");
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 
-const { mainSchema, localSchema, externalSchema } = loadProjectSchemas();
+const { mainSchema, localSchema, externalSchema, policySchema } = loadProjectSchemas();
 assert.equal(Object.hasOwn(localSchema, "$defs"), false, "local schema must not keep unused $defs");
 const validateMain = ajv.compile(mainSchema);
 const validateLocal = ajv.compile(localSchema);
@@ -280,6 +280,30 @@ for (const tracker of [trackerBase, null]) {
   assertSchemaParity(validateLocal, localSchema, { tracker }, false, "local tracker override");
 }
 
+const validatePolicy = ajv.compile(policySchema);
+const dimension = { id: "public-api", question: "Does the public API change?", criteria: "Inspect exports.", tier: "high" };
+const floor = { id: "interfaces", paths: ["src/**/api?.*", "*.idl"], tier: "medium" };
+const policy = { version: 1, dimensions: [dimension], protectedPaths: [floor] };
+for (const fixture of [policy, { version: 1, dimensions: [] }, { ...policy, $schema: "./policy.json" }, { ...policy, $schema: "https://example.org/policy.json" }]) {
+  assertSchemaParity(validatePolicy, policySchema, fixture, true, "valid policy");
+}
+for (const fixture of [
+  { ...policy, $schema: "a b" }, { ...policy, $schema: "a\u0085b" },
+  {}, { ...policy, version: 2 }, { ...policy, thresholds: {} }, { ...policy, uncoveredTier: "low" },
+  { ...policy, dimensions: Array(65).fill(dimension) }, { ...policy, protectedPaths: Array(65).fill(floor) },
+  ...[{ id: "Bad id" }, { question: "  " }, { criteria: 1 }, { tier: "other" }, { extra: true }]
+    .map(patch => ({ ...policy, dimensions: [{ ...dimension, ...patch }] })),
+  ...[[], ["/root"], ["a/../b"], [".git/*"], ["a//b"], ["x\\y"], ["C:/a"], ["."], [""]]
+    .map(paths => ({ ...policy, protectedPaths: [{ ...floor, paths }] })),
+  { ...policy, protectedPaths: [{ ...floor, tier: "low" }] },
+]) assertSchemaParity(validatePolicy, policySchema, fixture, false, "reject bad policy");
+for (const changeTieringPolicyFile of ["policy/tiering.json", "../x.json", ".git/x.json", "/x.json", "x.md", null]) {
+  const ok = changeTieringPolicyFile === "policy/tiering.json";
+  assertSchemaParity(validateMain, mainSchema, { ...liveConfig, changeTieringPolicyFile }, ok, "project policy path");
+  assertSchemaParity(validateExternal, externalSchema, { ...validExternalBase, changeTieringPolicyFile }, ok, "external policy path");
+  assertSchemaParity(validateLocal, localSchema, { changeTieringPolicyFile }, false, "local policy override");
+}
+
 // Deterministic setup inspection tests
 const CANONICAL_OFIDD_GITIGNORE = fs.readFileSync("skills/ofidd/assets/templates/ofidd.gitignore", "utf8");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ofidd-inspect-"));
@@ -314,6 +338,47 @@ try {
     writeText(dir, ".ofidd/config.json", JSON.stringify(cfg, null, 2));
     return { dir, rendered, cfg };
   };
+
+  {
+    const { dir, cfg } = seedIntact("policy");
+    execFileSync("git", ["init", "-q", dir]);
+    const inspect = (options = {}) => inspectSetup(dir, { inRepo: true, targetRef: cfg.ref, ...options });
+    const name = ".ofidd/change-tiering-policy.json";
+    const config = extra => writeText(dir, ".ofidd/config.json", JSON.stringify({ ...cfg, ...extra }));
+    assert.equal(inspect().effective.changeTieringPolicyFile, null);
+    assert.equal(inspect({ entrypoint: name }).entrypoint.targetState, "collision");
+    writeText(dir, name, JSON.stringify(policy));
+    assert.equal(inspect().changeTieringPolicyFile.targetState, "untracked");
+    execFileSync("git", ["-C", dir, "add", name]);
+    assert.deepEqual(inspect().changeTieringPolicyFile, { path: name, source: "auto", status: "ok" });
+    assert.equal(inspect().effective.changeTieringPolicyFile, name);
+    writeText(dir, ".gitignore", name + "\n");
+    assert.equal(inspect().changeTieringPolicyFile.targetState, "ignored");
+    fs.unlinkSync(path.join(dir, ".gitignore"));
+    for (const invalid of ["{", JSON.stringify({ ...policy, dimensions: [dimension, dimension] }),
+      JSON.stringify({ ...policy, protectedPaths: [{ ...floor, id: dimension.id }] })]) {
+      writeText(dir, name, invalid);
+      const report = inspect();
+      assert.equal(report.state, "broken");
+      assert.ok(report.changeTieringPolicyFile.errors.length);
+    }
+    const custom = "other.json";
+    config({ changeTieringPolicyFile: custom });
+    assert.equal(inspect().changeTieringPolicyFile.status, "missing");
+    fs.symlinkSync(name, path.join(dir, custom));
+    assert.equal(inspect().changeTieringPolicyFile.targetState, "symlink");
+    fs.unlinkSync(path.join(dir, custom));
+    writeText(dir, custom, JSON.stringify(policy));
+    execFileSync("git", ["-C", dir, "add", custom]);
+    assert.equal(inspect().effective.changeTieringPolicyFile, custom);
+    assert.equal(inspect({ entrypoint: custom }).changeTieringPolicyFile.targetState, "collision");
+    config({ changeTieringPolicyFile: custom, templates: { ...cfg.templates, [custom]: null } });
+    assert.equal(inspect().changeTieringPolicyFile.targetState, "collision");
+    for (const changeTieringPolicyFile of [".ofidd/config.json", ".ofidd/runtime/a.json", ".ofidd/prep/a.json"]) {
+      config({ changeTieringPolicyFile });
+      assert.equal(inspect().changeTieringPolicyFile.targetState, "collision");
+    }
+  }
 
   // 1. Empty repo -> uninitialized (root .gitignore absent is valid)
   const r01 = inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" });
@@ -1749,6 +1814,40 @@ try {
     assert.equal(inspectSetup(extRepo, { externalDir: "~/tilde-ext", targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome }).state, "up-to-date");
     assert.throws(() => inspectSetup(extRepo, { externalDir: "~/", targetRef: "v0.1.0", homeDir: fakeHome }));
     assert.throws(() => inspectSetup(extRepo, { externalDir: "~", targetRef: "v0.1.0", homeDir: fakeHome }));
+
+    {
+      const dir = path.join(persistentParent, "ext-policy");
+      const inspect = () => inspectSetup(extRepo, { externalDir: dir, targetRef: "v0.1.0" });
+      const config = extra => writeText(dir, "config.json", JSON.stringify({
+        version: 1, ref: "v0.1.0", repoId: extUninit.external.repoId, ...extra,
+      }));
+      config({});
+      writeText(dir, "change-tiering-policy.json", JSON.stringify(policy));
+      assert.equal(inspect().effective.changeTieringPolicyFile, "change-tiering-policy.json");
+      config({ changeTieringPolicyFile: "custom.json" });
+      assert.equal(inspect().changeTieringPolicyFile.status, "missing");
+      writeText(dir, "custom.json", "{}");
+      assert.equal(inspect().state, "broken");
+      writeText(dir, "custom.json", JSON.stringify(policy));
+      assert.equal(inspect().effective.changeTieringPolicyFile, "custom.json");
+      if (typeof process.getuid === "function" && process.getuid() !== 0) {
+        fs.chmodSync(path.join(dir, "custom.json"), 0o000);
+        try {
+          const blocked = inspect();
+          assert.equal(blocked.state, "blocked");
+          assert.equal(blocked.changeTieringPolicyFile.status, "sandbox_blocked");
+        } finally {
+          fs.chmodSync(path.join(dir, "custom.json"), 0o600);
+        }
+      }
+      fs.unlinkSync(path.join(dir, "custom.json"));
+      fs.symlinkSync("change-tiering-policy.json", path.join(dir, "custom.json"));
+      assert.equal(inspect().changeTieringPolicyFile.targetState, "symlink");
+      for (const changeTieringPolicyFile of ["config.json", "runtime/x.json", "worktrees/x.json", "prep/x.json"]) {
+        config({ changeTieringPolicyFile });
+        assert.equal(inspect().changeTieringPolicyFile.targetState, "collision");
+      }
+    }
 
     // 40. External rulesFile & rollbackCheckScript discovery, collisions, symlinks, and runRollbackCheck execution
     const extRuleDir = path.join(persistentParent, "ext-rules-rb");
@@ -3617,4 +3716,4 @@ try {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
 
-console.log("schemas=3 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
+console.log("schemas=4 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");

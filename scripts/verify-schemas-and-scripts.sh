@@ -13,5 +13,14 @@ git_helpers="$(env -u GIT_EXEC_PATH git --exec-path)"
 if [[ "$git_helpers" = /* && -f "$git_helpers/git" && -x "$git_helpers/git" ]]; then
   export PATH="$git_helpers:$PATH"
 fi
-env -u XDG_CONFIG_HOME OFIDD_HOME="$tmp_ofidd_home" TMP_AJV="$tmp_ajv" node scripts/verify-schemas-and-scripts.mjs
-env -u XDG_CONFIG_HOME OFIDD_HOME="$tmp_ofidd_home" node --test tests/hygiene/*.test.mjs
+export OFIDD_HOME="$tmp_ofidd_home" TMP_AJV="$tmp_ajv"
+unset XDG_CONFIG_HOME
+node --test tests/change-tiering/*.test.mjs &
+tiering_pid=$!
+node --test tests/hygiene/*.test.mjs &
+hygiene_pid=$!
+status=0
+node scripts/verify-schemas-and-scripts.mjs || status=$?
+wait "$tiering_pid" || status=$?
+wait "$hygiene_pid" || status=$?
+exit "$status"
