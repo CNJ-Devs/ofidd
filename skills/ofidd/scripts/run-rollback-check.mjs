@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { Console } from 'node:console';
 import fs from 'node:fs';
 import { Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectSetup } from './inspect-setup.mjs';
+import { withCapturedOutput } from './output-capture.mjs';
 import { DEFAULT_TEMPLATES_DIR, assertValidOutDir, inspectExistingTarget, isMainScript } from './render-templates.mjs';
 
 function normalizeFilePaths(files) {
@@ -54,44 +54,7 @@ function collectChangedFiles(realRoot, { base, head, files }) {
   return paths;
 }
 
-const CAPTURED_CONSOLE_METHODS = ['log', 'info', 'debug', 'warn', 'error', 'dir', 'table'];
-let activeChecks = 0;
-let originalConsole;
-let originalStdoutWrite;
-let originalStderrWrite;
 let checkOutput = process.stderr;
-
-// Redirect check-module console and stream writes so CLI JSON output on stdout/stderr stays parseable.
-async function withCapturedConsole(fn) {
-  if (activeChecks === 0) {
-    const capture = new Console(checkOutput, checkOutput);
-    originalConsole = {};
-    for (const method of CAPTURED_CONSOLE_METHODS) {
-      originalConsole[method] = console[method];
-      console[method] = capture[method].bind(capture);
-    }
-    originalStdoutWrite = process.stdout.write;
-    process.stdout.write = (...args) => checkOutput.write(...args);
-    if (checkOutput !== process.stderr) {
-      originalStderrWrite = process.stderr.write;
-      process.stderr.write = (...args) => checkOutput.write(...args);
-    }
-  }
-  activeChecks += 1;
-  try {
-    return await fn();
-  } finally {
-    activeChecks -= 1;
-    if (activeChecks === 0) {
-      Object.assign(console, originalConsole);
-      process.stdout.write = originalStdoutWrite;
-      if (originalStderrWrite) {
-        process.stderr.write = originalStderrWrite;
-        originalStderrWrite = undefined;
-      }
-    }
-  }
-}
 
 function validateCheckResult(result) {
   if (
@@ -113,13 +76,13 @@ function validateCheckResult(result) {
 }
 
 async function invokeCheck(scriptRoot, scriptPath, input) {
-  return withCapturedConsole(async () => {
+  return withCapturedOutput(async () => {
     const { state, absTarget } = inspectExistingTarget(scriptRoot, scriptPath);
     if (state !== 'file') throw new Error(`Unsafe rollback check: ${scriptPath} (${state})`);
     const mod = await import(pathToFileURL(absTarget).href);
     if (typeof mod.default !== 'function') throw new Error('Expected a default rollback-check function');
     return validateCheckResult(await mod.default(input));
-  });
+  }, checkOutput);
 }
 
 const RECOVERY_HEADING = /^ {0,3}##\s+Rollback\s*\/\s*Recovery(?:\s*\(optional\))?(?:[ \t]+#+[ \t]*)?\s*$/i;
