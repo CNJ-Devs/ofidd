@@ -67,7 +67,7 @@ Wer dauerhafte Prosa-Spezifikationen parallel zum Code pflegt (ein Muster, das u
 | **Aus dem Code ableitbares Verhalten** | Quellcode, Typen und maßgebliche Configs/Schemas *(keine Prosa)* |
 | **Nicht ableitbarer lokaler Kontext** | Inline-Kommentar oder `@review-note` |
 | **Übergreifende Invarianten** | Seltene Tier-3-Docs (`Owns` / `Excludes` / `Recheck when`) |
-| **Bugs & zukünftige Arbeit** | Issue-Tracker (`Type × Status`, verknüpft via `TODO(#id)`) |
+| **Bugs & zukünftige Arbeit** | Issue-Tracker (`Type × Status`, verknüpft via `TODO(<issue-ref>)`) |
 | **Pre-Code-Abstimmung** | Nicht von Git getrackt (extern oder gitignoriert, z. B. `.ofidd/prep/`), nach der Übernahme entfernt |
 | **Verifikationsnachweis** | PR-Beschreibung & Git-Commit-Nachricht |
 
@@ -126,8 +126,9 @@ OFIDD erzwingt seine eigene Single-Owner-Regel innerhalb von `skills/ofidd/` als
 ## Geltungsbereich
 
 - **Regelt (`Owns`):** Codebase-Verständlichkeit, Drift-Vermeidung, Issue-Governance und Evidenz-Herkunft — unabhängig von Programmiersprache, Anwendungs-Framework, Test-Runner oder CI-Stack.
-- **Voraussetzungen:** Git, Node.js >= 20 (für deterministische Hilfsskripte; ohne Drittanbieter-Pakete), GitHub Issues & Pull Requests oder GitLab Issues & Merge Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
-- **Derzeit nicht unterstützt:** andere Hoster als GitHub und GitLab, externe Issue-Tracker oder Repositories ohne PR/MR-Workflow.
+- **Voraussetzungen:** Git, Node.js >= 20 (für deterministische Hilfsskripte; ohne Drittanbieter-Pakete), GitHub Pull Requests oder GitLab Merge Requests (für den vollständigen Kreislauf) sowie ein Coding-Agent.
+- **Issue-Tracking** erfolgt standardmäßig beim Git-Host (`TODO(#142)`). Mit [`tracker`](../skills/ofidd/harness/project-config.md) in der aktiven `config.json` lassen sich externe Schlüssel (z. B. `TODO(ENG-142)`) im Code und in PRs/MRs verwenden.
+- **Derzeit nicht unterstützt:** andere Hoster als GitHub und GitLab oder Repositories ohne PR/MR-Workflow.
 - **Nicht anwendbar:** Upstream-Spezifikations-Repositories (RFCs, Protokollstandards), bei denen Prosa das primäre Lieferobjekt ist.
 
 ## Lizenz

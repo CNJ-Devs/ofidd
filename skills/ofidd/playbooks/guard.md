@@ -10,6 +10,7 @@ Load [Project Config & Sync](../harness/project-config.md) and [Inspection Crite
    - In external mode, run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 to check `sandboxBlocked` and `footprintLeaks` (treating incomplete footprint scans as `block`), and inspect untracked/gitignored worktree paths and `.git/info/exclude` per Zones 3–4 of [External Mode Adaptations](../harness/external-mode.md#1-four-zone-inspection-scope).
 
 2. **Run Shared Inspection Checks**
+   - For a configured external `tracker`, perform live reads per [`write`](write.md) step 3.
    - When a rollback check is present/declared or a PR/MR or default-branch commit is in scope (and external governance is not sandbox-blocked), run [`run-rollback-check.mjs`](../scripts/run-rollback-check.mjs) for the diff (passing `--pr-body-file <path>`, `--entrypoint <path>`, and mode flags matching the active mode). On an external non-OFIDD repo, follow [External Mode Adaptations §4](../harness/external-mode.md#4-prmr-descriptions--commit-messages) for upstream PR/MR recovery sections.
    - Evaluate the artifacts in scope against the shared checks and caller-neutral finding classification in [Inspection Criteria](../references/inspection-criteria.md) (applying the four-zone external scope and Zone 4 rules in [External Mode Adaptations](../harness/external-mode.md) on non-OFIDD repositories).
 

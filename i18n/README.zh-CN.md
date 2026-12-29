@@ -67,7 +67,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **代码可推断的行为** | 源码、类型与权威配置/Schema *（零散文）* |
 | **无法从代码推断的局部上下文** | 就近行内注释或 `@review-note` |
 | **跨模块不变量** | 极少量 Tier-3 文档（`Owns` / `Excludes` / `Recheck when`） |
-| **缺陷与未来工作** | Issue 追踪器（`Type × Status`，通过 `TODO(#id)` 关联） |
+| **缺陷与未来工作** | Issue 追踪器（`Type × Status`，通过 `TODO(<issue-ref>)` 关联） |
 | **编码前对齐资料** | 不进 Git 追踪（外部或 gitignore，如 `.ofidd/prep/`），合入后退场 |
 | **验证实证** | PR 正文与 Git 提交信息 |
 
@@ -126,8 +126,9 @@ OFIDD 在 `skills/ofidd/` 内部以自身单所有权规则自举，并由 CI �
 ## 适用边界
 
 - **负责：** 代码可解释性、防漂移、Issue 治理与证据溯源——不绑定编程语言、应用框架、测试运行器或 CI 技术栈。
-- **前置条件：** Git、Node.js >= 20（用于确定性辅助脚本，零第三方包）、GitHub Issues 与 Pull Requests 或 GitLab Issues 与 Merge Requests（用于完整闭环）以及编程助手。
-- **暂不支持：** GitHub 和 GitLab 以外的托管平台、外部 Issue 追踪器，或不使用 PR/MR 工作流的仓库。
+- **前置条件：** Git、Node.js >= 20（用于确定性辅助脚本，零第三方包）、GitHub Pull Requests 或 GitLab Merge Requests（用于完整闭环）以及编程助手。
+- **Issue 追踪**默认使用 Git 托管平台（`TODO(#142)`）。在当前生效的 `config.json` 中配置 [`tracker`](../skills/ofidd/harness/project-config.md) 后，代码和 PR/MR 可引用外部 Issue 键（如 `TODO(ENG-142)`）。
+- **暂不支持：** GitHub 和 GitLab 以外的托管平台，或不使用 PR/MR 工作流的仓库。
 - **不适用：** 以纯规范文本作为主要交付物的上游标准仓库（如 RFC、协议规范）。
 
 ## 许可

@@ -12,6 +12,7 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
    - Scan automated tests, scripts, and CI workflows for static checks that lock documentation text (`TEST-LOCKED`), and apply **Context-First Reading** for full-scope inspections from [Inspection Criteria](../references/inspection-criteria.md#prerequisite-context-first-reading): inspect small repositories in one lightweight pass; on large multi-domain repositories, run read-only bounded domain batches anchored by shared cross-cutting roots followed by the cross-domain synthesis pass.
 
 2. **Evaluate Against Shared Checks & Assign Actions**
+   - For a configured external `tracker`, perform live reads and approved cleanup writes per [`write`](write.md) step 3.
    - Evaluate the inventory against the shared checks, finding classifications (**Rule Violation** vs. **Advisory Observation**), and fail-closed check failures in [Inspection Criteria](../references/inspection-criteria.md) (applying [External Mode Adaptations](../harness/external-mode.md) on non-OFIDD repositories in external mode), and assign each item an action:
      - `KEEP` — Compliant Tier-2 or Tier-3 content (summarize unchanged items briefly).
      - `KEEP [TEST-LOCKED]` — Text asserted by automated tests, left unchanged until paired with a test update.
@@ -19,8 +20,8 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
      - `DISTILL` — Tracked alignment materials, shadow specs, or temporary artifacts with surviving active invariants; extract those invariants into Tier-2 or Tier-3, then remove the file from Git tracking.
      - `MIGRATE [Tier 2]` — Implementation-coupled details inside standalone docs; move beside the relevant code or config line as a Tier-2 inline comment.
      - `ADD / TIGHTEN` — Missing, drifted, or conflicting Tier-2 comments, Tier-3 docs, normative rules, or doc headers.
-     - `RESOLVE` — `@review-note` and `TODO(#id)` / `FIXME(#id)` markers resolved per [Live Code Anchors](../references/code-anchors.md) (including the Four-State Liveness Resolution Matrix).
-     - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue (using or offering the optional `ofidd-issue` skill if installed), then remove the tracked backlog item from Git tracking, or link the code marker as `TODO(#id)` / `FIXME(#id)` (deleting the marker only when no local peg is needed).
+     - `RESOLVE` — `@review-note` and `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` markers resolved per [Live Code Anchors](../references/code-anchors.md) (including the Four-State Liveness Resolution Matrix).
+     - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue (using or offering the optional `ofidd-issue` skill if installed), then remove the tracked backlog item from Git tracking, or link the code marker as `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` (deleting the marker only when no local peg is needed).
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
 
 3. **Output Triage Table & Confirm**

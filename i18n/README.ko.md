@@ -67,7 +67,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **코드에서 추론 가능한 동작** | 소스 코드, 타입, 공식 설정/스키마 *(산문 없음)* |
 | **코드에서 추론할 수 없는 국소 맥락** | 인접 인라인 주석 또는 `@review-note` |
 | **모듈 횡단 불변식** | 소수의 Tier-3 문서(`Owns` / `Excludes` / `Recheck when`) |
-| **버그 및 향후 작업** | Issue 트래커(`Type × Status`, `TODO(#id)`로 연결) |
+| **버그 및 향후 작업** | Issue 트래커(`Type × Status`, `TODO(<issue-ref>)`로 연결) |
 | **구현 전 정렬** | Git 추적 제외(외부 또는 gitignore, 예: `.ofidd/prep/`), 반영 후 정리 |
 | **검증 증적** | PR 본문 및 Git 커밋 메시지 |
 
@@ -126,8 +126,9 @@ OFIDD는 `skills/ofidd/` 내부에서도 자체 단일 소유자 규칙을 CI로
 ## 적용 범위
 
 - **담당(Owns):** 코드베이스 명확성, 드리프트 방지, Issue 거버넌스, 증적 계보 — 언어, 애플리케이션 프레임워크, 테스트 러너, CI 스택과 무관합니다.
-- **사전 요구 사항:** Git, Node.js >= 20(결정론적 보조 스크립트용, 서드파티 패키지 없음), GitHub Issues 및 Pull Requests 또는 GitLab Issues 및 Merge Requests(전체 루프 기준), 그리고 코딩 에이전트.
-- **현재 미지원:** GitHub와 GitLab 이외의 호스팅 플랫폼, 외부 Issue 트래커 또는 PR/MR 워크플로가 없는 저장소.
+- **사전 요구 사항:** Git, Node.js >= 20(결정론적 보조 스크립트용, 서드파티 패키지 없음), GitHub Pull Requests 또는 GitLab Merge Requests(전체 루프 기준), 그리고 코딩 에이전트.
+- **Issue 추적**에는 기본적으로 Git 호스트를 사용합니다(`TODO(#142)`). 현재 사용하는 `config.json`에 [`tracker`](../skills/ofidd/harness/project-config.md)를 설정하면 코드와 PR/MR 링크에서 외부 Issue 키(예: `TODO(ENG-142)`)를 사용할 수 있습니다.
+- **현재 미지원:** GitHub와 GitLab 이외의 호스팅 플랫폼 또는 PR/MR 워크플로가 없는 저장소.
 - **적용 제외:** 산문 문서 자체가 주 산출물인 상위 명세 저장소(RFC, 프로토콜 표준 등).
 
 ## 라이선스

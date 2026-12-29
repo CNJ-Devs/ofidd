@@ -1,4 +1,4 @@
-Owns: Syntax, semantics, premise verification, and lifecycle resolution rules for @review-note and Issue-linked TODO(#id)/FIXME(#id) anchors.
+Owns: Syntax, semantics, premise verification, and lifecycle resolution rules for @review-note and Issue-linked TODO(<issue-ref>)/FIXME(<issue-ref>) anchors.
 Excludes: General prose admission (see three-tier-funnel.md), Issue taxonomy/evidence (see issue-governance.md), and commit-locked source anchors (see evidence-trail.md).
 Recheck when: Changing structured marker syntax, premise-expiration safety rules, or Issue state resolution actions — edit only if invariants are invalidated; never manufacture a text diff.
 
@@ -30,9 +30,14 @@ Any self-explanatory uppercase hyphenated semantic tag is valid (e.g., `CONCURRE
 - **Anchor liveness & safe expiration**: If the referenced symbol, issue constraint, upstream version, or call path expires or disappears, update or delete the stale `@review-note` and **independently reassess the implementation** — never mechanically delete code merely because an old comment expired.
 - **Reviewer challengeable**: A reviewer may challenge any `@review-note` whose premise no longer holds under current code; it is a falsifiable claim, not an immunity badge.
 
-## 2. `TODO(#id)` / `FIXME(#id)` — Issue-Linked Closed Loop
+## 2. `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` — Issue-Linked Closed Loop
 
 Temporary deferrals in merged code must point to a live Issue so tracking stays out of Git-tracked files and never turns into orphaned code graffiti.
+
+Match the **entire** `<issue-ref>` against the active Issue tracker, even offline. In both forms the number is a positive decimal integer (`[1-9][0-9]*`).
+
+- **Git host (default)** — Use `#` followed by the number, as in the examples below.
+- **Configured external tracker** — Use one exact, case-sensitive `keyPrefixes` entry, the effective `keySeparator` (using the [schema default](../assets/templates/ofidd.schema.json) when omitted), then the number (e.g., `ENG-123`, `T1024` or `FS#123` under the respective configurations). Treat components as literals. Reject host numbers, unconfigured keys and arbitrary text.
 
 ```text
 TODO(#142): Replace sequential batch fetch once pagination cursor endpoint lands.
@@ -41,23 +46,23 @@ FIXME(#209): Retry loop overflows timeout budget under cold-start jitter.
 
 ### Rules
 
-- **Bare `TODO` / `FIXME` banned**: Merged code must never contain unlinked `TODO` or `FIXME` markers without `(#id)`.
+- **Bare `TODO` / `FIXME` banned**: Merged code must never contain unlinked `TODO` or `FIXME` markers without a valid `(<issue-ref>)`.
 - **Anti-spam rule**: *If a deferred note is not worth opening an Issue, finish it now or do not write it.*
 - **Keep code clean**: Link the Issue ID and state the concrete remaining condition in one line — never dump investigation prose into inline `TODO`s.
 
 ### Four-State Liveness Resolution Matrix
 
-When inspecting a `TODO(#id)` / `FIXME(#id)`, resolve it strictly by the live Issue state:
+When inspecting a `TODO(<issue-ref>)` / `FIXME(<issue-ref>)`, resolve it strictly by the live Issue state:
 
 | Issue State | Meaning | Required Action |
 | :--- | :--- | :--- |
 | **Open** (`OPEN`) | Work is legitimately still pending | **Keep** as a valid temporary peg. Verify the cited condition still matches reality. |
-| **Completed** (`CLOSED`) | Issue claims the fix/work landed | **Inspect current code**: if truly resolved, **delete** the stale anchor; if the defect/gap still exists in code, **reopen** the Issue with fresh evidence (or file a new Issue and update `#id`). |
-| **Not Planned / Won't Fix** (`CLOSED`) | Team intentionally chose not to change behavior | If the code comment marks a permanent intentional boundary, **convert** it to `@review-note <SEMANTIC-TAG> [ref:#id]: <verifiable premise>`; otherwise **delete** it. |
+| **Completed** (`CLOSED`) | Issue claims the fix/work landed | **Inspect current code**: if truly resolved, **delete** the stale anchor; if the defect/gap still exists in code, **reopen** the Issue with fresh evidence (or file a new Issue and update `<issue-ref>`). |
+| **Not Planned / Won't Fix** (`CLOSED`) | Team intentionally chose not to change behavior | If the code comment marks a permanent intentional boundary, **convert** it to `@review-note <SEMANTIC-TAG> [ref:<issue-ref>]: <verifiable premise>`; otherwise **delete** it. |
 | **Ghost / Missing ID** | Issue does not exist on a reachable tracker or the ID reference is malformed | **Violation** — resolve only by linking an existing matching Issue, filing and linking a new one (per the Pre-Issue Admission Gates in [Issue Governance](issue-governance.md)), or deleting the marker. *(When the tracker is unreachable or lacks credentials, follow [Offline / No-API Degradation](#offline--no-api-degradation) instead of treating it as a ghost ID.)* |
 
-If the host provides no closure `stateReason` (e.g., when GitLab Free shows only `opened` or `closed`), inspect closing comments, labels (e.g., `status:parked`), or linked merged PRs/MRs to distinguish **Completed** from **Not Planned / Won't Fix**. Never infer the reason from `closed` alone.
+If the tracker provides no closure reason, inspect closing comments, labels (e.g., `status:parked`), or linked merged PRs/MRs to distinguish **Completed** from **Not Planned / Won't Fix**. Never infer the reason from `closed` alone.
 
 ### Offline / No-API Degradation
 
-When the remote Issue tracker is unreachable or no API credentials are available, still run all static/syntax checks (bare `TODO`/`FIXME`, platitude `@review-note`, local symbol `ref:`), and explicitly report remote Issue liveness checks as `UNVERIFIED (offline)` — never silently pass them.
+When the remote Issue tracker is unreachable or no API credentials are available, still run all static/syntax checks (bare or malformed `TODO`/`FIXME`, platitude `@review-note`, local symbol `ref:`), and explicitly report remote Issue liveness checks as `UNVERIFIED (offline)` — never silently pass them.

@@ -21,4 +21,4 @@
 - [ ] Passed the OFIDD inspection checks
 
 ## Linked Issues
-<!-- One per line: `- Closes #<id>` when resolved, `- #<id> — <brief note>` when related/partial (stays open), or `- None`. -->
+<!-- One per line: `- Closes #<id>` when resolved, `- #<id> — <brief note>` when related/partial (stays open), or `- None`. For an external tracker use `- <key> — <resolution or related-work note>` with the full configured key. -->

@@ -39,6 +39,10 @@ const KNOWN_SCHEMA_KEYWORDS = new Set([
   'enum',
   'pattern',
   'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
   'minProperties',
   'required',
   'properties',
@@ -136,6 +140,9 @@ function validateNode(value, schema, rootSchema, jsonPath, errors) {
     if (Object.hasOwn(schema, 'minLength') && [...value].length < schema.minLength) {
       errors.push(`${jsonPath}: string length must be >= ${schema.minLength}`);
     }
+    if (Object.hasOwn(schema, 'maxLength') && [...value].length > schema.maxLength) {
+      errors.push(`${jsonPath}: string length must be <= ${schema.maxLength}`);
+    }
     if (Object.hasOwn(schema, 'pattern')) {
       const re = new RegExp(schema.pattern, 'u');
       if (!re.test(value)) {
@@ -178,9 +185,24 @@ function validateNode(value, schema, rootSchema, jsonPath, errors) {
     }
   }
 
-  if (Array.isArray(value) && Object.hasOwn(schema, 'items')) {
-    for (let i = 0; i < value.length; i += 1) {
-      validateNode(value[i], schema.items, rootSchema, `${jsonPath}[${i}]`, errors);
+  if (Array.isArray(value)) {
+    if (Object.hasOwn(schema, 'minItems') && value.length < schema.minItems) {
+      errors.push(`${jsonPath}: must have at least ${schema.minItems} items`);
+    }
+    if (Object.hasOwn(schema, 'maxItems') && value.length > schema.maxItems) {
+      errors.push(`${jsonPath}: must have at most ${schema.maxItems} items`);
+      return;
+    }
+    if (Object.hasOwn(schema, 'items')) {
+      const beforeItems = errors.length;
+      for (let i = 0; i < value.length; i += 1) {
+        validateNode(value[i], schema.items, rootSchema, `${jsonPath}[${i}]`, errors);
+      }
+      // Avoid recursively comparing malformed items of unbounded depth.
+      if (errors.length > beforeItems) return;
+    }
+    if (schema.uniqueItems && value.some((item, i) => value.findIndex(other => deepEqual(other, item)) !== i)) {
+      errors.push(`${jsonPath}: items must be unique`);
     }
   }
 
@@ -226,7 +248,16 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   };
 }
 
-function resolveEffectiveConfig(mainConfig, localConfig) {
+function resolveTracker(tracker, schema) {
+  if (!tracker) return null;
+  return {
+    name: tracker.name,
+    keyPrefixes: [...tracker.keyPrefixes],
+    keySeparator: tracker.keySeparator ?? schema.properties.tracker.properties.keySeparator.default,
+  };
+}
+
+function resolveEffectiveConfig(mainConfig, localConfig, mainSchema) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -246,6 +277,7 @@ function resolveEffectiveConfig(mainConfig, localConfig) {
     version: mainConfig.version,
     ref: mainConfig.ref,
     host: mainConfig.host,
+    tracker: resolveTracker(mainConfig.tracker, mainSchema),
     skills,
   };
 }
@@ -3000,6 +3032,7 @@ export function scanFootprintLeaks(
 
 function resolveEffectiveExternalConfig(
   extConfig,
+  externalSchema,
   gitInfo,
   extPaths,
   extRulesFileInfo,
@@ -3012,6 +3045,7 @@ function resolveEffectiveExternalConfig(
     ref: extConfig.ref,
     repoId: extConfig.repoId,
     host: extConfig.host ?? gitInfo.inferredHost ?? null,
+    tracker: resolveTracker(extConfig.tracker, externalSchema),
     prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
     runtimeDir: extPaths.runtimeDir,
@@ -3318,7 +3352,7 @@ export function inspectSetup(
     : inspectEntrypointFile(realRoot, entrypoint);
 
   const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null)
+    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null, mainSchema)
     : null;
   const ofiddGitignoreInfo = inspectOfiddGitignore(realRoot, { caseInsensitive });
   const rootGitignoreInfo = inspectRootGitignore(realRoot, { caseInsensitive });
@@ -3563,6 +3597,7 @@ export function inspectSetup(
           intact = true;
           extEffective = resolveEffectiveExternalConfig(
             extCfg,
+            externalSchema,
             gitInfo,
             extPaths,
             extRulesFileInfo,

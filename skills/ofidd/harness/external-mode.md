@@ -17,14 +17,14 @@ Evaluate the shared checks in [Inspection Criteria](../references/inspection-cri
 
 ## 2. Code Anchors in Upstream Style
 
-Adapting [Live Code Anchors](../references/code-anchors.md) for non-OFIDD repositories: preserve the substantive discipline in upstream style — express non-obvious Tier-2 invariants with verifiable premises using idiomatic upstream comments (never `@review-note`), follow repository tracking conventions for `TODO` / `FIXME` (avoiding unlinked bare markers when none exists), and leave untouched upstream markers alone.
+Adapting [Live Code Anchors](../references/code-anchors.md) for non-OFIDD repositories: preserve the substantive discipline in upstream style — express non-obvious Tier-2 invariants with verifiable premises using idiomatic upstream comments (never `@review-note`), follow repository tracking conventions for `TODO` / `FIXME` (avoiding unlinked bare markers when none exist) and use the configured Issue keys when an external tracker is selected, and leave untouched upstream markers alone.
 
 ## 3. Issues on Non-OFIDD Repositories
 
 Adapting [Issue Governance](../references/issue-governance.md) for non-OFIDD repositories: keep Pre-Issue Admission Gates, outcome-first restraint, and commit-locked source anchors while adapting repository-facing format to upstream conventions:
 
-- **Templates**: Honor existing GitHub/GitLab Issue templates and config (e.g., `.github/ISSUE_TEMPLATE/`, `config.yml`, `.gitlab/issue_templates/`) with zero writes. When absent, apply OFIDD template structure purely at draft time (zero repo files) using upstream-natural phrasing compliant with Zone 4 zero-footprint checks (§1).
-- **Labels**: Never create or sync OFIDD labels on non-OFIDD repositories; reuse matching existing repository labels when permitted (or omit labels) without blocking on missing `type:*` or `status:*` labels.
+- **Templates**: Honor the active tracker's Issue templates and config (e.g., `.github/ISSUE_TEMPLATE/`, `config.yml`, `.gitlab/issue_templates/`) with zero writes. When absent, apply OFIDD template structure purely at draft time (zero repo files) using upstream-natural phrasing compliant with Zone 4 zero-footprint checks (§1).
+- **Labels**: Never create or sync OFIDD labels on non-OFIDD repositories; reuse matching existing tracker labels or fields when permitted (or omit them) without blocking on missing `type:*` or `status:*` labels.
 
 ## 4. PR/MR Descriptions & Commit Messages
 

@@ -242,6 +242,44 @@ for (const badExt of [
   assertSchemaParity(validateExternal, externalSchema, badExt, false, `external schema reject ${JSON.stringify(badExt)}`);
 }
 
+// Issue routing belongs to the active shared config, independent of the Git host.
+const trackerBase = { name: "Work queue", keyPrefixes: ["ENG", "INFRA"] };
+const trackerCases = [
+  trackerBase,
+  { ...trackerBase, keySeparator: "-" },
+  { name: "T", keyPrefixes: ["T"], keySeparator: "" },
+  { name: "项目", keyPrefixes: ["FS"], keySeparator: "#" },
+];
+const maxPrefixes = Array.from({ length: 32 }, (_, i) => `A_${String(i).padStart(14, "0")}`);
+const nestedPrefix = "[".repeat(10000) + "0" + "]".repeat(10000);
+const malformedPrefixes = JSON.parse(`[${nestedPrefix},${nestedPrefix}]`);
+assert.deepEqual(mainSchema.properties.tracker, externalSchema.properties.tracker);
+for (const [validate, schema, base] of [
+  [validateMain, mainSchema, liveConfig],
+  [validateExternal, externalSchema, validExternalBase],
+]) {
+  for (const tracker of [...trackerCases, { name: "🚀".repeat(64), keyPrefixes: maxPrefixes }]) {
+    assertSchemaParity(validate, schema, { ...base, tracker }, true, `valid tracker ${tracker.name}`);
+  }
+  assertSchemaParity(validate, schema, { ...base, tracker: { ...trackerBase, keyPrefixes: malformedPrefixes } },
+    false, "deeply nested non-string prefixes must fail without recursing into their contents");
+  for (const tracker of [
+    null, [], "ENG", {}, { name: "Team" }, { keyPrefixes: ["ENG"] },
+    { ...trackerBase, pattern: ".*" },
+    ...[0, "", " ", " Team", "Team ", "a\nb", "a\u0000b", "a\u007fb",
+      "\u0085", "a\u0085b", "a\u2028b", "a\u2029b", "🚀".repeat(65)]
+      .map(name => ({ ...trackerBase, name })),
+    ...[null, "ENG", [], ["A", "A"], [...maxPrefixes, "B"], [1], [""], ["eng"], ["9A"], ["_A"],
+      ["A-B"], ["A.*"], ["A|B"], ["A "], ["A".repeat(17)]].map(keyPrefixes => ({ ...trackerBase, keyPrefixes })),
+    ...[null, 1, "_", " ", "--", ".*"].map(keySeparator => ({ ...trackerBase, keySeparator })),
+  ]) {
+    assertSchemaParity(validate, schema, { ...base, tracker }, false, `invalid tracker ${JSON.stringify(tracker)}`);
+  }
+}
+for (const tracker of [trackerBase, null]) {
+  assertSchemaParity(validateLocal, localSchema, { tracker }, false, "local tracker override");
+}
+
 // Deterministic setup inspection tests
 const CANONICAL_OFIDD_GITIGNORE = fs.readFileSync("skills/ofidd/assets/templates/ofidd.gitignore", "utf8");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ofidd-inspect-"));
@@ -309,6 +347,7 @@ try {
   assert.equal(Object.hasOwn(r03.effective, "workspaceDir"), false);
   assert.deepEqual(r03.rulesFile, { path: null, source: "none", status: "none" });
   assert.equal(r03.effective.rulesFile, null);
+  assert.equal(r03.effective.tracker, null);
   assert.deepEqual(r03.rollbackCheckScript, r01.rollbackCheckScript);
   assert.equal(r03.effective.rollbackCheckScript, null);
   const s03BenignRoot = seedIntact("s03-github-benign-root", "github", { rootGitignore: ".DS_Store\nnode_modules/\n" });
@@ -319,6 +358,27 @@ try {
   // 4. Intact GitLab repo -> up-to-date
   const s04 = seedIntact("s04-gitlab-ok", "gitlab");
   assert.equal(inspectSetup(s04.dir, { targetRef: "v0.1.0" }).state, "up-to-date");
+
+  const trackerRepo = seedIntact("tracker", "github");
+  for (const tracker of trackerCases) {
+    writeText(trackerRepo.dir, ".ofidd/config.json", JSON.stringify({ ...trackerRepo.cfg, tracker }));
+    const report = inspectSetup(trackerRepo.dir, { targetRef: "v0.2.0" });
+    assert.equal(report.state, "outdated");
+    assert.equal(report.effective.host, "github");
+    assert.deepEqual(report.effective.tracker, { keySeparator: "-", ...tracker });
+    assert.deepEqual(report.config.main.value.tracker, tracker);
+  }
+  writeText(trackerRepo.dir, ".ofidd/config.local.json", JSON.stringify({ tracker: null }));
+  const localTracker = inspectSetup(trackerRepo.dir);
+  assert.equal(localTracker.state, "broken");
+  assert.ok(localTracker.reasons.includes("schema_invalid_local_config"));
+  assert.deepEqual(localTracker.effective.tracker, trackerCases.at(-1));
+  const badTracker = { ...trackerBase, keyPrefixes: ["ENG", "ENG"] };
+  const badTrackerRepo = seedIntact("bad-tracker", "gitlab", { extraConfig: { tracker: badTracker } });
+  const invalidTracker = inspectSetup(badTrackerRepo.dir);
+  assert.equal(invalidTracker.state, "broken");
+  assert.ok(invalidTracker.reasons.includes("schema_invalid_main_config"));
+  assert.equal(invalidTracker.effective, null);
 
   // 5. Customization + null opt-out + RFC 7396 local override/clear
   const s05 = seedIntact("s05-custom-local", "github", {
@@ -1650,6 +1710,25 @@ try {
     assert.equal(extAuto.intact, true);
     assert.deepEqual(extAuto.effective.skills, { companion: "declined" });
     assert.equal(extAuto.effective.rulesFile, null);
+    assert.equal(extAuto.effective.tracker, null);
+    const trackerDir = path.join(persistentParent, "tracker-binding");
+    const inspectTracker = tracker => {
+      writeText(trackerDir, "config.json", JSON.stringify({ ...validExternalBase, repoId: extAuto.external.repoId, tracker }));
+      return inspectSetup(extRepo, { externalDir: trackerDir, targetRef: "v0.1.0", env: extEnv, homeDir: fakeHome });
+    };
+    for (const tracker of trackerCases) {
+      const report = inspectTracker(tracker);
+      assert.equal(report.activeMode, "external");
+      assert.equal(report.state, "up-to-date");
+      assert.equal(report.effective.host, "gitlab");
+      assert.deepEqual(report.effective.tracker, { keySeparator: "-", ...tracker });
+      assert.deepEqual(report.config.external.value.tracker, tracker);
+      assert.deepEqual(report.footprintLeaks, []);
+    }
+    const invalidBinding = inspectTracker({ ...trackerBase, keySeparator: "/" });
+    assert.equal(invalidBinding.state, "broken");
+    assert.ok(invalidBinding.reasons.includes("schema_invalid_external_config"));
+    assert.equal(invalidBinding.effective, null);
     assert.equal(extAuto.effective.rollbackCheckScript, null);
     assert.deepEqual(extAuto.footprintLeaks, []);
     assert.equal(inspectSetup(extRepo, { targetRef: "v0.2.0", env: extEnv, homeDir: fakeHome }).state, "outdated");

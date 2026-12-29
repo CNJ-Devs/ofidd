@@ -67,7 +67,7 @@ Install ofidd (npx skills add CNJ-Devs/ofidd) and initialize it in this reposito
 | **コードから推論可能な振る舞い** | ソースコード・型・正規の設定/スキーマ *（散文なし）* |
 | **コードから推論できない局所的文脈** | 近傍のインラインコメントまたは `@review-note` |
 | **モジュール横断の不変条件** | 少数の Tier-3 ドキュメント（`Owns` / `Excludes` / `Recheck when`） |
-| **不具合と今後の課題** | Issue トラッカー（`Type × Status`、`TODO(#id)` で紐づけ） |
+| **不具合と今後の課題** | Issue トラッカー（`Type × Status`、`TODO(<issue-ref>)` で紐づけ） |
 | **実装前アラインメント** | Git 追跡外（外部または gitignore、例：`.ofidd/prep/`）、取り込み後に退役 |
 | **検証エビデンス** | PR 本文および Git コミットメッセージ |
 
@@ -126,8 +126,9 @@ OFIDD は `skills/ofidd/` 内部にも自身の単一所有者ルールを適用
 ## 適用範囲
 
 - **対象（Owns）：** コードベースの明瞭性、ドリフト防止、Issue ガバナンス、証跡の来歴管理 — プログラミング言語、アプリケーションフレームワーク、テストランナー、CI スタックに依存しません。
-- **前提条件：** Git、Node.js >= 20（決定論的な補助スクリプト向け・サードパーティパッケージ不要）、GitHub Issues と Pull Requests または GitLab Issues と Merge Requests（完全な閉ループ向け）、およびコーディングエージェント。
-- **現時点で未対応：** GitHub と GitLab 以外のホスティング先、外部 Issue トラッカー、または PR/MR ワークフローを持たないリポジトリ。
+- **前提条件：** Git、Node.js >= 20（決定論的な補助スクリプト向け・サードパーティパッケージ不要）、GitHub の Pull Requests または GitLab の Merge Requests（完全な閉ループ向け）、およびコーディングエージェント。
+- **Issue 管理**には既定で Git ホストを使用します（`TODO(#142)`）。有効な `config.json` に [`tracker`](../skills/ofidd/harness/project-config.md) を設定すると、コードや PR/MR のリンクで外部の Issue キー（例 `TODO(ENG-142)`）を使用できます。
+- **現時点で未対応：** GitHub と GitLab 以外のホスティング先、または PR/MR ワークフローを持たないリポジトリ。
 - **対象外：** 散文ドキュメントそのものが主成果物となる上流仕様リポジトリ（RFC やプロトコル標準など）。
 
 ## ライセンス

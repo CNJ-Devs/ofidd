@@ -67,7 +67,7 @@ Mantener especificaciones persistentes en prosa en paralelo al código (un patr�
 | **Comportamiento inferible del código** | Código fuente, tipos y configuraciones/esquemas autoritativos *(cero prosa)* |
 | **Contexto local no inferible** | Comentario en línea o `@review-note` |
 | **Invariantes transversales** | Documento Tier-3 puntual (`Owns` / `Excludes` / `Recheck when`) |
-| **Bugs y trabajo futuro** | Gestor de Issues (`Type × Status`, enlazado vía `TODO(#id)`) |
+| **Bugs y trabajo futuro** | Gestor de Issues (`Type × Status`, enlazado vía `TODO(<issue-ref>)`) |
 | **Alineación pre-código** | Sin seguimiento en Git (externa o en gitignore, p. ej., `.ofidd/prep/`), retirada tras integrarse |
 | **Prueba de verificación** | Cuerpo del PR y mensaje de commit Git |
 
@@ -126,8 +126,9 @@ OFIDD aplica su propia regla de propietario único dentro de `skills/ofidd/` med
 ## Alcance
 
 - **Cubre (`Owns`):** claridad del código, prevención de deriva, gobernanza de Issues y procedencia de evidencia — agnóstico respecto a lenguaje, framework de aplicación, test runner o stack de CI.
-- **Requisitos previos:** Git, Node.js >= 20 (para scripts auxiliares deterministas; cero paquetes de terceros), GitHub Issues y Pull Requests o GitLab Issues y Merge Requests (para el ciclo completo) y un agente de programación.
-- **Aún no soportado:** plataformas distintas de GitHub y GitLab, gestores de Issues externos o repositorios sin un flujo de trabajo de PR/MR.
+- **Requisitos previos:** Git, Node.js >= 20 (para scripts auxiliares deterministas; cero paquetes de terceros), Pull Requests de GitHub o Merge Requests de GitLab (para el ciclo completo) y un agente de programación.
+- **Seguimiento de Issues** en la plataforma Git de forma predeterminada (`TODO(#142)`). Configura [`tracker`](../skills/ofidd/harness/project-config.md) en el archivo `config.json` activo para usar claves externas (p. ej., `TODO(ENG-142)`) en el código y en los enlaces de los PR/MR.
+- **Aún no soportado:** plataformas distintas de GitHub y GitLab o repositorios sin un flujo de trabajo de PR/MR.
 - **Fuera de alcance:** repositorios de especificaciones upstream (RFCs, estándares de protocolo) donde la prosa es el entregable principal.
 
 ## Licencia

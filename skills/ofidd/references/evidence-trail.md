@@ -40,6 +40,8 @@ For non-trivial changes (skip trivial typo, formatting, or purely mechanical edi
 
 Follow the section structure and field-level instructions in [`pull_request_template.md`](../assets/templates/pull_request_template.md). Record objective proof from applicable verification gates (and any independent white-box review outcome when applicable) against final `HEAD` (omitting items whose condition does not apply), complete both pre-review checks (verification gates and [Inspection Criteria](inspection-criteria.md)), and link or close related Issues in the PR/MR body.
 
+In **Linked Issues**, native Git host references and full [configured external keys](code-anchors.md) may coexist (e.g., `ENG-123` and `#456`). Distinguish resolved work from related or partial work for each Issue. Claim automatic closure only when verified for that Issue's integration. Otherwise follow [Issue Governance](issue-governance.md#closing-issues) for closure.
+
 - **Content restraint (decision & proof only)**: Keep PR/MR descriptions strictly focused on decision rationale, scope boundaries, recovery proposals when required, and objective proof. Never mirror the Git diff (no per-file or per-function recaps), pad with background essays, leave unused optional stubs, or dump raw full logs into the body.
 
 ### Rollback and Recovery
