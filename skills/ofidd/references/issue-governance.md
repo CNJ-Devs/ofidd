@@ -12,7 +12,7 @@ All defects, partial regressions, tech debt, optimizations, and future capabilit
 
 ## Orthogonal Taxonomy (`Type × Status`)
 
-Never mix *what kind of item it is* with *how complete its evidence is*. Every tracked Issue carries one mutually exclusive `type:*` label and one mutually exclusive `status:*` label; exact label names and definitions live in [`labels.yml`](../assets/templates/labels.yml).
+Never mix *what kind of item it is* with *how complete its evidence is*. On the Git host (default), every Issue carries one mutually exclusive `type:*` label and one mutually exclusive `status:*` label as defined in [`labels.yml`](../assets/templates/labels.yml). When an external tracker is configured, use it for project Issue governance. Map its labels or fields to exactly one value per dimension, preserving the same meanings, readiness gates and evidence requirements. Keep open/closed state distinct from evidence status.
 
 Each `type:*` maps to a template defining its fields and per-field requirements: [`bug.json`](../assets/templates/issue-templates/bug.json), [`improvement.json`](../assets/templates/issue-templates/improvement.json), and [`feature.json`](../assets/templates/issue-templates/feature.json).
 
@@ -30,12 +30,12 @@ An Issue serves two audiences: **auditors** tracing why state changed over time,
 
 | Layer | Carrier | Responsibility | Rule |
 | :--- | :--- | :--- | :--- |
-| **Transition Trail** | **Timeline Comments** (append-only) | Prove *why* each lifecycle step happened | Every lifecycle transition (`unconfirmed → triage`, `→ ready`, `→ parked`, `reopen`, `close`) appends a concise comment with supporting evidence (e.g., intermittent logs, ruled-out paths, reopen repro, or manual-close rationale) — except host-recorded PR/MR auto-closure via `Closes #<id>`, which already records the closing link on the timeline without needing a duplicate comment. |
+| **Transition Trail** | **Timeline Comments** (append-only) | Prove *why* each lifecycle step happened | Every lifecycle transition (`unconfirmed → triage`, `→ ready`, `→ parked`, `reopen`, `close`) appends a concise comment with supporting evidence (e.g., intermittent logs, ruled-out paths, reopen repro, or manual-close rationale) — except when PR/MR auto-closure already records the closing link on the Issue timeline. |
 | **Canonical Readiness Snapshot** | **Issue Body** (single-owner, updated on `status:ready`) | Self-contained readiness snapshot | Promoting an Issue to `status:ready` requires consolidating the readiness-required fields for that type (e.g., confirmed scope, observed/repro evidence, source anchor, and acceptance criteria — strictly following [Outcome-First Content Restraint](#outcome-first-content-restraint)) into the Issue body rather than leaving them scattered across timeline comments. Leave triage history, design brainstorming, and ruled-out paths in timeline comments. |
 
 ### `status:ready` Consolidation Bar
 
-- **Hard gate**: Never apply the `status:ready` label until every `status:ready` field required by that type's template is consolidated into the Issue body.
+- **Hard gate**: Never assign `status:ready` until every `status:ready` field required by that type's template is consolidated into the Issue body.
 - **Reopen loop**: Reopening a closed Issue adds transition evidence in a comment; returning it to `status:ready` refreshes the Issue body with updated evidence (including a current commit-locked source anchor when applicable).
 
 ## Human Quick Capture vs. Agent Filing Bar
@@ -51,6 +51,8 @@ Before creating any Issue (especially during automated or agent-assisted workflo
 2. **Deduplication Search**: Search open and recently closed Issues first; update or reopen a matching Issue instead of creating duplicates.
 3. **Scope Isolation**: Unrelated bugs discovered mid-task must be filed as separate Issues — never smuggle unrelated fixes into an active PR, and never leave silent bugs unfiled.
 
+When live Issue tracker access is unavailable or a target is ambiguous, report live checks as `UNVERIFIED (offline)` while continuing static checks, block dependent mutations, and never substitute another service.
+
 ## Closing Issues
 
-When a PR resolves an Issue, close it under the PR's **Linked Issues** section (see [Evidence Trail](evidence-trail.md)) and clean up any associated `TODO(#id)` / `FIXME(#id)` anchors.
+When a PR/MR resolves an Issue, link it per [Evidence Trail](evidence-trail.md) and clean up associated [code anchors](code-anchors.md). If merging does not close it automatically, close it on the service that owns the Issue with transition evidence linking back to the merged PR/MR.

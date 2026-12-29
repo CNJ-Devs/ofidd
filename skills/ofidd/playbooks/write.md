@@ -14,7 +14,8 @@ Load [Project Config & Sync](../harness/project-config.md), [Pre-Code Alignment]
    - Before writing any tracked doc, comment, or docstring, apply the [Three-Tier Filter](../references/three-tier-funnel.md) (including its exemptions, and [External Mode Adaptations §1](../harness/external-mode.md#1-four-zone-inspection-scope) in external mode on non-OFIDD repositories).
 
 3. **Keep Structured Code Anchors Valid**
-   - Follow [Live Code Anchors](../references/code-anchors.md) when adding or updating `@review-note` or `TODO(#id)` / `FIXME(#id)` markers (or [External Mode Adaptations §2](../harness/external-mode.md#2-code-anchors-in-upstream-style) in external mode on non-OFIDD repositories).
+   - For a configured external `tracker`, use available environment CLI or MCP tooling for live reads and authorized writes (following [Issue Governance](../references/issue-governance.md#pre-issue-admission-gates) when access is unavailable).
+   - Follow [Live Code Anchors](../references/code-anchors.md) when adding or updating `@review-note` or `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` markers (or [External Mode Adaptations §2](../harness/external-mode.md#2-code-anchors-in-upstream-style) in external mode on non-OFIDD repositories).
 
 4. **Sync Docs & Anchors in the Same Diff**
    - Whenever you change behavior, flags, schemas, env contracts, or tracked normative docs/rules, or delete symbols, update or remove every affected Tier-2 inline comment, `@review-note`, Tier-3 doc, and linked rule in the same diff without introducing contradictions (respecting the `TEST-LOCKED` exemption).

@@ -26,7 +26,7 @@ Load [Project Config & Sync](../harness/project-config.md). Limit repairs strict
        - Inside `<tmp>` reconciliation, restore missing templates (and leave unmodified `equal` templates untouched when staying at the recorded `ref`, copying unmodified recorded-baseline templates only on a confirmed repair-and-upgrade).
      - Restore any missing OFIDD pointer in the canonical entrypoint ([`init`](init.md)), reconcile tracked `.ofidd/.gitignore` per [Project Config & Sync](../harness/project-config.md#4-non-destructive-sync), and resolve any root `.gitignore` conflict ignoring `.ofidd/` without clobbering user content.
      - Atomically write or rebuild `.ofidd/config.json` when missing, invalid, or changed (preserving valid settings and confirmed changes per [Project Config & Sync](../harness/project-config.md)). Modify `.ofidd/config.local.json` only for owner-confirmed remediation of a regular invalid file; fail closed on unsafe targets or parent directories per [Project Config & Sync](../harness/project-config.md).
-     - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../harness/project-config.md).
+     - For host-native Issues, if authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../harness/project-config.md).
 
 4. **Verify**
    - In **external mode**, re-run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 (confirming `intact: true`, `reasons: []`, and `footprintLeaks: []`) and validate `<external-dir>/config.json` per [Project Config & Sync](../harness/project-config.md).
