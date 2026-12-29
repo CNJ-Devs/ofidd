@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OFIDD Local Override Configuration",
-  "description": "Gitignored local non-policy overrides merged over .ofidd/config.json via RFC 7396 (.ofidd/config.local.json).",
+  "description": "Gitignored local overrides merged over .ofidd/config.json via RFC 7396 (.ofidd/config.local.json).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -12,6 +12,16 @@
     "version": {
       "type": "integer",
       "const": 1
+    },
+    "autonomy": {
+      "type": ["object", "null"],
+      "description": "Local stage overrides. Use null to clear one inherited stage or the entire map.",
+      "additionalProperties": false,
+      "properties": {
+        "issue": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] },
+        "pr": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] },
+        "merge": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] }
+      }
     },
     "skills": {
       "type": ["object", "null"],

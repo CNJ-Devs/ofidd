@@ -260,7 +260,16 @@ function resolveTracker(tracker, schema) {
   };
 }
 
-function resolveEffectiveConfig(mainConfig, localConfig, mainSchema) {
+function resolveAutonomy(configured, override) {
+  const merged = override === null ? {} : { ...configured, ...override };
+  return {
+    issue: merged.issue ?? 'none',
+    pr: merged.pr ?? 'none',
+    merge: merged.merge ?? 'none',
+  };
+}
+
+function resolveEffectiveConfig(mainConfig, localConfig, mainSchema, autonomyConfig) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -281,6 +290,7 @@ function resolveEffectiveConfig(mainConfig, localConfig, mainSchema) {
     ref: mainConfig.ref,
     host: mainConfig.host,
     tracker: resolveTracker(mainConfig.tracker, mainSchema),
+    autonomy: autonomyConfig ? resolveAutonomy(autonomyConfig.autonomy, localConfig?.autonomy) : resolveAutonomy(),
     skills,
   };
 }
@@ -637,12 +647,12 @@ export function buildSanitizedGitEnv(baseEnv = process.env) {
   return env;
 }
 
-function execGitRaw(cwd, args, env = process.env) {
+function execGitRaw(cwd, args, env = process.env, binary = false) {
   const res = spawnSync('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...args], {
-    encoding: 'utf8',
+    encoding: binary ? 'buffer' : 'utf8',
     maxBuffer: GIT_MAX_BUFFER,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: buildSanitizedGitEnv(env),
+    env: { ...buildSanitizedGitEnv(env), GIT_NO_LAZY_FETCH: '1' },
   });
   if (res.error) {
     return {
@@ -668,8 +678,8 @@ function execGitRaw(cwd, args, env = process.env) {
     ok: res.status === 0,
     status: res.status,
     signal: null,
-    stdout: typeof res.stdout === 'string' ? res.stdout : '',
-    stderr: typeof res.stderr === 'string' ? res.stderr : '',
+    stdout: res.stdout ?? '',
+    stderr: res.stderr?.toString() ?? '',
     errorCode: null,
   };
 }
@@ -2213,8 +2223,7 @@ function inspectGitEntry(realRoot) {
   }
 }
 
-function checkGitIgnoreStatus(realRoot, relPath, env = process.env) {
-  const gitState = inspectGitEntry(realRoot);
+function checkGitIgnoreStatus(realRoot, relPath, env = process.env, gitState = inspectGitEntry(realRoot)) {
   if (gitState === 'missing') return 'no_git';
   if (gitState === 'unsafe') return 'error';
   const res = spawnSync('git', ['-C', realRoot, 'check-ignore', '-q', '--no-index', '--', `./${relPath}`], {
@@ -2226,18 +2235,21 @@ function checkGitIgnoreStatus(realRoot, relPath, env = process.env) {
   return 'error';
 }
 
-function checkGitTrackedStatus(realRoot, relPath, { caseInsensitive = false, env = process.env, requireRegular = false } = {}) {
-  const gitState = inspectGitEntry(realRoot);
+function checkGitTrackedStatus(realRoot, relPath, {
+  caseInsensitive = false, env = process.env, requireRegular = false, hasHead = false, gitState = inspectGitEntry(realRoot),
+} = {}) {
   if (gitState === 'missing') return 'no_git';
   if (gitState === 'unsafe') return 'error';
   const pathspec = `${caseInsensitive ? ':(icase,literal)' : ':(literal)'}${relPath}`;
-  const res = spawnSync('git', ['-C', realRoot, 'ls-files', '--cached', '--stage', '-z', '--', pathspec], {
+  // A staged deletion can leave the committed file on disk as an apparent local override.
+  const listing = requireRegular ? ['--stage'] : hasHead ? ['--with-tree=HEAD'] : [];
+  const res = spawnSync('git', ['-C', realRoot, 'ls-files', '--cached', ...listing, '-z', '--', pathspec], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     env: buildSanitizedGitEnv(env),
   });
   if (res.error || res.status !== 0) return 'error';
-  // Local overlays forbid any indexed content. A shared policy needs its own stage-zero blob.
+  // A shared policy needs its own stage-zero blob.
   if (!requireRegular) return res.stdout ? 'tracked' : 'untracked';
   return res.stdout.split('\0').some(record => {
     const match = /^(?:100644|100755) [0-9a-f]+ 0\t(.*)$/s.exec(record);
@@ -2245,37 +2257,53 @@ function checkGitTrackedStatus(realRoot, relPath, { caseInsensitive = false, env
   }) ? 'tracked' : 'untracked';
 }
 
-function inspectInRepoLocalRulesFile(
-  realRoot,
-  {
-    forbiddenPaths = new Set(),
-    rootGitignoreInfo = null,
-    ofiddGitignoreInfo = null,
-    requireIgnored = false,
-    caseInsensitive = false,
-    env = process.env,
-  } = {},
-) {
+function localFileViolation(realRoot, relPath, missing, {
+  rootGitignoreInfo, ofiddGitignoreInfo, requireIgnored = false, caseInsensitive, env, gitInfo,
+}) {
+  // The setup may be below the worktree root. Keep Git pathspecs relative to the setup.
+  const gitState = inspectGitEntry(gitInfo.gitTop);
+  if (gitInfo.isGitRepo && gitState !== 'present') return { targetState: 'git_error' };
+  const tracked = checkGitTrackedStatus(realRoot, relPath, { caseInsensitive, env, hasHead: gitInfo.hasHead, gitState });
+  if (tracked === 'tracked') return { targetState: 'tracked' };
+  if (tracked === 'error' && (requireIgnored || !missing)) return { targetState: 'git_error' };
+  if (!requireIgnored || missing) return null;
+
+  for (const info of [rootGitignoreInfo, ofiddGitignoreInfo]) {
+    if (info.status === 'unsafe') {
+      return { targetState: info.targetState ?? 'unreadable', symlinkPath: info.symlinkPath ?? null };
+    }
+  }
+  const levels = [
+    { dir: '', rules: rootGitignoreInfo.rules },
+    { dir: '.ofidd', rules: ofiddGitignoreInfo.rules },
+  ];
+  const ignored = checkGitIgnoreStatus(realRoot, relPath, env, gitState);
+  if (ignored === 'error') return { targetState: 'git_error' };
+  if (ignored === 'not_ignored' || !isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive })) {
+    return { targetState: 'not_ignored' };
+  }
+  return null;
+}
+
+function inspectLocalConfig(realRoot, schema, options) {
+  const info = inspectConfigFile(realRoot, '.ofidd/config.local.json', schema);
+  if (!options || (!info.valid && info.status !== 'missing')) return info;
+  const violation = localFileViolation(realRoot, info.path, info.status === 'missing', options);
+  if (!violation) return info;
+  return {
+    ...info, status: 'unsafe', valid: false, value: null, symlinkPath: null, ...violation,
+    errors: [`${info.path} is unsafe (${violation.targetState})`],
+  };
+}
+
+function inspectInRepoLocalRulesFile(realRoot, options) {
   const relPath = DEFAULT_LOCAL_RULES_FILE;
-  const forbiddenKeys = new Set([...forbiddenPaths].map(p => normalizeCollisionKey(p, caseInsensitive)));
-  const key = normalizeCollisionKey(relPath, caseInsensitive);
-  if (forbiddenKeys.has(key)) {
+  const key = normalizeCollisionKey(relPath, options.caseInsensitive);
+  if (options.forbiddenPaths.some(p => normalizeCollisionKey(p, options.caseInsensitive) === key)) {
     return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'collision', symlinkPath: null };
   }
-
   const inspected = safeInspectExistingTarget(realRoot, relPath);
-  const gitTracked = checkGitTrackedStatus(realRoot, relPath, { caseInsensitive, env });
-
-  if (inspected.state === 'missing') {
-    if (gitTracked === 'tracked') {
-      return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'tracked', symlinkPath: null };
-    }
-    if (gitTracked === 'error' && requireIgnored) {
-      return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'git_error', symlinkPath: null };
-    }
-    return { path: null, source: 'none', status: 'none' };
-  }
-  if (inspected.state !== 'file') {
+  if (inspected.state !== 'file' && inspected.state !== 'missing') {
     return {
       path: relPath,
       source: 'auto',
@@ -2284,44 +2312,9 @@ function inspectInRepoLocalRulesFile(
       symlinkPath: inspected.symlinkPath ?? null,
     };
   }
-  if (gitTracked === 'tracked') {
-    return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'tracked', symlinkPath: null };
-  }
-  if (gitTracked === 'error') {
-    return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'git_error', symlinkPath: null };
-  }
-  if (requireIgnored) {
-    if (rootGitignoreInfo && rootGitignoreInfo.status === 'unsafe') {
-      return {
-        path: relPath,
-        source: 'auto',
-        status: 'unsafe',
-        targetState: rootGitignoreInfo.targetState ?? 'unreadable',
-        symlinkPath: rootGitignoreInfo.symlinkPath ?? null,
-      };
-    }
-    if (ofiddGitignoreInfo && ofiddGitignoreInfo.status === 'unsafe') {
-      return {
-        path: relPath,
-        source: 'auto',
-        status: 'unsafe',
-        targetState: ofiddGitignoreInfo.targetState ?? 'unreadable',
-        symlinkPath: ofiddGitignoreInfo.symlinkPath ?? null,
-      };
-    }
-    const levels = [{ dir: '', rules: rootGitignoreInfo ? rootGitignoreInfo.rules : [] }];
-    if (ofiddGitignoreInfo && ofiddGitignoreInfo.status !== 'missing_file') {
-      levels.push({ dir: '.ofidd', rules: ofiddGitignoreInfo.rules });
-    }
-    const ignoredByFiles = isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive });
-    const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath, env);
-    if (gitIgnoreStatus === 'error') {
-      return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'git_error', symlinkPath: null };
-    }
-    if (!ignoredByFiles || gitIgnoreStatus === 'not_ignored') {
-      return { path: relPath, source: 'auto', status: 'unsafe', targetState: 'not_ignored', symlinkPath: null };
-    }
-  }
+  const violation = localFileViolation(realRoot, relPath, inspected.state === 'missing', options);
+  if (violation) return { path: relPath, source: 'auto', status: 'unsafe', symlinkPath: null, ...violation };
+  if (inspected.state === 'missing') return { path: null, source: 'none', status: 'none' };
   try {
     readFileNoFollowVerified(realRoot, relPath);
   } catch {
@@ -2730,6 +2723,52 @@ function readFileOnHead(gitInfo, relPath, env = process.env) {
   return execGit(gitInfo.gitTop, ['cat-file', 'blob', `HEAD:${relPath}`], env);
 }
 
+function readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollbackInfo) {
+  if (typeof baseRef !== 'string' || !baseRef || baseRef.includes('\0')) return null;
+  const read = (...args) => {
+    const result = execGitRaw(realRoot, [
+      '--no-replace-objects', '--literal-pathspecs', '-c', 'core.warnAmbiguousRefs=true', ...args,
+    ], env, args[0] === 'cat-file');
+    if (!result.ok || (args[0] === 'rev-parse' && /ambiguous/i.test(result.stderr))) return null;
+    return result.stdout;
+  };
+  const commit = stripTrailingNewline(read('rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`));
+  if (!/^[0-9a-f]{40}$/.test(commit)) return null;
+  const entry = file => read('ls-tree', '-z', commit, '--', file);
+  const blob = file => {
+    const match = /^(?:100644|100755) blob ([0-9a-f]{40})\t([^\0]+)\0$/.exec(entry(file));
+    return match?.[2] === file ? read('cat-file', 'blob', match[1]) : null;
+  };
+  try {
+    const raw = blob('.ofidd/config.json');
+    if (!raw) return null;
+    const config = JSON.parse(raw);
+    if (!validateAgainstSchema(config, mainSchema).valid) return null;
+    for (const [key, fallback, candidate] of [
+      ['changeTieringPolicyFile', DEFAULT_POLICY, policyInfo],
+      ['rollbackCheckScript', DEFAULT_ROLLBACK_CHECK, rollbackInfo],
+    ]) {
+      const file = config[key] ?? fallback;
+      if (file !== (candidate.path ?? fallback)) return null;
+      if (candidate.status === 'none') {
+        if (config[key] !== undefined || entry(file) !== '' || inspectExistingTarget(realRoot, file).state !== 'missing') return null;
+        // A symlink or non-directory ancestor can hide a missing default from ls-tree.
+        const parent = entry(path.posix.dirname(file));
+        if (parent !== '' && !parent?.startsWith('040000 tree ')) return null;
+        continue;
+      }
+      const expected = blob(file);
+      const target = inspectExistingTarget(realRoot, file);
+      if (!expected || target.state !== 'file') return null;
+      const flag = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+      if (!expected.equals(fs.readFileSync(target.absTarget, { flag }))) return null;
+    }
+    return config;
+  } catch {
+    return null;
+  }
+}
+
 function inspectRegularFilesInDir(dirPath) {
   let st;
   try {
@@ -3086,6 +3125,7 @@ function resolveEffectiveExternalConfig(
     repoId: extConfig.repoId,
     host: extConfig.host ?? gitInfo.inferredHost ?? null,
     tracker: resolveTracker(extConfig.tracker, externalSchema),
+    autonomy: resolveAutonomy(extConfig.autonomy),
     prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
     runtimeDir: extPaths.runtimeDir,
@@ -3182,6 +3222,7 @@ export function inspectSetup(
   repoDir,
   {
     targetRef,
+    baseRef,
     templatesDir = DEFAULT_TEMPLATES_DIR,
     recordedTemplatesDir,
     entrypoint = 'AGENTS.md',
@@ -3392,7 +3433,6 @@ export function inspectSetup(
 
   // Always inspect in-repo setup surface first (built-in-first precedence)
   const mainInfo = inspectConfigFile(realRoot, '.ofidd/config.json', mainSchema);
-  const localInfo = inspectConfigFile(realRoot, '.ofidd/config.local.json', localSchema);
   const entrypointKey = normalizeCollisionKey(entrypoint, caseInsensitive);
   const entrypointInfo = [DEFAULT_RULES_FILE, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK, DEFAULT_POLICY].some(
     p => normalizeCollisionKey(p, caseInsensitive) === entrypointKey,
@@ -3400,9 +3440,6 @@ export function inspectSetup(
     ? { path: entrypoint, status: 'unsafe', targetState: 'collision', symlinkPath: null, hasPointer: false }
     : inspectEntrypointFile(realRoot, entrypoint);
 
-  const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.valid ? localInfo.value : null, mainSchema)
-    : null;
   const ofiddGitignoreInfo = inspectOfiddGitignore(realRoot, { caseInsensitive });
   const rootGitignoreInfo = inspectRootGitignore(realRoot, { caseInsensitive });
   const publicOfiddGitignore = {
@@ -3462,6 +3499,9 @@ export function inspectSetup(
   const hasExternalPrepDrafts =
     prepDraftsState === 'present' ? true : prepDraftsState === 'empty' || prepDraftsState === 'none' ? false : null;
   const isExternalMode = !inRepo && !hasBuiltInSetup && externalRequestedOrFound;
+  const localFileOptions = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive, env, gitInfo };
+  const localInfo = inspectLocalConfig(realRoot, localSchema,
+    isExternalMode ? null : { ...localFileOptions, requireIgnored: hasBuiltInSetup });
   const globalDirCheck = globalRootInfo ? checkDirComponentsSafety(globalRootInfo.externalRoot) : null;
   const externalDirCoincidesWithGlobalRoot = Boolean(
     globalRootInfo &&
@@ -3709,6 +3749,8 @@ export function inspectSetup(
   }
 
   // Built-in in-repo mode (default, and always wins when built-in setup exists or --in-repo is specified)
+  const autonomySource = baseRef === undefined ? 'worktree' : 'trusted_base';
+  const unavailableConfig = baseRef === undefined ? null : { autonomy: resolveAutonomy() };
   const externalBindingDormant = Boolean(hasBuiltInSetup && matchingExternalBinding);
   const dormantExternalDrafts = externalBindingDormant ? hasExternalPrepDrafts : false;
 
@@ -3728,7 +3770,7 @@ export function inspectSetup(
       forbiddenPaths: [...forbiddenPaths, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
     });
     const localRulesFileInfo = inspectInRepoLocalRulesFile(realRoot, {
-      ...options,
+      ...localFileOptions,
       requireIgnored: requireLocalIgnored,
       forbiddenPaths: [...forbiddenPaths, DEFAULT_RULES_FILE, rulesFile, DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),
     });
@@ -3806,7 +3848,9 @@ export function inspectSetup(
         reasons: reasonList,
         recordedRef: null,
         targetRef: targetRef ?? null,
-        effective: null,
+        autonomySource,
+        autonomyBaseVerified: false,
+        effective: unavailableConfig,
         config: { main: mainInfo, local: localInfo, external: extConfigInfo },
         external: publicExternalMeta,
         entrypoint: entrypointInfo,
@@ -3839,7 +3883,9 @@ export function inspectSetup(
       reasons: [],
       recordedRef: null,
       targetRef: targetRef ?? null,
-      effective: null,
+      autonomySource,
+      autonomyBaseVerified: false,
+      effective: unavailableConfig,
       config: { main: mainInfo, local: localInfo, external: extConfigInfo },
       external: publicExternalMeta,
       entrypoint: entrypointInfo,
@@ -4025,7 +4071,15 @@ export function inspectSetup(
   const { rulesFileInfo, localRulesFileInfo, rollbackCheckScriptInfo, policyInfo } = inspectRepositoryFiles(reasons, {
     requireLocalIgnored: true,
   });
-  if (effective) {
+  const reasonList = [...reasons];
+  const intact = reasonList.length === 0;
+  const autonomyConfig = !intact ? null : baseRef === undefined
+    ? mainInfo.value
+    : readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollbackCheckScriptInfo);
+  const effective = mainInfo.valid
+    ? resolveEffectiveConfig(mainInfo.value, localInfo.value, mainSchema, autonomyConfig)
+    : unavailableConfig;
+  if (mainInfo.valid) {
     effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
     effective.globalRulesFile = globalRulesFileInfo.status === 'ok' ? globalRulesFileInfo.path : null;
     effective.localRulesFile = localRulesFileInfo.status === 'ok' ? localRulesFileInfo.path : null;
@@ -4033,8 +4087,6 @@ export function inspectSetup(
     effective.rollbackCheckScript = rollbackCheckScriptInfo.status === 'ok' ? rollbackCheckScriptInfo.path : null;
   }
 
-  const reasonList = [...reasons];
-  const intact = reasonList.length === 0;
   let state;
   let needsTargetRef = false;
   if (!intact) {
@@ -4062,6 +4114,8 @@ export function inspectSetup(
     reasons: reasonList,
     recordedRef: mainInfo.valid ? mainInfo.value.ref : null,
     targetRef: targetRef ?? null,
+    autonomySource,
+    autonomyBaseVerified: baseRef !== undefined && autonomyConfig !== null,
     effective,
     config: { main: mainInfo, local: localInfo, external: extConfigInfo },
     external: publicExternalMeta,
@@ -4081,7 +4135,8 @@ export function inspectSetup(
   };
 }
 
-const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]`;
+const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--base <ref>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]
+  --base <ref>  Read in-repo autonomy from the supplied target tip. Without it, report worktree settings only.`;
 
 function main() {
   let values;
@@ -4091,6 +4146,7 @@ function main() {
       allowPositionals: false,
       options: {
         repo: { type: 'string', default: '.' },
+        base: { type: 'string' },
         'target-ref': { type: 'string' },
         'templates-dir': { type: 'string' },
         'recorded-templates-dir': { type: 'string' },
@@ -4115,6 +4171,7 @@ function main() {
 
   try {
     const result = inspectSetup(values.repo, {
+      baseRef: values.base,
       targetRef: values['target-ref'],
       templatesDir: values['templates-dir'] ?? DEFAULT_TEMPLATES_DIR,
       recordedTemplatesDir: values['recorded-templates-dir'],

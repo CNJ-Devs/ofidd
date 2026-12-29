@@ -255,7 +255,7 @@ function hasBuiltInSetupAtCommit(git, commit, entrypoint) {
 function buildContext({
   repo = '.', scope = 'diff', base, head, entrypoint = 'AGENTS.md', offline = false,
   inRepo = false, external = false, externalDir, remote, env, homeDir,
-}) {
+}, checks) {
   if (!['diff', 'repo'].includes(scope)) throw new Error('Expected --scope diff or repo');
   if (scope === 'repo' && (base !== undefined || head !== undefined)) throw new Error('Refs require --scope diff');
   if (head !== undefined && base === undefined) throw new Error('--head requires --base');
@@ -323,9 +323,14 @@ function buildContext({
     ),
   );
   if (deletedInSnapshot) throw new Error('broken setup: missing_ofidd_config');
+  // A staged removal is still unsafe for setup until committed. The tracking check inspects the index.
+  const removingLocalConfig = checks.length === 1 && checks[0] === gitTrackingBoundary && !headCommit &&
+    inspection.config.local.targetState === 'tracked' &&
+    !files.allTrackedFiles.some(file => file.toLowerCase() === '.ofidd/config.local.json');
   // Auto-discovery can serve a configless in-repo repository, but never bypasses external or deleted-config checks.
   const configless = activeMode === 'in-repo' && !externalRequested && !inspection.externalBindingDormant &&
-    reasons.length === 1 && reasons[0] === 'missing_ofidd_config' &&
+    reasons.includes('missing_ofidd_config') &&
+    reasons.every(reason => reason === 'missing_ofidd_config' || (removingLocalConfig && reason === 'unsafe_local_config')) &&
     !inspection.priorEvidence.some(signal => signal === 'HEAD:.ofidd/config.json' || signal === ':.ofidd/config.json');
   if (!switchedFromExternal && (state === 'blocked' || (state === 'broken' && !configless))) {
     throw new Error(`${state} setup: ${reasons.join(', ')}`);
@@ -491,7 +496,7 @@ function footprintFindings(ctx) {
 
 export async function runHygieneChecks(options = {}) {
   const checks = selectChecks(options.modules ?? HYGIENE_CHECKS, options.checks);
-  const ctx = buildContext(options);
+  const ctx = buildContext(options, checks);
   const results = [];
   let exitCode = 0;
   const footprint = footprintFindings(ctx);
