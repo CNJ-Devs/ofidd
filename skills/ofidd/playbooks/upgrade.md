@@ -5,22 +5,34 @@ Load [Project Config & Sync](../harness/project-config.md). Upgrades or switches
 ## Workflow
 
 1. **Diagnose Setup State (Read-Only First)**
-   - Resolve the target immutable `ref` per [Project Config & Sync](../harness/project-config.md), then run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 with `--target-ref <target-ref>` (also inspecting `targetDiff` in in-repo mode).
+   - Resolve the target immutable `ref` per [Project Config & Sync](../harness/project-config.md). Ask the owner if the target is missing or ambiguous.
+   - Run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 with `--target-ref <target-ref>`.
 
-2. **Route & Confirm Before Mutating**
+2. **Route & Confirm Blocking Decisions Only**
    - Handle `sandboxBlocked: true` and any non-blocking `dormantExternalDrafts` reminder per [Project Config & Sync](../harness/project-config.md) before mutating.
    - **Non-`outdated` states (zero edits)** — On `up-to-date`, exit; on `uninitialized`, inform the user and offer [`init`](init.md); on `broken`, do not upgrade directly — report the breakage and ask to run [`repair`](repair.md) first; on `blocked`, fail closed without target-repo writes.
-   - **`outdated`** — Show the active mode, current and target `ref`, plus (in-repo mode) each template's status (including any obsolete paths removed in the target `ref`, noting they will not be deleted silently), and wait for user confirmation.
+   - **`outdated` without an explicit upgrade or version switch request** — Report the active mode, current → target `ref`, and any detected conflicts. Offer `upgrade` and stop with zero edits.
+   - **`outdated` with an explicit upgrade or version switch request** — Confirm first if the change would be an unrequested downgrade or if the owner requested an upgrade without naming the target and version order cannot be verified. An explicit switch or downgrade to a named `ref` already confirms the direction.
+     - **External mode** — Proceed directly to step 3 only after a complete footprint scan with `footprintLeaks: []`. If the scan finds leaks, is incomplete, or cannot be read, report the problem and stop before updating the external config.
+     - **In-repo mode** — Run these read-only checks and proceed directly to step 3 if clear. For any flagged conflict, show the affected paths or labels and wait for the owner's decision **before any writes**.
+       - **Templates** — Flag customizations (`templates[path].status: "different"`), `targetDiff.added` entries with `diskStatus` of `conflict` or `unsafe`, and every `targetDiff.obsolete` path. Require owner resolution of unsafe targets or parents. Continuing `null` opt-outs and added `equal_to_target` files need no confirmation and stay untouched via step 3's `<tmp>` branch.
+       - **Ignore rules** — If `.ofidd/.gitignore` already satisfies the target `ref`'s required [ignore entries](../assets/templates/ofidd.gitignore), plan no changes. Otherwise evaluate the effective rules with the proposed additions. Flag any update that would alter or remove a user line or ignore any tracked `.ofidd/` file, including a tracked `rulesFile` or `rollbackCheckScript`. Purely additive updates passing both checks need no confirmation.
+       - **Labels** — Inspect remote labels only if the owner explicitly requests [label sync](../assets/templates/labels.yml) and the host authorizes it. If unreadable, skip sync and report it as unverified. Otherwise flag proposed changes to customized OFIDD labels per [Project Config & Sync §4](../harness/project-config.md#4-non-destructive-sync).
+   - **During `repair`** — When offering the recorded `ref` versus atomic repair-and-upgrade, show the proposed `ref` change and applicable conflicts in the repair plan. Flag any downgrade or unverifiable direction and confirm the plan even if conflict-free.
 
 3. **Upgrade Atomically (Non-Destructive)**
    - Follow atomic writes, rollback, and backup cleanup per [Project Config & Sync](../harness/project-config.md).
    - **External mode (`activeMode: "external"`)**: Atomically update only `ref` in `<external-dir>/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings), with zero writes to the target repository.
    - **In-repo mode (`activeMode: "in-repo"`)**: Using the target `ref`'s renderer:
      - **Only unmodified or newly added (absent on disk) templates and no opt-outs** → Run `node <ofidd-skill-dir>/scripts/render-templates.mjs --host <host> --out . --overwrite`.
-     - **Any customization, pre-existing `equal_to_target`/`conflict`/`unsafe` target on an added path, or opt-out** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations and conflicts per [Project Config & Sync](../harness/project-config.md) before editing, copy only unmodified or absent newly added templates, apply confirmed choices, leave `equal_to_target`, opted-out, and obsolete paths untouched, and remove `<tmp>` afterward.
-     - If the target `ref`'s [`ofidd.gitignore`](../assets/templates/ofidd.gitignore) changes, reconcile `.ofidd/.gitignore` per [Project Config & Sync](../harness/project-config.md#4-non-destructive-sync); otherwise leave it intact.
+     - **Any customization, pre-existing `equal_to_target`/`conflict`/`unsafe` target on an added path, or opt-out** → Render with `--host <host> --out <tmp>` outside Git tracking. Reconcile customizations and conflicts per [Project Config & Sync](../harness/project-config.md) before editing, copy only unmodified or absent newly added templates, apply confirmed choices, leave `equal_to_target` and opted-out paths untouched, and remove `<tmp>` afterward.
+     - Retain obsolete files on disk unless the owner explicitly confirmed their removal in step 2.
+     - Reconcile `.ofidd/.gitignore` per [Project Config & Sync §4](../harness/project-config.md#4-non-destructive-sync) only for updates identified in step 2. Otherwise leave it intact.
      - Atomically update `.ofidd/config.json` per [Project Config & Sync](../harness/project-config.md) (preserving valid settings such as `$schema`, `host`, `skills`, `rulesFile`, and `rollbackCheckScript`, and dropping obsolete keys from `templates`); never overwrite `.ofidd/config.local.json` or `.ofidd/rules.local.md`.
-     - If authorized, sync [labels](../assets/templates/labels.yml) per [Project Config & Sync](../harness/project-config.md).
+     - Only for requested, authorized sync verified in step 2, create missing labels and apply owner-confirmed changes per [Project Config & Sync §4](../harness/project-config.md#4-non-destructive-sync). Otherwise skip sync.
 
 4. **Verify**
    - Verify per [`init`](init.md) step 7 using the target `ref`'s renderer when in-repo (confirming `state: "up-to-date"`; apply its `--check` skip rule across continuing and added templates — treating preserved `equal_to_target` templates as untouched — and ignore retained obsolete `extra` files alongside unrelated ones). In external mode, confirm `state: "up-to-date"` and `footprintLeaks: []` with zero writes to the target repository.
+   - On success, give a concise **upgrade receipt** with the active mode, old → new `ref`, and the applicable outcome.
+     - **External** — Updated external config path and zero target-repository writes.
+     - **In-repo** — Updated and unchanged paths, continuing `null` opt-outs, preserved `equal_to_target` paths, obsolete paths dropped from management (retained on disk, already absent, or removed with confirmation), `.ofidd/.gitignore` changes or unchanged status, and label sync status (synced, skipped, or unverified).
