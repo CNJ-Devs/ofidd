@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
-import { buildSanitizedGitEnv, inspectSetup, loadProjectSchemas, validateAgainstSchema } from './inspect-setup.mjs';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from './inspect-setup.mjs';
 import {
-  assertValidOutDir, assertSafeRelativeTarget, inspectExistingTarget, isMainScript, isPlainObject,
+  CASE_FOLD, assertValidOutDir, assertSafeRelativeTarget, inspectExistingTarget, isMainScript, isPlainObject,
   readFileNoFollowVerified,
 } from './render-templates.mjs';
-import { runRollbackCheck } from './run-rollback-check.mjs';
+import {
+  changeScope, configPath, defaultPolicy, defaultRollback, gitEntries, gitReader, isRegular,
+  inspectRollbackSetup, policyDocument, readTrustedGovernance, rollbackGraph, runInspectedRollbackCheck, runTrustedRollbackCheck,
+  withIsolatedGitDir,
+} from './run-rollback-check.mjs';
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -39,98 +42,59 @@ export function matchGlob(pattern, file) {
   return offsets.has(chars.length);
 }
 
-function gitReader(root, env) {
-  const gitEnv = buildSanitizedGitEnv(env);
-  return (args, { binary = false, statuses = [0] } = {}) => {
-    const result = spawnSync('git', ['-C', root, ...args], {
-      env: gitEnv, maxBuffer: 128 * 1024 * 1024, encoding: binary ? 'buffer' : 'utf8',
-    });
-    if (result.error) throw result.error;
-    if (!statuses.includes(result.status)) throw new Error(result.stderr.toString().trim() || `git ${args[0]} failed`);
-    return result.stdout;
-  };
-}
-
-function context(repoDir, options) {
+function context(repoDir, options, runDir) {
   const root = assertValidOutDir(repoDir);
   const git = gitReader(root, options.env);
-  if (git(['rev-parse', '--show-prefix']).trim()) throw new Error('--repo must be the worktree root');
-  const setup = inspectSetup(root, options);
+  const locations = git(['rev-parse', '--show-prefix', '--path-format=absolute',
+    '--git-path', 'objects', '--git-path', 'ofidd-runtime']).split('\n');
+  const [prefix, objects, runtimePath] = locations;
+  if (prefix || locations.length !== 4) throw new Error('--repo must be the worktree root');
+  const localRuntime = path.join(root, '.ofidd', 'runtime');
+  let gitRuntime = path.resolve(runtimePath);
+  let saved, inspected, externalRuntime;
+  const parent = runDir && path.dirname(runDir);
+  const invalid = 'Expected a prepared run directory in the active runtime';
+  if (runDir) {
+    const name = path.basename(runDir);
+    if (!/^change-tiering-[a-zA-Z0-9]{6}$/.test(name)) throw new Error(invalid);
+    if (path.basename(parent) === path.basename(gitRuntime)) gitRuntime = assertValidOutDir(gitRuntime);
+    if (parent === localRuntime && !safeLocalRuntime(root)) throw new Error('Unsafe runtime directory');
+    if (parent !== localRuntime && parent !== gitRuntime) {
+      inspected = inspectSetup(root, options);
+      const binding = inspected.external;
+      if (!binding.safety.safe || !binding.runtimeDir) throw new Error(invalid);
+      externalRuntime = assertValidOutDir(binding.runtimeDir);
+      if (parent !== externalRuntime) throw new Error(invalid);
+    }
+    saved = JSON.parse(readFileNoFollowVerified(parent, name + '.json'));
+    options = { ...options, base: options.base ?? saved.base, head: options.head ?? saved.head };
+  }
+  const scope = changeScope(git, options);
+  if (saved && saved.baseCommit !== scope.baseCommit) throw new Error('Prepared inputs changed. Run prepare again.');
+  const setup = inspectRollbackSetup(root, git, scope, options, inspected);
   const external = setup.activeMode === 'external';
-  if (!external && (options.external || options.externalDir)) throw new Error('In-repo setup takes precedence over external mode');
+  const runtime = external ? externalRuntime ?? setup.external.runtimeDir
+    : scope.baseCommit && parent === gitRuntime ? gitRuntime : localRuntime;
+  if (parent && parent !== runtime) throw new Error(invalid);
+  return { root, git, external, setup, runtime, gitRuntime, objects, scope, options, saved };
+}
+
+function governanceInputs(ctx, scope, options) {
+  const { setup, external, root, git } = ctx;
+  if (!external && scope.baseCommit) {
+    return readTrustedGovernance(git, scope.baseCommit, options.templatesDir, setup.entrypoint.path);
+  }
   if (setup.state === 'blocked' || setup.reasons.some(reason => reason !== 'missing_ofidd_config')) {
     throw new Error(`${setup.state}_setup: ${setup.reasons.join(', ')}`);
-  }
-  if (!external && inspectExistingTarget(root, '.ofidd/runtime/.probe').state !== 'missing') {
-    throw new Error('Unsafe runtime directory');
   }
   const policyRoot = external ? setup.external.externalDir : root;
   const policyPath = external && !setup.intact ? null : setup.changeTieringPolicyFile.path;
   const raw = policyPath ? readFileNoFollowVerified(fs.realpathSync(policyRoot), policyPath) : null;
   const policy = raw ? JSON.parse(raw) : { dimensions: [] };
-  const policyDigest = raw && digest(raw);
-  const rollbackPath = setup.rollbackCheckScript.path;
-  const runtime = external ? setup.external.runtimeDir : path.join(root, '.ofidd', 'runtime');
-  return { root, git, external, entrypoint: setup.entrypoint.path, policy, policyPath, policyDigest, rollbackPath, runtime };
-}
-
-function changeScope(git, { base, head }) {
-  if (head != null && base == null) throw new Error('--head requires --base');
-  const resolve = ref => git(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).trim();
-  const to = head == null ? null : resolve(head);
-  const from = base == null ? git(['rev-parse', '--verify', '--quiet', 'HEAD'], { statuses: [0, 1] }).trim() : resolve(base);
-  // Git recognizes its empty tree without writing it into an unborn repository.
-  const start = to ? git(['merge-base', from, to]).trim() : from || git(['hash-object', '-t', 'tree', '--stdin']).trim();
-  return { start, to };
+  return { policy, policyPath, raw, rollbackPath: setup.rollbackCheckScript.path };
 }
 
 const maskKey = file => file.normalize('NFC').toLowerCase();
-
-const configPath = '.ofidd/config.json';
-const defaultPolicy = '.ofidd/change-tiering-policy.json';
-const isRegular = mode => mode === '100644' || mode === '100755';
-
-function gitEntries(git, ref, ...paths) {
-  // A nested pathspec can otherwise hide a requested ancestor tree.
-  const args = ref ? ['ls-tree', paths.length ? '-zt' : '-rz', '--full-tree', ref] : ['ls-files', '--stage', '-z'];
-  if (paths.length) args.push('--', ...paths);
-  const files = new Map();
-  for (const entry of records(git(['--literal-pathspecs', ...args]))) {
-    const split = entry.indexOf('\t');
-    const [mode, type, oid] = entry.slice(0, split).split(' ');
-    if (!ref && oid !== '0') {
-      if (paths.length) continue;
-      throw new Error('Resolve unmerged files before preparing a snapshot');
-    }
-    files.set(entry.slice(split + 1), { mode, oid: ref ? oid : type });
-  }
-  return files;
-}
-
-function checkCommittedInputs(ctx, to) {
-  if (!to) return;
-  if (ctx.external) {
-    const ignorePath = '.ofidd/.gitignore';
-    const entries = gitEntries(ctx.git, to, configPath, ignorePath, ctx.entrypoint);
-    const pointer = entries.get(ctx.entrypoint);
-    const pointerBlob = isRegular(pointer?.mode) || pointer?.mode === '120000';
-    if (entries.has(configPath) || entries.has(ignorePath) ||
-        (pointerBlob && /\bofidd\b/i.test(ctx.git(['cat-file', 'blob', pointer.oid])))) {
-      throw new Error('In-repo setup at the reviewed commit takes precedence over external mode');
-    }
-    return;
-  }
-  const lf = text => text.replaceAll('\r\n', '\n');
-  for (const file of [configPath, ctx.policyPath ?? defaultPolicy, ctx.rollbackPath ?? '.ofidd/scripts/rollback-check.mjs']) {
-    const entry = gitEntries(ctx.git, to, file).get(file);
-    const live = inspectExistingTarget(ctx.root, file);
-    if (!entry && live.state === 'missing') continue;
-    if (!isRegular(entry?.mode) || live.state !== 'file' ||
-        lf(ctx.git(['cat-file', 'blob', entry.oid])) !== lf(readFileNoFollowVerified(ctx.root, file))) {
-      throw new Error('Committed setup differs from the worktree at ' + file + '. Check out the requested head before preparing.');
-    }
-  }
-}
 
 function parseObject(raw) {
   try {
@@ -141,28 +105,112 @@ function parseObject(raw) {
   }
 }
 
-function policyMask(ctx, scope) {
+function worktreeBytes(root, file) {
+  const target = inspectExistingTarget(root, file);
+  if (target.state !== 'file') return null;
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fd = fs.openSync(target.absTarget, flags);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.dev !== target.lstat.dev || stat.ino !== target.lstat.ino) {
+      throw new Error('Source changed during open: ' + file);
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function governancePaths(ctx, scope, inputs) {
+  const { mainSchema, policySchema } = loadProjectSchemas();
+  const { git, root } = ctx;
+  const configs = new Map();
+  function parseConfig(data) {
+    // Recover usable masking paths even when other fields are corrupt.
+    const utf8 = data && isUtf8(data);
+    const config = data && parseObject(data);
+    return { config, valid: utf8 && validateAgainstSchema(config, mainSchema).valid };
+  }
+  function gitBytes(ref, file) {
+    const entry = gitEntries(git, ref, file).get(file);
+    return isRegular(entry?.mode) ? git(['cat-file', 'blob', entry.oid], { binary: true }) : null;
+  }
+  if (inputs.rollbackFiles) configs.set(scope.baseCommit, { config: inputs.config, valid: !!inputs.config });
+  function configAt(ref) {
+    if (!configs.has(ref)) configs.set(ref, parseConfig(gitBytes(ref, configPath)));
+    return configs.get(ref);
+  }
+  const live = scope.to ? null : parseConfig(worktreeBytes(root, configPath));
+  const before = configAt(scope.start);
+  const after = scope.to ? configAt(scope.to) : live;
+  const paths = new Set([inputs.policyPath ?? defaultPolicy, inputs.rollbackPath ?? defaultRollback]);
+  function includeGraph(script, graph) {
+    for (const file of graph.keys()) paths.add(file);
+    if (graph.size && maskKey(script).startsWith('.ofidd/scripts/')) paths.add('.ofidd/scripts');
+  }
+  if (inputs.rollbackFiles) includeGraph(inputs.rollbackPath, inputs.rollbackFiles);
+  for (const [ref, { config }] of [[scope.start, before], [scope.to, after]]) {
+    const policy = typeof config?.changeTieringPolicyFile === 'string' ? config.changeTieringPolicyFile : defaultPolicy;
+    const script = typeof config?.rollbackCheckScript === 'string' ? config.rollbackCheckScript : defaultRollback;
+    paths.add(policy);
+    paths.add(script);
+    if (ctx.external || (scope.baseCommit && ref === scope.baseCommit)) continue;
+    if (!validateAgainstSchema(script, mainSchema.properties.rollbackCheckScript, mainSchema).valid) continue;
+    const read = file => ref ? gitBytes(ref, file) : worktreeBytes(root, file);
+    includeGraph(script, rollbackGraph(script, read(script), policy, policySchema, read));
+  }
+  if (!before.valid || !after.valid || before.config.changeTieringPolicyFile !== after.config.changeTieringPolicyFile ||
+      before.config.rollbackCheckScript !== after.config.rollbackCheckScript ||
+      !isDeepStrictEqual(before.config.autonomy, after.config.autonomy)) {
+    paths.add(configPath);
+  }
+  return { paths: [...paths], configAt, live };
+}
+
+function policyMask(ctx, scope, inputs, { configAt, live }) {
   const { mainSchema, policySchema } = loadProjectSchemas();
   const paths = new Set([defaultPolicy]);
-  if (!ctx.external && ctx.policyPath) paths.add(ctx.policyPath);
-  const head = ctx.git(['rev-parse', '--verify', '--quiet', 'HEAD'], { statuses: [0, 1] }).trim();
-  // null selects the stage-zero index, including during an unborn checkout.
-  for (const ref of new Set([scope.start, scope.to, head || null, null])) {
-    const entry = gitEntries(ctx.git, ref, configPath).get(configPath);
-    if (!isRegular(entry?.mode)) continue;
-    const file = parseObject(ctx.git(['cat-file', 'blob', entry.oid]))?.changeTieringPolicyFile;
-    if (validateAgainstSchema(file, mainSchema.properties.changeTieringPolicyFile, mainSchema).valid) paths.add(file);
+  const digests = new Set();
+  if (inputs.raw) digests.add(digest(inputs.raw));
+  if (!ctx.external && inputs.policyPath) paths.add(inputs.policyPath);
+  function policyFile(config) {
+    const file = config?.changeTieringPolicyFile;
+    if (!validateAgainstSchema(file, mainSchema.properties.changeTieringPolicyFile, mainSchema).valid) return defaultPolicy;
+    paths.add(file);
+    return file;
   }
-  const masked = new Set([...paths].map(maskKey));
+  function maskCopy(data) {
+    const text = data?.toString('utf8').trim();
+    if (text && !/^\{\s*\}$/.test(text)) digests.add(digest(data));
+  }
+  const refs = new Set([scope.start, scope.to]);
+  if (!scope.to) {
+    // null selects the stage-zero index, including during an unborn checkout.
+    const head = ctx.git(['rev-parse', '--verify', '--quiet', 'HEAD'], { statuses: [0, 1] }).trim();
+    if (head) refs.add(head);
+    maskCopy(worktreeBytes(ctx.root, policyFile(live.config)));
+  }
+  const seen = new Set();
+  for (const ref of refs) {
+    if (inputs.rollbackFiles && ref === scope.baseCommit) continue;
+    const file = policyFile(configAt(ref).config);
+    const entry = gitEntries(ctx.git, ref, file).get(file);
+    if (isRegular(entry?.mode) && !seen.has(entry.oid)) {
+      seen.add(entry.oid);
+      maskCopy(ctx.git(['cat-file', 'blob', entry.oid], { binary: true }));
+    }
+  }
+  const keys = [...paths].map(maskKey);
+  function masksPath(file) {
+    const key = maskKey(file);
+    return keys.some(target => key === target || key.startsWith(target + '/'));
+  }
   function isPolicy(data) {
-    if (digest(data) === ctx.policyDigest) return true;
-    const text = data.toString('utf8').trimStart();
-    if (!text.startsWith('{')) return false;
-    const doc = parseObject(text);
-    return doc && validateAgainstSchema(doc, policySchema).valid &&
-      (doc.dimensions.length > 0 || doc.protectedPaths?.length > 0);
+    if (digests.has(digest(data))) return true;
+    const doc = policyDocument(data, policySchema);
+    return doc && (doc.dimensions.length > 0 || doc.protectedPaths?.length > 0);
   }
-  return { masked, isPolicy };
+  return { masksPath, isPolicy };
 }
 
 const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--ignore-submodules=none', '--submodule=short'];
@@ -194,7 +242,7 @@ function readLinkTarget(target) {
 
 function inspectChanges(ctx, scope, units, mask) {
   const { isPolicy } = mask;
-  const masked = new Set(mask.masked);
+  const masked = new Set();
   // Check both patch endpoints, including removed or renamed copies with arbitrary filenames.
   const before = gitEntries(ctx.git, scope.start);
   const files = gitEntries(ctx.git, scope.to);
@@ -242,7 +290,7 @@ function inspectChanges(ctx, scope, units, mask) {
       }
     }
     hash.update(json([file, before.get(file), current]));
-    if (!masked.has(key) && (concealed(before.get(file), file) || (data ? isPolicy(data) : concealed(entry, file)))) {
+    if (mask.masksPath(file) || concealed(before.get(file), file) || (data ? isPolicy(data) : concealed(entry, file))) {
       masked.add(key);
     }
   }
@@ -292,10 +340,34 @@ function untrackedDiff(ctx, file) {
 }
 
 function inventory(ctx, scope, mask) {
+  if (!scope.to) return diffInventory(ctx, scope, mask, diffArgs);
+  const diff = ['-c', 'core.attributesFile=/dev/null', '-c', 'core.quotePath=true', '-c', 'diff.context=3',
+    ...diffArgs, '--full-index', '--src-prefix=a/', '--dst-prefix=b/', '--diff-algorithm=myers'];
+  return withIsolatedGitDir(ctx.objects, scope.to, (gitDir, dir) => {
+    try {
+      return diffInventory(ctx, scope, mask, ['--git-dir=' + gitDir, '--attr-source=' + scope.to, ...diff]);
+    } catch (error) {
+      if (!/^unknown option: --attr-source=/.test(error.message)) throw error;
+    }
+    // Older Git reads attributes from its current directory. Isolate it from both checkout and index.
+    const worktree = path.join(dir, 'tree');
+    fs.mkdirSync(worktree, { mode: 0o700 });
+    for (const [file, { mode, oid }] of gitEntries(ctx.git, scope.to)) {
+      if (path.posix.basename(file) !== '.gitattributes' || !isRegular(mode)) continue;
+      const target = assertSafeRelativeTarget(worktree, file).absTarget;
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      writeExclusive(target, ctx.git(['cat-file', 'blob', oid], { binary: true }));
+    }
+    const fallback = ['-C', worktree, '--git-dir=' + gitDir, '--work-tree=' + worktree, ...diff];
+    return diffInventory(ctx, scope, mask, fallback);
+  });
+}
+
+function diffInventory(ctx, scope, mask, diff) {
+  const options = { isolated: Boolean(scope.to) };
   const { git } = ctx;
-  const diff = diffArgs;
   const range = [scope.start, scope.to].filter(Boolean);
-  const read = (...args) => git([...diff, ...args, ...range, '--']);
+  const read = (...args) => git([...diff, ...args, ...range, '--'], options);
   const status = records(read('--name-status', '-z'));
   const units = records(read('--numstat', '-z')).map((row, i) => {
     const [, added, deleted, file] = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(row);
@@ -320,7 +392,7 @@ function inventory(ctx, scope, mask) {
     // Exclusions must use Git's exact spelling, even on case-insensitive filesystems.
     const exclusions = units.filter(item => hidden.has(maskKey(item.path)))
       .map(item => ':(exclude,literal)' + item.path);
-    patch = git([...diff, '--patch', ...range, '--', ...exclusions]);
+    patch = git([...diff, '--patch', ...range, '--', ...exclusions], options);
     for (const [file, data] of untrackedPatches) if (!hidden.has(maskKey(file))) patch += data;
   }
   units.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
@@ -351,13 +423,60 @@ function protectedMatches(policy, units) {
   });
 }
 
-function safeRuntime(ctx, create) {
-  if (!ctx.runtime) throw new Error('No active runtime directory');
-  if (!ctx.external) {
-    ctx.git(['check-ignore', '-q', '--no-index', '--', '.ofidd/runtime/change-tiering-probe/packet.json']);
+function safeLocalRuntime(root) {
+  return inspectExistingTarget(root, '.ofidd/runtime/.probe').state === 'missing';
+}
+
+function allocateRunDir(runtime) {
+  return fs.mkdtempSync(path.join(assertValidOutDir(runtime), 'change-tiering-'));
+}
+
+function createLocalRunDir(ctx) {
+  const directory = '.ofidd/runtime';
+  const probes = [directory + '/', directory + '/__ofidd_probe__',
+    directory + '/change-tiering-probe/changes.patch', directory + '/change-tiering-probe/repo/probe'];
+  // A candidate symlink can make check-ignore reject the pathspec with status 128.
+  const ignored = paths => ctx.git(['check-ignore', '--no-index', '--', ...paths],
+    { statuses: [0, 1, 128] }) === paths.join('\n') + '\n';
+  if (!ignored(probes) || !safeLocalRuntime(ctx.root)) return null;
+  // A directory-only rule matches the unsuffixed path only once the directory exists.
+  const created = fs.mkdirSync(ctx.runtime, { recursive: true, mode: 0o700 });
+  let runDir;
+  try {
+    if (!ignored([directory])) return null;
+    fs.accessSync(ctx.runtime, fs.constants.W_OK | fs.constants.X_OK);
+    runDir = allocateRunDir(ctx.runtime);
+    return runDir;
+  } finally {
+    if (!runDir && created) {
+      for (let current = ctx.runtime; current !== ctx.root; current = path.dirname(current)) {
+        try {
+          fs.rmdirSync(current);
+        } catch (error) {
+          if (['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(error.code)) break;
+          throw error;
+        }
+        if (current === created) break;
+      }
+    }
   }
-  if (create) fs.mkdirSync(ctx.runtime, { recursive: true, mode: 0o700 });
-  return assertValidOutDir(ctx.runtime);
+}
+
+function createRunDir(ctx) {
+  let { runtime } = ctx;
+  if (!runtime) throw new Error('No active runtime directory');
+  if (!ctx.external) {
+    try {
+      const runDir = createLocalRunDir(ctx);
+      if (runDir) return runDir;
+    } catch (error) {
+      if (!ctx.scope.baseCommit || !['EACCES', 'EPERM'].includes(error.code)) throw error;
+    }
+    if (!ctx.scope.baseCommit) throw new Error('Unsafe runtime directory or incomplete ignore rules');
+    runtime = ctx.gitRuntime;
+  }
+  fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  return allocateRunDir(runtime);
 }
 
 function setDirectoryMode(root, mode) {
@@ -371,13 +490,23 @@ function writeExclusive(file, data) {
   fs.writeFileSync(file, data, { flag: 'wx', mode: 0o400 });
 }
 
-function mirror(ctx, scope, mask, destination, units, files) {
+function mirror(ctx, scope, mask, destination, units, files, governance) {
   const { git, root } = ctx;
-  const { masked, isPolicy } = mask;
+  const { masksPath, isPolicy } = mask;
   const changed = new Set(units.map(item => item.path));
+  // A case-insensitive mirror can hold only one spelling. Keep both changes in the patch and packet.
+  const spellings = new Map();
+  if (scope.to && CASE_FOLD) {
+    const modified = new Set(governance.governanceModifiedFiles.map(maskKey));
+    for (const file of files.keys()) {
+      const key = maskKey(file);
+      if (modified.has(key) && (!spellings.has(key) || file === key)) spellings.set(key, file);
+    }
+  }
   fs.mkdirSync(destination);
   for (const [file, { mode, oid }] of files) {
-    if (masked.has(maskKey(file)) || /(^|\/)\.git\.*(\/|$)/i.test(file)) continue;
+    if ((spellings.get(maskKey(file)) ?? file) !== file) continue;
+    if (masksPath(file) || /(^|\/)\.git\.*(\/|$)/i.test(file)) continue;
     if (file.includes('\\') || file.includes('\uFFFD')) throw new Error(`Unsupported Git path: ${file}`);
     const target = assertSafeRelativeTarget(destination, file).absTarget;
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -385,18 +514,22 @@ function mirror(ctx, scope, mask, destination, units, files) {
       writeExclusive(target, `Subproject commit ${oid}\n`);
       continue;
     }
+    if (scope.to) {
+      let data;
+      try {
+        data = worktreeBytes(root, file);
+      } catch {
+        // The checkout is only a cache for the pinned blob.
+      }
+      const current = data && createHash(oid.length === 40 ? 'sha1' : 'sha256')
+        .update(`blob ${data.length}\0`).update(data).digest('hex');
+      const blob = current === oid ? data : git(['cat-file', 'blob', oid], { binary: true });
+      if (!isPolicy(blob)) writeExclusive(target, blob);
+      continue;
+    }
     const src = inspectExistingTarget(root, file);
     const data = src.state === 'file' ? fs.readFileSync(src.absTarget) : null;
-    if (scope.to) {
-      // A requested head can differ from both the checkout and the index.
-      const current = src.state === 'file' && createHash(oid.length === 40 ? 'sha1' : 'sha256')
-        .update(`blob ${src.lstat.size}\0`).update(data).digest('hex');
-      if (current !== oid) {
-        const blob = git(['cat-file', 'blob', oid], { binary: true });
-        if (!isPolicy(blob)) writeExclusive(target, blob);
-        continue;
-      }
-    } else if (src.state === 'symlink' && src.symlinkPath === file) {
+    if (src.state === 'symlink' && src.symlinkPath === file) {
       writeExclusive(target, readLinkTarget(src.absTarget));
       continue;
     }
@@ -416,7 +549,7 @@ function mirror(ctx, scope, mask, destination, units, files) {
   }
 }
 
-function mirrorDigest(runDir, { masked, isPolicy }) {
+function mirrorDigest(runDir, { masksPath, isPolicy }) {
   const root = assertValidOutDir(path.join(runDir, 'repo'));
   const hash = createHash('sha256');
   function visit(dir, prefix) {
@@ -424,7 +557,7 @@ function mirrorDigest(runDir, { masked, isPolicy }) {
       const file = prefix + name;
       const target = path.join(dir, name);
       const stat = fs.lstatSync(target);
-      if (/^\.git\.*$/i.test(name) || masked.has(maskKey(file)) || (!stat.isFile() && !stat.isDirectory())) {
+      if (/^\.git\.*$/i.test(name) || masksPath(file) || (!stat.isFile() && !stat.isDirectory())) {
         throw new Error('Unsafe or masked snapshot entry: ' + file);
       }
       if (stat.isDirectory()) {
@@ -446,36 +579,51 @@ function applySemanticRollback(rollback, required) {
   return { ...rollback, required: true, reasons: [...rollback.reasons, 'semantic_rollback_required'] };
 }
 
-async function collect(ctx, options) {
-  const scope = changeScope(ctx.git, options);
-  checkCommittedInputs(ctx, scope.to);
-  const mask = ctx.policy.dimensions.length ? policyMask(ctx, scope) : null;
+async function collect(ctx) {
+  const { scope, options } = ctx;
+  const inputs = governanceInputs(ctx, scope, options);
+  const { policy, policyPath } = inputs;
+  const { paths, ...configs } = governancePaths(ctx, scope, inputs);
+  const mask = policy.dimensions.length ? policyMask(ctx, scope, inputs, configs) : null;
   const { packet, patch, changes } = inventory(ctx, scope, mask);
-  const rollback = await runRollbackCheck(ctx.root, { ...options, files: packet.units.map(item => item.path) });
-  const protectedPaths = protectedMatches(ctx.policy, packet.units);
-  const questions = ctx.policy.dimensions.map(({ id, question, criteria }) => ({ id, question, criteria }));
-  const signature = digest(json([ctx.root, scope, ctx.policyPath, ctx.policy, packet, patch, changes?.changeDigest, rollback]));
-  return { scope, packet, patch, mask, files: changes?.files, rollback, protectedPaths, questions, signature };
+  const files = packet.units.map(item => item.path);
+  const keys = paths.map(maskKey);
+  const governanceModifiedFiles = ctx.external ? [] : files.filter(file => {
+    const key = maskKey(file);
+    if (key === configPath && file !== configPath) return true;
+    return keys.some(target => key === target || target.startsWith(key + '/') || key.startsWith(target + '/'));
+  }).sort();
+  const governance = {
+    governanceSource: ctx.external ? 'external' : scope.baseCommit ? 'trusted_base' : 'worktree',
+    governanceModified: governanceModifiedFiles.length > 0,
+    governanceModifiedFiles,
+  };
+  const rollback = governance.governanceSource === 'trusted_base'
+    ? await runTrustedRollbackCheck(inputs, { base: options.base, head: options.head ?? null, files }, options.prBodyFile)
+    : await runInspectedRollbackCheck(ctx.root, ctx.git, ctx.setup, scope, { ...options, files });
+  const protectedPaths = protectedMatches(policy, packet.units);
+  const questions = policy.dimensions.map(({ id, question, criteria }) => ({ id, question, criteria }));
+  const signature = digest(json([ctx.root, scope, governance, policyPath, policy, packet, patch, changes?.changeDigest, rollback]));
+  return { scope, governance, policy, packet, patch, mask, files: changes?.files, rollback, protectedPaths, questions, signature };
 }
 
 export async function prepareChangeTiering(repoDir, options = {}) {
   const ctx = context(repoDir, options);
-  const { packet, patch, scope, mask, files, rollback, protectedPaths, questions, signature } = await collect(ctx, options);
+  const { packet, patch, scope, governance, mask, files, rollback, protectedPaths, questions, signature } = await collect(ctx);
   const rollbackRequired = options.rollbackRequired === true;
-  const summary = { ...packet, protectedPaths, rollback: applySemanticRollback(rollback, rollbackRequired) };
+  const summary = { ...packet, ...governance, protectedPaths, rollback: applySemanticRollback(rollback, rollbackRequired) };
   if (!questions.length) {
     return { ...summary, needsEvaluator: false, tier: 'high', reason: 'unconfigured_change_tiering_policy' };
   }
-  const runtime = safeRuntime(ctx, true);
-  const runDir = fs.mkdtempSync(path.join(runtime, 'change-tiering-'));
+  const runDir = createRunDir(ctx);
   try {
-    mirror(ctx, scope, mask, path.join(runDir, 'repo'), packet.units, files);
+    mirror(ctx, scope, mask, path.join(runDir, 'repo'), packet.units, files, governance);
     writeExclusive(path.join(runDir, 'questions.json'), json(questions));
     writeExclusive(path.join(runDir, 'packet.json'), json(packet));
     writeExclusive(path.join(runDir, 'changes.patch'), patch);
     setDirectoryMode(runDir, 0o500);
     const bound = digest(json([signature, mirrorDigest(runDir, mask), rollbackRequired]));
-    writeExclusive(runDir + '.json', json({ signature: bound, rollbackRequired, base: options.base, head: options.head }));
+    writeExclusive(runDir + '.json', json({ signature: bound, rollbackRequired, baseCommit: scope.baseCommit, base: options.base, head: options.head }));
     return { ...summary, needsEvaluator: true, runDir };
   } catch (err) {
     setDirectoryMode(runDir, 0o700);
@@ -534,22 +682,15 @@ function validateAnswers(answers, questions, units) {
 }
 
 export async function scoreChangeTiering(repoDir, options = {}) {
-  const ctx = context(repoDir, options);
-  const runtime = safeRuntime(ctx, false);
   const runDir = assertValidOutDir(options.runDir);
-  const name = path.basename(runDir);
-  if (path.dirname(runDir) !== runtime || !/^change-tiering-[a-zA-Z0-9]{6}$/.test(name)) {
-    throw new Error('Expected a prepared run directory in the active runtime');
-  }
-  const saved = JSON.parse(readFileNoFollowVerified(runtime, name + '.json'));
+  const ctx = context(repoDir, options, runDir);
+  const { saved } = ctx;
   const { answers, rollbackVerified, keepSnapshot } = options;
   const prepared = JSON.parse(readFileNoFollowVerified(runDir, 'packet.json'));
   const preparedQuestions = JSON.parse(readFileNoFollowVerified(runDir, 'questions.json'));
   const errors = validateAnswers(answers, preparedQuestions, prepared.units);
   if (errors.length) return invalid(errors);
-  const { packet, questions, patch, protectedPaths, rollback: mechanical, mask, signature } = await collect(ctx, {
-    ...options, base: options.base ?? saved.base, head: options.head ?? saved.head,
-  });
+  const { packet, governance, policy, questions, patch, protectedPaths, rollback: mechanical, mask, signature } = await collect(ctx);
   const rollback = applySemanticRollback(mechanical, saved.rollbackRequired || options.rollbackRequired === true);
   const bound = mask && digest(json([signature, mirrorDigest(runDir, mask), saved.rollbackRequired]));
   if (!questions.length || bound !== saved.signature || readFileNoFollowVerified(runDir, 'packet.json') !== json(packet) ||
@@ -558,7 +699,7 @@ export async function scoreChangeTiering(repoDir, options = {}) {
     throw new Error('Prepared inputs changed. Run prepare again.');
   }
   const hits = new Map(answers.dimensions.filter(item => item.hit).map(item => [item.id, item]));
-  const dimensions = ctx.policy.dimensions.filter(item => hits.has(item.id))
+  const dimensions = policy.dimensions.filter(item => hits.has(item.id))
     .map(({ id, tier }) => ({ ...hits.get(id), tier }));
   const matched = new Set(dimensions.flatMap(item => item.evidence));
   const uncovered = new Set(answers.uncoveredUnits);
@@ -579,7 +720,7 @@ export async function scoreChangeTiering(repoDir, options = {}) {
     fs.rmSync(runDir, { recursive: true });
     fs.unlinkSync(runDir + '.json');
   }
-  return { tier, reasons, ...packet, dimensions, protectedPaths, rollback, uncoveredUnits };
+  return { tier, reasons, ...packet, ...governance, dimensions, protectedPaths, rollback, uncoveredUnits };
 }
 
 const USAGE = `Usage: evaluate-change-tiering.mjs prepare [--base <ref> [--head <ref>]]
