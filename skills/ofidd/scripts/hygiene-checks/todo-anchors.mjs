@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { loadProjectSchemas, validateAgainstSchema } from '../inspect-setup.mjs';
+import { loadProjectSchemas, resolveTracker, validateProjectConfig } from '../inspect-setup.mjs';
 
 export const id = 'todo-anchors';
 export const description = 'Issue-linked TODO and FIXME anchors';
@@ -12,7 +12,7 @@ function activeTracker(ctx) {
     const external = inspection.config?.external;
     return external?.status === 'valid' ? external.value?.tracker : null;
   }
-  if (ctx.snapshotMode !== 'commit') return inspection.effective?.tracker;
+  if (ctx.snapshotMode !== 'commit') return inspection?.effective?.tracker;
 
   const path = configPath;
   const { kind } = ctx.inspectFile(path);
@@ -26,19 +26,34 @@ function activeTracker(ctx) {
     throw new Error(`Invalid JSON in ${path}`);
   }
   const { mainSchema } = loadProjectSchemas();
-  const result = validateAgainstSchema(config, mainSchema);
+  const result = validateProjectConfig(config, mainSchema);
   if (!result.valid) throw new Error(`Invalid ${path}: ${result.errors.join(', ')}`);
   return config.tracker ?? null;
 }
 
-function keyPrefixes(tracker) {
-  if (!tracker) return ['#'];
-  const separator = tracker.keySeparator ?? loadProjectSchemas().mainSchema.properties.tracker.properties.keySeparator.default;
-  return tracker.keyPrefixes.map(key => key + separator);
+function issueKeys(tracker) {
+  const { keyPrefixes, keySeparator, keyPattern } = resolveTracker(tracker) ?? {
+    keyPrefixes: ['#'], keySeparator: '', keyPattern: null,
+  };
+  const prefixes = keyPrefixes?.map(prefix => prefix + (keySeparator ?? '')) ?? [];
+  // The wrapper alone can accidentally balance an invalid source such as a)(b.
+  if (keyPattern !== null) new RegExp(keyPattern);
+  const pattern = keyPattern === null ? null : new RegExp(`^(?:${keyPattern})$`);
+  function valid(ref) {
+    if (!ref) return false;
+    if (!pattern) {
+      return prefixes.some(prefix => ref.startsWith(prefix) && /^[1-9][0-9]*$/.test(ref.slice(prefix.length)));
+    }
+    if (!pattern.test(ref)) return false;
+    if (prefixes.length) return prefixes.some(prefix => ref.startsWith(prefix));
+    return !keySeparator || ref.includes(keySeparator);
+  }
+  return { prefixes, keyPattern, keySeparator, valid, configured: Boolean(tracker) };
 }
 
-function validRef(prefixes, ref) {
-  return prefixes.some(prefix => ref?.startsWith(prefix) && /^[1-9][0-9]*$/.test(ref.slice(prefix.length)));
+export function configuredIssueKeys(ctx) {
+  const tracker = activeTracker(ctx);
+  return tracker ? issueKeys(tracker) : null;
 }
 
 function baselineReader(ctx) {
@@ -60,15 +75,32 @@ function baselineReader(ctx) {
   };
 }
 
-function removedPrefixes(ctx, prefixes, baseline) {
-  if (ctx.activeMode !== 'in-repo' || ctx.scope !== 'diff') return [];
-  const config = ctx.changes.find(change => change.path === configPath);
-  if (!config) return [];
-  let previous = ['#'];
+export function previousKeys(ctx, keys, baseline = baselineReader(ctx)) {
+  if (ctx.activeMode !== 'in-repo' || ctx.scope !== 'diff') return null;
+  const config = ctx.changes?.find(change => change.path === configPath);
+  if (!config) return null;
+  // A non-regular or broken baseline cannot establish which existing keys were valid.
+  const recheck = { configured: false, valid: ref => Boolean(ref) };
+  if (config.status === 'typechange') return recheck;
+  let tracker = null;
   if (config.status === 'modified' || config.status === 'deleted') {
-    previous = keyPrefixes(JSON.parse(baseline.read(configPath)).tracker);
+    const text = baseline.read(configPath);
+    let previousConfig;
+    try {
+      previousConfig = JSON.parse(text);
+    } catch {
+      return recheck;
+    }
+    if (!validateProjectConfig(previousConfig, loadProjectSchemas().mainSchema).valid) return recheck;
+    tracker = previousConfig.tracker;
   }
-  return previous.filter(prefix => !prefixes.includes(prefix));
+  keys ??= issueKeys(null);
+  const previous = issueKeys(tracker);
+  // Pattern changes can narrow the accepted set even when every prefix survives.
+  if (previous.keyPattern !== keys.keyPattern || previous.keySeparator !== keys.keySeparator ||
+      (!previous.prefixes.length && keys.prefixes.length) ||
+      previous.prefixes.some(prefix => !keys.prefixes.includes(prefix))) return previous;
+  return null;
 }
 
 function previousMarkers(baseline, path, syntax, external) {
@@ -739,37 +771,230 @@ function* comments(text, syntax, line = 0) {
   }
 }
 
-function externalKeys(prefixes) {
-  const literals = prefixes.map(prefix => prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${literals.join('|')})[1-9][0-9]*(?![\\p{L}\\p{N}_]|\\.\\d)`, 'gu');
+// Dots can occur inside keys. Colons can join parts of one key or separate several keys.
+const sep = ',;!?：，；、。！？…';
+const trailingPunctuation = new RegExp(`[.:${sep}]+$`);
+const separator = new RegExp(`[:${sep}]`);
+const tokenParts = new RegExp(`[^${sep}]+`, 'g');
+const keyBoundary = new RegExp(`[\\s:${sep}]`);
+const leadingSlot = new RegExp(`^[\\s:${sep}]*(?:\\([^()]*\\)|\\[[^\\[\\]]*\\])`);
+const leadingPunctuation = new RegExp(`^[\\s:${sep}(\\[]+`);
+const markerWords = /\b(TODO|FIXME)\b/g;
+const markerPunctuation = new RegExp(`\\b(?:TODO|FIXME)(?:[${sep}]|/(?:TODO|FIXME)\\b)`);
+const markerDelimiter = new RegExp(`\\b(?:TODO|FIXME)[:${sep}]|[:${sep}](?:TODO|FIXME)\\b`);
+const paddingChars = ['z', 'Z', '0'];
+
+function externalKeys({ prefixes, keyPattern, valid }) {
+  if (!keyPattern) {
+    const literals = prefixes.map(prefix => prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${literals.join('|')})[1-9][0-9]*(?![\\p{L}\\p{N}_]|\\.\\d)`, 'gu');
+    return { valid, literal: pattern };
+  }
+  return { valid, prefixes };
+}
+
+function acceptsSegmentProse(ref, valid) {
+  const variant = fill => ref.replace(/(TODO|FIXME)|[\p{L}\p{N}]+/gu, (segment, marker) =>
+    marker ?? fill(segment.length));
+  // A single capital is indistinguishable from an uppercase-only key segment.
+  return valid(variant(len => 'z'.repeat(len))) || valid(variant(len => len === 1 ? 'z' : 'Z' + 'z'.repeat(len - 1)));
+}
+
+function isSelectiveMarkerKey(ref, wholeSlot, valid, prefixes) {
+  if (!ref.match(markerWords) || markerPunctuation.test(ref) ||
+      !/[\p{L}\p{N}]/u.test(ref.replace(markerWords, ''))) return false;
+  // Check marker boundaries inside required wrappers, but validate the original key.
+  const key = wholeSlot && /^[([]/.test(ref) ? ref.slice(1, -1) : ref;
+  const colon = /\b(?:TODO|FIXME):/.test(key);
+  if (colon && (!wholeSlot || !/^(?:TODO|FIXME):/.test(key))) return false;
+  if (!/^[\p{L}\p{N}]/u.test(key) ||
+      /(?:\/\/|[^\p{L}\p{N}_./-]|(?<![\p{L}\p{N}])[-./])(?:TODO|FIXME)\b/u.test(key)) return false;
+  const prefixed = prefixes.some(prefix => prefix.match(markerWords) && ref.startsWith(prefix));
+  if (!prefixed && (acceptsProseLength(valid, ref.length) || valid(ref.replace(/[^\p{L}]/gu, 'z')))) return false;
+  return (!colon && /\p{N}/u.test(ref)) || !acceptsSegmentProse(ref, valid);
+}
+
+function beforeTrailingMarker(ref, next, valid) {
+  if (!separator.test(next ?? '') && (/[)\]]$/.test(ref) || !/[(\[]/.test(next ?? ''))) return ref;
+  const suffix = /\b(?:TODO|FIXME)(?=[)\]]?$)/;
+  const marker = suffix.exec(ref)?.[0];
+  if (!marker) return ref;
+  // Also preserve the width of a five-letter suffix for fixed-length patterns.
+  const probes = marker === 'FIXME' ? ['ZZZZ', 'zzzz', 'ZZZZZ', 'zzzzz'] : ['ZZZZ', 'zzzz'];
+  if (!probes.some(probe => valid(ref.replace(suffix, probe)))) return ref;
+
+  // A separate key immediately before the marker must still be valid on its own.
+  const prefix = ref.replace(/[-./](?:TODO|FIXME)$/, '');
+  return prefix !== ref && valid(prefix) ? prefix : null;
+}
+
+function externalMarkers(body, { literal, prefixes, valid }) {
+  const matches = [...body.matchAll(markerWords)];
+  if (!matches.length) return matches;
+  if (literal) {
+    const offsets = new Set(Array.from(body.matchAll(literal), key => key.index));
+    return matches.filter(match => !offsets.has(match.index));
+  }
+
+  // Only selective keys in a balanced slot or at a token boundary can hide a marker.
+  const offsets = new Set();
+  // Some comment extractors have already consumed the opener.
+  const openerEnd = /^\s*(?:\/{2,}!?|#+|-{2,}|;+|\*+|!+)/.exec(body)?.[0].length ?? 0;
+  for (const { ref, start, end, explicit, wholeSlot } of patternCandidates(body, valid)) {
+    if (!explicit && start === openerEnd && /^(?:TODO|FIXME)\b/.test(ref)) continue;
+    if (!explicit && start && !keyBoundary.test(body[start - 1])) continue;
+    const key = beforeTrailingMarker(ref, body[end], valid);
+    if (!key || !isSelectiveMarkerKey(key, wholeSlot, valid, prefixes)) continue;
+    for (const word of key.matchAll(markerWords)) offsets.add(start + word.index);
+  }
+  return matches.filter(match => !offsets.has(match.index));
+}
+
+function patternCandidates(span, valid) {
+  const candidates = [];
+  function add(ref, start, group, wholeSlot = false) {
+    if (!/[\p{L}\p{N}]/u.test(ref) || !valid(ref)) return false;
+    candidates.push({ ref, start, end: start + ref.length, explicit: group !== null, wholeSlot, group });
+    return true;
+  }
+  function token(ref, start, group, wholeSlot = false) {
+    // Only a leading marker word in a complete colon key can be exempt.
+    // Keep its colon so another marker immediately after it is still visible.
+    const boundaries = wholeSlot ? ref.replace(/^[([]?(?:TODO|FIXME)(?=:)/, '') : ref;
+    if (markerPunctuation.test(ref) || markerDelimiter.test(boundaries)) return false;
+    const bare = ref.replace(trailingPunctuation, '');
+    if (bare && bare !== ref) {
+      if (add(bare, start, group, wholeSlot)) return true;
+      const padding = ref.length - bare.length;
+      if (paddingChars.some(char => valid(bare + char.repeat(padding)))) return false;
+    }
+    return add(ref, start, group, wholeSlot);
+  }
+  function colonRun(text, offset, group) {
+    // Prefer the longest complete key at each boundary, including its internal colons.
+    const parts = [...text.matchAll(/[^:]+/g)];
+    for (let left = 0; left < parts.length; left++) {
+      const start = parts[left].index;
+      for (let right = parts.length - 1; right >= left; right--) {
+        const end = parts[right].index + parts[right][0].length;
+        if (!token(text.slice(start, end), offset + start, group)) continue;
+        left = right;
+        break;
+      }
+    }
+  }
+  function scan(text, offset, group) {
+    for (const match of text.matchAll(/\(([^()]*)\)|\[([^[\]]*)\]|[^\s()[\]]+/g)) {
+      const start = offset + match.index;
+      const inner = match[1] ?? match[2];
+      const raw = match[0];
+      if (inner !== undefined) {
+        const slot = group ?? start;
+        // Keep anchored multi-word keys intact, but descend into prose and nested slots.
+        if (!/[()[\]]/.test(inner) && !valid(inner + ' extra') && token(inner, start + 1, slot, true)) continue;
+        if (!valid(inner) && !valid(raw + ' extra') && !paddingChars.some(char => valid(char + inner + char)) &&
+            !acceptsProseLength(valid, raw.length) && token(raw, start, slot, true)) continue;
+        scan(inner, start + 1, slot);
+        continue;
+      }
+      if (!separator.test(raw[0]) && token(raw, start, group)) continue;
+      if (!separator.test(raw)) continue;
+      for (const part of raw.matchAll(tokenParts)) {
+        const lead = /^:*(?:(?:TODO|FIXME):+)?/.exec(part[0])[0].length;
+        const trimmed = part[0].slice(lead);
+        const at = start + part.index + lead;
+        if (!trimmed || token(trimmed, at, group) || !trimmed.includes(':')) continue;
+        colonRun(trimmed, at, group);
+      }
+    }
+  }
+  scan(span, 0, null);
+  return candidates;
+}
+
+function acceptsProseLength(valid, len) {
+  return len <= 0 || valid('z'.repeat(len)) || valid('Z' + 'z'.repeat(len - 1)) || valid('Z'.repeat(len));
+}
+
+function structuredSlot({ explicit, ref }, valid) {
+  return explicit && /\p{L}[-_/#:]\p{L}/u.test(ref) &&
+    ![['z ', 'z'], ['Z ', 'z'], ['Z ', 'Z']].some(([prefix, fill]) =>
+      valid(prefix + fill.repeat(Math.max(1, ref.length - 2))));
+}
+
+function primaryKey(span, candidates, valid) {
+  if (!candidates.length) return undefined;
+  // Neither a rejected slot nor a punctuation-padded key can promote the following prose.
+  const wrapper = leadingSlot.exec(span)?.[0];
+  const leading = span.slice(0, candidates[0].start).replace(leadingPunctuation, '').split(/\s/, 1)[0];
+  const rejected = wrapper && candidates[0].start >= wrapper.length;
+  if (rejected && !/[\p{L}\p{N}]/u.test(wrapper)) return undefined;
+  const padded = /[\p{L}\p{N}]/u.test(leading) && trailingPunctuation.test(leading) && valid(leading);
+  if (rejected || padded) {
+    candidates = candidates.filter(candidate => {
+      const { ref } = candidate;
+      if (!acceptsProseLength(valid, ref.length) || structuredSlot(candidate, valid)) return true;
+      return /\p{N}/u.test(ref) && !/^v?\d+(?:\.\d+)+$/i.test(ref);
+    });
+  }
+  const slot = candidates.find(candidate => candidate.explicit);
+  if (slot) return candidates.find(candidate =>
+    candidate.group === slot.group && /[\p{N}\p{Lu}_/#-]/u.test(candidate.ref)) ?? slot;
+  return candidates[0];
+}
+
+function externalSpan(span, { literal, valid }) {
+  const candidates = literal
+    ? Array.from(span.matchAll(literal), match => ({ ref: match[0], start: match.index, end: match.index + match[0].length }))
+    : patternCandidates(span, valid);
+  const primary = literal ? candidates[0] : primaryKey(span, candidates, valid);
+
+  // Candidates are disjoint and in source order. Additional structured citations
+  // cannot supply a condition, but words accepted by broad patterns can.
+  let remaining = '';
+  let cursor = 0;
+  for (const candidate of candidates) {
+    if (candidate !== primary && candidate.ref !== primary?.ref) {
+      const { ref, explicit } = candidate;
+      if (!/\p{N}/u.test(ref) && acceptsProseLength(valid, ref.length) && !structuredSlot(candidate, valid)) continue;
+      if (!explicit && !literal) {
+        const tail = 'a'.repeat(Math.max(1, ref.length - 2));
+        // Single-token wildcards also admit dotted versions in condition text.
+        const version = /^\p{L}?\p{N}+(?:\.\p{N}+)+$/u.test(ref) && acceptsProseLength(valid, ref.length);
+        if (valid('a.' + tail) && (valid('a ' + tail) || version)) continue;
+      }
+    }
+    remaining += span.slice(cursor, candidate.start);
+    cursor = candidate.end;
+  }
+  remaining += span.slice(cursor);
+  return { ref: primary?.ref, condition: /[\p{L}\p{N}]/u.test(remaining) };
 }
 
 function* markers(body, external) {
-  const pattern = external ? /\b(TODO|FIXME)\b/g : /\b(TODO|FIXME)\b(?:\(([^()]*)\)(?=[:\s]|$))?/g;
-  // Mask complete keys at their original offsets so a prefix can itself be a marker word.
-  const content = external ? body.replace(external, key => ' '.repeat(key.length)) : body;
-  const matches = [...content.matchAll(pattern)];
+  const matches = external ? externalMarkers(body, external)
+    : [...body.matchAll(/\b(TODO|FIXME)\b(?:\(([^()]*)\)(?=[:\s]|$))?/g)];
   for (const [index, match] of matches.entries()) {
-    const start = match.index + match[0].length;
-    const end = matches[index + 1]?.index;
-    const ref = external ? body.slice(start, end).match(external)?.[0] : match[2];
-    yield { name: match[1], ref, condition: /[\p{L}\p{N}]/u.test(content.slice(start, end)) };
+    const span = body.slice(match.index + match[0].length, matches[index + 1]?.index);
+    const anchor = external ? externalSpan(span, external) : { ref: match[2], condition: /[\p{L}\p{N}]/u.test(span) };
+    yield { name: match[1], ...anchor };
   }
 }
 
 export async function run(ctx) {
-  const tracker = activeTracker(ctx);
-  if (ctx.activeMode === 'external' && (ctx.scope === 'repo' || !tracker)) {
+  const configured = configuredIssueKeys(ctx);
+  if (ctx.activeMode === 'external' && (ctx.scope === 'repo' || !configured)) {
     return { status: 'pass', findings: [] };
   }
 
-  const prefixes = keyPrefixes(tracker);
-  const external = ctx.activeMode === 'external' ? externalKeys(prefixes) : null;
+  const keys = configured ?? issueKeys(null);
+  const example = keys.keyPattern ? '<issue-ref>' : keys.prefixes[0] + '<positive-integer>';
+  const external = ctx.activeMode === 'external' ? externalKeys(keys) : null;
   const baseline = baselineReader(ctx);
-  const removed = removedPrefixes(ctx, prefixes, baseline);
+  const previous = previousKeys(ctx, keys, baseline);
   const files = ctx.scope === 'repo' ? ctx.allTrackedFiles.map(path => ({ path })) : ctx.changes;
   let targets = files;
-  if (removed.length) {
+  if (previous) {
     const byPath = new Map(files.map(change => [change.path, change]));
     for (const path of ctx.allTrackedFiles) {
       if (!byPath.has(path)) byPath.set(path, { path, addedLines: [] });
@@ -780,7 +1005,7 @@ export async function run(ctx) {
   for (const { path, status, addedLines } of targets) {
     const compare = status === 'modified' && ctx.repoRoot;
     if (status === 'deleted' || /\.(?:md|markdown|mdx)$/i.test(path)) continue;
-    if (!compare && !removed.length && addedLines?.length === 0) continue;
+    if (!compare && !previous && addedLines?.length === 0) continue;
     if (ctx.inspectFile(path).kind !== 'file') continue;
     const text = ctx.readFile(path);
     if (text.includes('\0') || !/\b(?:TODO|FIXME)\b/.test(text)) continue;
@@ -789,11 +1014,11 @@ export async function run(ctx) {
     let wasVisible;
     for (const { body, line } of comments(text, syntax)) {
       const untouched = changed && !changed.has(line);
-      if (untouched && !compare && !removed.length) continue;
+      if (untouched && !compare && !previous) continue;
       for (const marker of markers(body, external)) {
         const { name, ref, condition } = marker;
-        const valid = validRef(prefixes, ref);
-        if (untouched && (valid || !condition || !validRef(removed, ref))) {
+        const valid = keys.valid(ref);
+        if (untouched && (valid || !condition || !previous?.valid(ref))) {
           if (!compare) continue;
           wasVisible ??= previousMarkers(baseline, path, syntax, external);
           if (wasVisible(line, marker)) continue;
@@ -802,7 +1027,7 @@ export async function run(ctx) {
           findings.push({
             severity: 'block', path, line,
             message: valid ? `${name} is missing a remaining condition` : `${name} requires a valid Issue reference`,
-            fix: `Use ${name}(${valid ? ref : prefixes[0] + '<positive-integer>'}): <remaining condition>`,
+            fix: `Use ${name}(${valid ? ref : example}): <remaining condition>`,
           });
         } else {
           findings.push({

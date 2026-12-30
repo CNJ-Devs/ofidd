@@ -71,9 +71,13 @@
     },
     "tracker": {
       "type": "object",
-      "description": "External Issue tracker and literal key components. Omit to use Git host Issues.",
+      "description": "External Issue tracker and key syntax. Omit to use Git host Issues.",
       "additionalProperties": false,
-      "required": ["name", "keyPrefixes"],
+      "required": ["name"],
+      "anyOf": [
+        { "required": ["keyPrefixes"], "properties": { "keyPrefixes": {} } },
+        { "required": ["keyPattern"], "properties": { "keyPattern": {} } }
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -90,8 +94,13 @@
         },
         "keySeparator": {
           "type": "string",
-          "enum": ["-", "", "#"],
-          "default": "-"
+          "description": "Defaults to - only when keyPattern is absent.",
+          "enum": ["-", "", "#"]
+        },
+        "keyPattern": {
+          "description": "Regular expression matching the entire Issue key alongside any literal constraints.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },

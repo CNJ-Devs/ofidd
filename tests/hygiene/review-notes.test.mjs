@@ -996,6 +996,71 @@ function gitFixture(t) {
   return { repo, git, write, commit, check };
 }
 
+test('Git review notes distinguish active tracker keys from local paths in each snapshot', async t => {
+  const { write, commit, check, git } = gitFixture(t);
+  const config = '.ofidd/config.json';
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write(config, JSON.stringify(project));
+  const base = commit();
+  const tracker = { name: 'Requests', keyPattern: '^[A-Z]+/2026/[0-9]+$', keyPrefixes: ['REQ'] };
+  write(config, JSON.stringify({ ...project, tracker }));
+  write('api.js', ['REQ/2026/42', 'OTHER/2026/42', 'REQ/2025/1', 'src/missing.js'].map(note).join('\n'));
+  const expected = [2, 3, 4].map(line => ['api.js', line]);
+  await check({ scope: 'diff' }, expected);
+  const head = commit();
+  git('checkout', '-q', base);
+  await check({ scope: 'diff', base, head }, expected);
+});
+
+test('tracker-only diffs invalidate previously exempt citations without reopening unrelated path debt', async t => {
+  const { repo, write, commit, check, git } = gitFixture(t);
+  const config = '.ofidd/config.json';
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
+  const requests = year => JSON.stringify({ ...project, tracker: { name: 'Requests', keyPattern: `^REQ/${year}/[0-9]+$` } });
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('api.js', ['REQ/2026/42', 'REQ/2027/7', 'src/missing.js', 'other/missing', './gone'].map(note).join('\n'));
+  const start = commit();
+  write(config, requests(2026));
+  const base = commit();
+  await check({ scope: 'diff', base: start, head: base }, []);
+  write(config, requests(2027));
+  await check({ scope: 'diff' }, [['api.js', 1]]);
+  const narrowed = commit();
+  write(config, JSON.stringify(project));
+  const removed = commit();
+  await check({ scope: 'diff', base, head: narrowed }, [['api.js', 1]]);
+  await check({ scope: 'diff', base: narrowed, head: removed }, [['api.js', 2]]);
+  await check({ scope: 'diff', base, head: removed }, [['api.js', 1]]);
+  git('checkout', '-q', base);
+  fs.unlinkSync(path.join(repo, config));
+  const deleted = await run(context({ 'api.js': fs.readFileSync(path.join(repo, 'api.js'), 'utf8') }, {
+    repoRoot: repo, scope: 'diff', changes: [{ path: config, status: 'deleted', addedLines: [] }],
+  }));
+  assertBlocks(deleted, [['api.js', 1]]);
+});
+
+test('broken or symlink config repairs do not reopen untouched numeric paths or other citations', async t => {
+  const { repo, write, commit, check } = gitFixture(t);
+  const config = '.ofidd/config.json';
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('api.js', ['fixtures/2024/42', 'REQ/2026/42', 'REQ/2027/1', 'src/missing.js', 'other/missing', '../gone'].map(note).join('\n'));
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
+  for (const old of [null, '{', JSON.stringify({ ...project, tracker: { name: 'Broken', keyPattern: '[' } })]) {
+    if (old === null) fs.symlinkSync('missing', path.join(repo, config));
+    else write(config, old);
+    const base = commit();
+    fs.unlinkSync(path.join(repo, config));
+    write(config, JSON.stringify({ ...project, tracker: { name: 'Team', keyPattern: '^REQ/2027/[0-9]+$' } }));
+    await check({ scope: 'diff' }, []);
+    const head = commit();
+    await check({ scope: 'diff', base, head }, []);
+  }
+});
+
 test('Git worktree attributes staged, unstaged, untracked and invalidated notes to the diff', async t => {
   const { repo, git, write, commit, check } = gitFixture(t);
   const consumer = 'src/consumer.ts';

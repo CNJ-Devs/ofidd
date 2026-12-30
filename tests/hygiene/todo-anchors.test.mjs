@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
-import { run } from '../../skills/ofidd/scripts/hygiene-checks/todo-anchors.mjs';
+import { previousKeys, run } from '../../skills/ofidd/scripts/hygiene-checks/todo-anchors.mjs';
 
 const pass = { status: 'pass', findings: [] };
 const tracker = { name: 'Issues', keyPrefixes: ['ENG', 'OPS'] };
@@ -92,6 +92,31 @@ test('configured keys match literal, case-sensitive prefixes and separators', as
   assertBlocked(await check('// TODO(AAABx9): later', {
     tracker: { ...tracker, keyPrefixes: ['A+B'], keySeparator: '.' },
   }), [['source.js', 1]]);
+});
+
+test('custom patterns match the whole key and compose with every supplied literal constraint', async () => {
+  const cases = [
+    [{ keyPattern: '^REQ/2026/[0-9]+$' }, 'REQ/2026/00', ['req/2026/1', 'REQ/2025/1', 'REQ/2026/1x']],
+    [{ keyPattern: 'sc-[0-9]+|REQ/[A-Z]+' }, 'sc-0', ['xsc-1', 'sc-1x', 'xREQ/A', 'REQ/A1']],
+    [{ keyPattern: '.+', keyPrefixes: ['ENG', 'OPS'] }, 'OPS/abc', ['eng-1', 'XOPS-2', 'ABC-1']],
+    [{ keyPattern: '.+', keyPrefixes: ['ENG'], keySeparator: '#' }, 'ENG#abc', ['ENG/abc#1', 'OPS#1']],
+    [{ keyPattern: 'ENG[A-Z]+', keyPrefixes: ['ENG'], keySeparator: '' }, 'ENGX', ['ENG-1', 'ENG2']],
+    [{ keyPattern: '[A-Z]+[-#]?[0-9]+', keySeparator: '#' }, 'FS#0', ['FS1', 'FS-1', 'FS#x']],
+    [{ keyPattern: '(?=sc)\\w+', keySeparator: '' }, 'sc123', ['ab123', 'sc-2']],
+  ];
+  for (const [rules, ref, invalid] of cases) {
+    const options = { tracker: { name: 'Custom', ...rules } };
+    const result = await check(`// TODO(${ref}): retry`, options);
+    assert.equal(result.status, 'unverified', ref);
+    assert.ok(result.findings[0].message.endsWith(ref));
+    const bad = invalid.map(key => `// FIXME(${key}): retry`).join('\n');
+    const blocked = await check(bad, options);
+    assertBlocked(blocked, invalid.map((_, i) => ['source.js', i + 1]));
+    assert.match(blocked.findings[0].fix, /FIXME\(<issue-ref>\)/);
+  }
+  const any = { tracker: { name: 'Any', keyPattern: '.*' } };
+  assertBlocked(await check('// TODO: retry\n// FIXME(): retry\n// TODO(abc):', any),
+    [['source.js', 1], ['source.js', 2], ['source.js', 3]]);
 });
 
 test('comment families keep real comments separate from operators, globs and other delimiters', async () => {
@@ -750,6 +775,640 @@ test('external markers accept literal keys throughout their own remaining condit
   assertBlocked(await check('// TODO: retry (ENG-1)', { tracker }), [['source.js', 1]]);
 });
 
+test('external diffs apply anchored patterns to complete upstream keys and preserve marker boundaries', async () => {
+  const options = {
+    activeMode: 'external', scope: 'diff', changes: [{ path: 'source.js', status: 'added', addedLines: null }],
+    tracker: { name: 'Requests', keyPattern: '^REQ/2026/[0-9]+$|^sc-[0-9]+$' },
+  };
+  const result = await check([
+    '// TODO(REQ/2026/1): retry', '// FIXME[sc-2]: fix', '// TODO: retry sc-3. FIXME REQ/2026/4: fix',
+  ].join('\n'), options);
+  assert.equal(result.status, 'unverified');
+  assert.deepEqual(result.findings.map(f => f.message.split(' ').at(-1)), ['REQ/2026/1', 'sc-2', 'sc-3', 'REQ/2026/4']);
+  const bad = ['TODO: retry (REQ/2026/1x)', 'FIXME xsc-2: retry', 'TODO[sc-1]:', 'FIXME sc-1.5: retry'];
+  assertBlocked(await check(bad.map(line => '// ' + line).join('\n'), options),
+    bad.map((_, i) => ['source.js', i + 1]));
+  assertBlocked(await check('// TODO(sc-1): sc-2', options), [['source.js', 1]]);
+  const names = { ...options, tracker: { name: 'Team', keyPattern: '^TODO-[0-9]+$' } };
+  const multiple = await check('// TODO(TODO-1): fix TODO-2 if needed', names);
+  assert.equal(multiple.status, 'unverified');
+  assert.deepEqual(multiple.findings.map(f => f.message.split(' ').at(-1)), ['TODO-1']);
+  const permissive = { ...options, tracker: { name: 'Custom', keyPattern: '.+' } };
+  assert.equal((await check('// TODO(REQ/5): retry', permissive)).status, 'unverified');
+  assertBlocked(await check('// TODO(REQ/5):', permissive), [['source.js', 1]]);
+  const restricted = { ...options, tracker: { ...options.tracker, keyPrefixes: ['REQ'] } };
+  assertBlocked(await check('// TODO(sc-1): retry', restricted), [['source.js', 1]]);
+});
+
+test('external patterns find keys within upstream groups and prefer complete marker-shaped keys', async () => {
+  const options = {
+    activeMode: 'external', scope: 'diff', changes: [{ path: 'source.js', status: 'added', addedLines: null }],
+    tracker: { name: 'Team', keyPattern: '^ENG-[0-9]+$' },
+  };
+  const styles = ['TODO(alice, ENG-123): retry', 'TODO: retry (see ENG-42)', 'TODO: retry (ENG-1, ENG-2)',
+    'TODO: [see ENG-1] retry', '(TODO: retry ENG-1)', 'TODO:ENG-2 retry', 'TODO(alice,ENG-3): retry'];
+  const source = styles.map(text => '// ' + text).join('\n');
+  assert.deepEqual(await check(source, options), await check(source, { ...options, tracker }));
+  for (const name of ['TODO', 'FIXME']) {
+    const selective = externalDiff(`^${name}:[0-9]+$`);
+    const result = await check(`// FIXME(${name}:123): retry`, selective);
+    assert.equal(result.status, 'unverified');
+    assert.deepEqual(result.findings.map(f => f.message.split(' ').at(-1)), [`${name}:123`]);
+    assertBlocked(await check(`// FIXME ${name}:123: retry`, selective), [['source.js', 1], ['source.js', 1]]);
+  }
+});
+
+test('broad external patterns preserve markers, punctuation and remaining conditions', async () => {
+  for (const keyPattern of ['.*', '.+']) {
+    const options = {
+      activeMode: 'external', scope: 'diff', changes: [{ path: 'source.js', status: 'added', addedLines: null }],
+      tracker: { name: 'Any', keyPattern },
+    };
+    const bad = ['[TODO]', '(FIXME)', 'FIXME(): retry', 'TODO(!): retry', 'TODO(ENG-1):'];
+    assertBlocked(await check(bad.map(text => '// ' + text).join('\n'), options),
+      bad.map((_, i) => ['source.js', i + 1]));
+    const mixed = await check('// TODO(ENG-1): retry [FIXME]', options);
+    assert.deepEqual(mixed.findings.map(f => f.severity), ['warn', 'block']);
+    for (const condition of ['fix_bug', 'retry-backoff', 'v2', '(later)', 'retry.']) {
+      const result = await check(`// TODO(ENG-1): ${condition}`, options);
+      assert.equal(result.status, 'unverified', condition);
+      assert.match(result.findings[0].message, /ENG-1$/);
+    }
+  }
+});
+
+function externalDiff(keyPattern, paths = ['source.js']) {
+  return {
+    activeMode: 'external', scope: 'diff', tracker: { name: 'Team', keyPattern },
+    changes: paths.map(path => ({ path, status: 'added', addedLines: null })),
+  };
+}
+
+test('glued comment prefixes and punctuation cannot hide external markers', async () => {
+  const files = {
+    'source.py': '#TODO\n#TODO: fix', 'source.go': '//TODO\n///TODO\n//!FIXME',
+    'source.sql': '--TODO', 'source.ini': ';TODO', 'source.java': '/**\n *TODO: fix\n */',
+    'source.js': '// TODO：\n// FIXME…\n// **TODO**\n// @TODO: fix\n// TODO/FIXME: fix',
+  };
+  const locations = Object.entries(files).flatMap(([file, source]) => source.split('\n').flatMap((line, i) =>
+    [...line.matchAll(/TODO|FIXME/g)].map(() => [file, i + 1])));
+  for (const pattern of ['^#[A-Z]+$', '.+', '.*', '^\\S{5,}$', '^.{5,}$']) {
+    assertBlocked(await check(files, externalDiff(pattern, Object.keys(files))), locations);
+  }
+});
+
+test('exclamation comment openers preserve glued markers and allow separate references', async () => {
+  const files = {
+    'source.js': '//!TODO-123\n/*!TODO-123 */', 'source.ts': '//!TODO-123',
+    'source.rs': '/*!TODO-123 */', 'source.properties': '!TODO-123\n  !TODO-123\n!!TODO-123',
+  };
+  const pattern = '^TODO-[0-9]+$';
+  const result = await check(files, externalDiff(pattern, Object.keys(files)));
+  assertBlocked(result, Object.entries(files).flatMap(([file, text]) => text.split('\n').map((_, i) => [file, i + 1])));
+  assert.deepEqual(await check('//! TODO-123\n// Done!TODO-123', externalDiff(pattern)), pass);
+});
+
+test('decorators and comment openers cannot become part of a marker-shaped key', async () => {
+  const files = {
+    'source.js': '///TODO:123\n//!FIXME:ENG-2\n//TODO-123\n/**\n *TODO:123\n */',
+    'source.py': '#TODO:123\n#TODO-123', 'source.go': '//TODO-123\n///TODO:123\n//!FIXME:ENG-2',
+    'source.sql': '--FIXME:123', 'source.ini': ';TODO-123',
+    'source.lisp': ';;TODO-123\n;;;TODO-123', 'source.xyz': '  ;TODO-123',
+  };
+  const locations = Object.entries(files).flatMap(([path, text]) => text.split('\n').flatMap((line, i) =>
+    /TODO|FIXME/.test(line) ? [[path, i + 1]] : []));
+  for (const pattern of ['^.*(?:TODO|FIXME)[:-](?:ENG-)?[0-9]+$', '^TODO-[0-9]+$', '^\\S+[-:]\\S+$']) {
+    assertBlocked(await check(files, externalDiff(pattern, Object.keys(files))), locations);
+  }
+  const lines = ['@TODO:123', '@TODO-123', '**TODO:ENG-5**', 'note:TODO:123', 'ENG-1:FIXME:fix',
+    'retry,TODO:fix-1', 'done;FIXME:step-2', '(note:TODO:123)', '(see,TODO:123)', '(TODO:ENG-1)',
+    '(@TODO-123)', 'note@TODO-123', 'note//TODO-123', '--FIXME-123', '//TODO-123', '#TODO-123',
+    '*TODO-123', 'note--TODO-123', 'note..TODO-123'];
+  for (const pattern of ['^.*(?:TODO|FIXME)[:-].+$', '^\\S+[-:]\\S+$', '^.*TODO[:-][0-9]+$']) {
+    assertBlocked(await check(lines.map(line => '// ' + line).join('\n'), externalDiff(pattern)),
+      lines.map((_, i) => ['source.js', i + 1]));
+  }
+});
+
+test('decorated and colon-glued markers survive even when the entire token is a valid key', async () => {
+  const lines = ['@TODO:fix', '@TODO:ENG-1', '**TODO:fix**', 'TODO/FIXME:fix', 'TODO/FIXME:ENG-1',
+    '(TODO:fix)', '[TODO:fix]', 'TODO：fix', 'TODO：ENG-1', 'FIXME…', 'TODO:fix', 'TODO:ENG-1',
+    'TODO。修复1', 'TODO！修复1', 'TODO？修复1', 'TODO…ENG-1', 'TODO!ENG-1', 'TODO?ENG-1'];
+  const locations = lines.flatMap((line, i) => [...line.matchAll(/TODO|FIXME/g)].map(() => ['source.js', i + 1]));
+  for (const pattern of ['.+', '.*', '^\\S+$', '^\\S{5,}$', '^.{5,}$', '^.*(?:TODO|FIXME).+$']) {
+    const options = externalDiff(pattern);
+    assertBlocked(await check(lines.map(line => '// ' + line).join('\n'), options), locations);
+    for (const second of ['@FIXME:ENG-2', 'TODO:fix']) {
+      const mixed = await check('// TODO(ENG-1): retry ' + second, options);
+      assert.equal(mixed.findings.length, 2);
+      assert.equal(mixed.findings[1].severity, 'block');
+      assert.match(mixed.findings[1].message, second.includes('FIXME') ? /^FIXME/ : /^TODO/);
+    }
+  }
+});
+
+test('selective marker-word keys require a genuine slot or a standalone key token', async () => {
+  const options = externalDiff('^(?:TODO|FIXME)[_:#-][0-9]+$');
+  for (const [text, ref] of [
+    ['FIXME(TODO-123): retry', 'TODO-123'], ['TODO(TODO:123): retry', 'TODO:123'],
+    ['FIXME[TODO:123]: retry', 'TODO:123'], ['TODO: fix TODO-123', 'TODO-123'],
+    ['TODO: fix TODO_123', 'TODO_123'], ['TODO: fix FIXME#42', 'FIXME#42'],
+  ]) {
+    const result = await check('// ' + text, options);
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [ref]);
+  }
+  for (const prefix of ['#', '@', '*', '/', '(']) {
+    assertBlocked(await check('// ' + prefix + 'TODO-123', options), [['source.js', 1]]);
+  }
+  const combined = externalDiff('.+');
+  combined.tracker.keyPrefixes = ['TODO'];
+  const prefixed = await check('// FIXME retry TODO-123', combined);
+  assert.deepEqual(prefixed.findings.map(f => f.message.split(' for ').at(-1)), ['TODO-123']);
+  const embedded = await check('// FIXME(REQ/TODO-123): retry', externalDiff('^REQ/TODO-[0-9]+$'));
+  assert.deepEqual(embedded.findings.map(f => f.message.split(' for ').at(-1)), ['REQ/TODO-123']);
+  assertBlocked(await check('// TODO-!!!', externalDiff('^.{6,}$')), [['source.js', 1]]);
+});
+
+test('external keys discard trailing prose punctuation unless the pattern requires it', async () => {
+  for (const pattern of ['^\\S+$', '.+', '.*', '^\\S{5,}$']) {
+    const result = await check('// TODO ENG-1: retry\n// TODO(ENG-1,): retry', externalDiff(pattern));
+    assert.equal(result.status, 'unverified', pattern);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['ENG-1', 'ENG-1']);
+  }
+  const required = await check('// TODO ENG-1: retry\n// TODO(ENG-2,): retry', externalDiff('^ENG-[0-9]+[:,]$'));
+  assert.deepEqual(required.findings.map(f => f.message.split(' for ').at(-1)), ['ENG-1:', 'ENG-2,']);
+});
+
+test('trailing punctuation cannot pad a short key or promote the following prose', async () => {
+  for (const [min, text] of [
+    [6, 'TODO ENG-1: retry'], [6, 'TODO(ENG-1,): retry'],
+    [4, 'TODO fix: retry'], [4, 'TODO(fix!): retry'],
+    [6, 'TODO ENG-1: fix timeout'], [4, 'TODO fix: on retry'],
+    [6, 'TODO, ENG-1: fix timeout'],
+  ]) {
+    const result = await check('// ' + text, externalDiff('^\\S{' + min + ',}$'));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/, text);
+  }
+  for (const [pattern, text] of [
+    ['^[A-Z0-9:-]{6,}$', 'TODO ENG-1: retry'], ['^[A-Z0-9,-]{6,}$', 'TODO(ENG-1,): retry'],
+    ['^[0-9:]{6,}$', 'TODO 12345: retry'],
+    ['^[A-Z0-9:-]{6,}$', 'TODO，ENG-1: RETRY-LATER'],
+  ]) {
+    const result = await check('// ' + text, externalDiff(pattern));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/, text);
+  }
+});
+
+test('empty and rejected leading slots cannot turn ordinary condition words into keys', async () => {
+  for (const slot of ['()', '(!)', '[]', '[!]']) {
+    for (const prose of ['retry', "don't", 'fix_bug', 'retry-backoff', 'retry-backoff later']) {
+      const result = await check('// TODO' + slot + ': ' + prose, externalDiff('.+'));
+      assertBlocked(result, [['source.js', 1]]);
+      assert.match(result.findings[0].message, /requires a valid Issue reference/);
+    }
+  }
+  for (const [pattern, text] of [
+    ['^\\S{5,}$', 'TODO(x): retry'], ['^\\S{5,}$', 'TODO(12): retry'], ['^\\S{5,}$', 'TODO(a): retry'],
+    ['^\\S{6,}$', 'TODO(fix): refactor'], ['^\\S{5,}$', "TODO(fix): don't retry"],
+    ['^\\S{5,}$', 'TODO(fix): retry-later'], ['^[A-Z][A-Za-z0-9_-]+$', 'TODO(fix): Retry later'],
+    ['^[a-z0-9]{6,12}$', 'TODO(fix): remove legacy fallback'],
+    ['^ENG-[0-9]+$', 'TODO(): retry [ENG-1]'],
+    ['^\\S{5,}$', 'TODO: [] retry later'], ['^\\S{5,}$', 'TODO：(!) retry later'],
+    ['^\\S{5,}$', 'TODO, (!) retry later'], ['^\\S{5,}$', 'TODO，(!) retry later'],
+    ['^\\S{5,}$', 'TODO! (x) retry later'], ['^\\S{5,}$', 'TODO? (x) retry later'],
+    ['^\\S{5,}$', 'TODO(x): retry after v1.2.3'], ['^\\S{5,}$', 'TODO(x): retry after 1.2.3'],
+    ['^[A-Z0-9 _-]+$', 'TODO(x): [RETRY-LATER] soon'],
+  ]) {
+    const result = await check('// ' + text, externalDiff(pattern));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/, text);
+  }
+  for (const [pattern, key] of [
+    ['^ENG-[0-9]+$', 'ENG-123'], ['^[a-z0-9]{6,12}$', 'ab12cd'], ['^[0-9a-f]{6,12}$', 'deadbeef'],
+  ]) {
+    const result = await check('// TODO(team): retry ' + key, externalDiff(pattern));
+    assert.equal(result.status, 'unverified');
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [key]);
+  }
+});
+
+test('an owner or rejected slot preserves a later explicit structured key', async () => {
+  for (const [pattern, text, key] of [
+    ['^\\S{5,}$', 'TODO(bob, ENG-ABC): retry', 'ENG-ABC'],
+    ['^\\S{6,}$', 'TODO(alic, ENG-ABC): retry', 'ENG-ABC'],
+    ['^\\S{6,}$', 'TODO[alic, ENG-ABC]: retry', 'ENG-ABC'],
+    ['^[A-Z][A-Za-z0-9_-]+$', 'TODO(team): retry [ENG-B]', 'ENG-B'],
+  ]) {
+    const result = await check('// ' + text, externalDiff(pattern));
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [key]);
+  }
+});
+
+test('slot delimiters cannot pad short references to the minimum key length', async () => {
+  for (const [min, ref] of [[5, 'fix'], [5, '123'], [6, 'ENG-1'], [3, 'a']]) {
+    const result = await check('// TODO(' + ref + '): retry', externalDiff('^\\S{' + min + ',}$'));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/);
+  }
+  for (const [key, pattern] of [['123', '^[0-9()]{5,}$'], ['ENG-1', '^[A-Z0-9()-]{6,}$']]) {
+    const result = await check('// TODO(' + key + '): retry', externalDiff(pattern));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/);
+  }
+  const required = await check('// TODO([ENG-1]): retry', externalDiff('^\\[ENG-[0-9]+\\]$'));
+  assert.equal(required.status, 'unverified');
+  assert.match(required.findings[0].message, /\[ENG-1\]$/);
+});
+
+test('internal colons survive marker delimiters and punctuation between distinct keys', async () => {
+  for (const prefix of ['JIRA', 'ENG']) {
+    const options = externalDiff('^' + prefix + ':[0-9]+$');
+    const key = prefix + ':123';
+    const styles = ['TODO:' + key + ' retry', 'TODO：' + key + ' retry', 'TODO(alice,' + key + '): retry'];
+    const result = await check(styles.map(line => '// ' + line).join('\n'), options);
+    assert.equal(result.status, 'unverified');
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), styles.map(() => key));
+    const onlyKeys = ['TODO(JIRA:1):JIRA:2', 'TODO(JIRA:1): JIRA:2,JIRA:3', 'TODO(JIRA:1): JIRA:2;JIRA:3',
+      'TODO(JIRA:1): JIRA:2:JIRA:3', 'TODO(JIRA:1):JIRA:2:JIRA:3:JIRA:4'];
+    const blocked = await check(onlyKeys.map(line => '// ' + line.replaceAll('JIRA', prefix)).join('\n'), options);
+    assertBlocked(blocked, onlyKeys.map((_, i) => ['source.js', i + 1]));
+    for (const finding of blocked.findings) assert.match(finding.message, /missing a remaining condition/);
+  }
+  const greedy = await check('// TODO JIRA:12:34:JIRA:56 retry', externalDiff('^JIRA:[0-9]+(?::[0-9]+)?$'));
+  assert.equal(greedy.status, 'unverified');
+  assert.match(greedy.findings[0].message, /JIRA:12:34$/);
+});
+
+test('colon-adjacent marker keys follow the same boundaries as literal prefixes', async () => {
+  for (const [text, prefix] of [
+    ['FIXME:TODO-123 retry', 'TODO'], ['FIXME：TODO-123 retry', 'TODO'],
+    ['TODO:TODO-123 retry', 'TODO'], ['TODO:FIXME-1 retry', 'FIXME'],
+  ]) {
+    const options = externalDiff('^' + prefix + '-[0-9]+$');
+    const source = '// ' + text;
+    const result = await check(source, options);
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result, await check(source, { ...options, tracker: { name: 'Team', keyPrefixes: [prefix] } }));
+    for (const constraints of [
+      { keyPattern: '.+', keyPrefixes: ['TODO', 'FIXME'] },
+      { keyPattern: '^(?:TODO|FIXME)[:-][A-Z0-9-]+$' },
+      { keyPattern: '.+', keySeparator: '-' },
+    ]) {
+      assert.deepEqual(await check(source, { ...options, tracker: { name: 'Team', ...constraints } }), result, text);
+    }
+  }
+});
+
+test('markers within punctuation runs keep the next complete marker-word key', async () => {
+  const lines = ['TODO(TODO-1): retry;FIXME:TODO-123 retry', '(a):FIXME:TODO-123 retry',
+    'note:FIXME:TODO-123 retry', 'retry,FIXME:TODO-123 retry', 'retry：FIXME:TODO-123 retry'];
+  for (const constraints of [
+    { keyPattern: '.+', keyPrefixes: ['TODO', 'FIXME'] },
+    { keyPattern: '^(?:TODO|FIXME)[:-][A-Z0-9-]+$' },
+    { keyPattern: '.+', keySeparator: '-' },
+  ]) {
+    const result = await check(lines.map(line => '// ' + line).join('\n'), {
+      ...externalDiff(constraints.keyPattern), tracker: { name: 'Team', ...constraints },
+    });
+    assert.equal(result.status, 'unverified', JSON.stringify(constraints));
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['TODO-1', ...lines.map(() => 'TODO-123')]);
+  }
+});
+
+test('a key before a colon cannot consume the next marker', async () => {
+  const options = externalDiff('.+');
+  options.tracker.keySeparator = '-';
+  for (const [text, ref] of [
+    ['TODO-1:FIXME:TODO-123 retry', 'TODO-123'], ['TODO-123:FIXME:ENG-456 retry', 'ENG-456'],
+  ]) {
+    const result = await check('// ' + text, options);
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [ref]);
+  }
+  const missing = await check('// TODO-1:FIXME', options);
+  assertBlocked(missing, [['source.js', 1]]);
+  assert.match(missing.findings[0].message, /^FIXME requires a valid Issue reference/);
+});
+
+test('ASCII sentence separators split a marker from its key and adjacent citations', async () => {
+  const options = externalDiff('^ENG-[0-9]+$');
+  for (const punctuation of ['!', '?']) {
+    const linked = await check('// TODO' + punctuation + 'ENG-1 retry', options);
+    assert.equal(linked.status, 'unverified');
+    assert.match(linked.findings[0].message, /ENG-1$/);
+    const repeated = await check('// TODO(ENG-1): ENG-2' + punctuation + 'ENG-3', options);
+    assertBlocked(repeated, [['source.js', 1]]);
+    assert.match(repeated.findings[0].message, /missing a remaining condition/);
+  }
+});
+
+test('a permissive key suffix cannot hide a marker followed by punctuation', async () => {
+  const options = externalDiff('^\\S+$');
+  options.tracker.keySeparator = '-';
+  for (const text of ['ENG-1.FIXME:fix', 'ENG-1.TODO: fix timeout', 'ENG-1-TODO: fix',
+    'v1-TODO: fix', 'ENG-1.TODO。修复1', 'step-1.FIXME: handle null', '(ENG-1.TODO!)']) {
+    const result = await check('// ' + text, options);
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/, text);
+  }
+  const missing = await check('// TODO-1.FIXME: retry', options);
+  assertBlocked(missing, [['source.js', 1]]);
+  assert.match(missing.findings[0].message, /^FIXME requires/);
+  const linked = await check('// TODO-1.FIXME:ENG-456 retry', options);
+  assert.equal(linked.status, 'unverified');
+  assert.deepEqual(linked.findings.map(f => f.message.split(' for ').at(-1)), ['ENG-456']);
+  const fixedWidth = await check('// ENG-1.FIXME: retry', externalDiff('^ENG-[0-9]+\\.[A-Z]{5}$'));
+  assertBlocked(fixedWidth, [['source.js', 1]]);
+  assert.match(fixedWidth.findings[0].message, /^FIXME requires/);
+  const selective = externalDiff('^ENG-TODO$');
+  for (const text of ['FIXME(ENG-TODO): retry', 'FIXME ENG-TODO: retry']) {
+    const result = await check('// ' + text, selective);
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['ENG-TODO']);
+  }
+});
+
+test('opening a slot exposes a trailing marker but preserves a closed key before a link', async () => {
+  const options = externalDiff('^\\S+$');
+  options.tracker.keySeparator = '-';
+  for (const text of ['step-1.FIXME(): handle null', 'ENG-1.TODO(): fix timeout',
+    'ENG-1.TODO[bad]: fix timeout', 'TODO-1.FIXME(): retry']) {
+    const result = await check('// ' + text, options);
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /requires a valid Issue reference/, text);
+  }
+  const missing = await check('// step-1.FIXME(ENG-2):', options);
+  assertBlocked(missing, [['source.js', 1]]);
+  assert.match(missing.findings[0].message, /^FIXME is missing a remaining condition/);
+  const linked = await check('// TODO-1.FIXME(ENG-456): retry', options);
+  assert.equal(linked.status, 'unverified');
+  assert.deepEqual(linked.findings.map(f => f.message.split(' for ').at(-1)), ['ENG-456']);
+  assert.deepEqual(await check('// [ENG-1.TODO](url)', externalDiff('^\\[ENG-[0-9]+\\.[A-Z]+\\]$')), pass);
+});
+
+test('composite slots expose individual marker-word keys and real markers', async () => {
+  const options = externalDiff('^\\S+$');
+  options.tracker.keySeparator = '-';
+  for (const slot of ['(alice,TODO-1)', '(TODO-1,TODO-2)', '(TODO-1。TODO-2)']) {
+    assert.deepEqual(await check('// ' + slot, options), pass, slot);
+    const result = await check('// FIXME' + slot + ': retry', options);
+    assert.equal(result.status, 'unverified', slot);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['TODO-1']);
+  }
+  for (const slot of ['(FIXME:TODO-123)', '(TODO-1:FIXME:TODO-123)']) {
+    const result = await check('// ' + slot + ' retry', options);
+    assert.equal(result.status, 'unverified', slot);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['TODO-123']);
+  }
+  const missing = await check('// (TODO-1:FIXME)', options);
+  assertBlocked(missing, [['source.js', 1]]);
+  assert.match(missing.findings[0].message, /^FIXME requires/);
+});
+
+test('sentence punctuation cannot turn a marker into a selective key', async () => {
+  const lines = ['TODO。修复1', 'TODO！修复1', 'TODO？修复1', 'TODO…ENG-1', 'TODO!ENG-1', 'TODO?ENG-1'];
+  for (const text of lines) {
+    const options = externalDiff('^TODO[。！？…!?].*[0-9]$');
+    assertBlocked(await check('// ' + text + '\n// (' + text + ')', options), [['source.js', 1], ['source.js', 2]]);
+  }
+});
+
+test('Chinese punctuation separates external keys from prose and other citations', async () => {
+  const options = externalDiff('^sc-[0-9]+$');
+  for (const text of ['TODO: sc-123。请重试。', 'TODO: 修复超时。sc-123']) {
+    const result = await check('// ' + text, options);
+    assert.equal(result.status, 'unverified', text);
+    assert.match(result.findings[0].message, /sc-123$/);
+  }
+  for (const suffix of ['。', '，', '；', '！', '？', '、', '…']) {
+    const linked = await check('// TODO: 修复超时，见 sc-123' + suffix, options);
+    assert.equal(linked.status, 'unverified', suffix);
+    assert.match(linked.findings[0].message, /sc-123$/);
+    const repeated = await check('// TODO(sc-123): sc-456' + suffix, options);
+    assertBlocked(repeated, [['source.js', 1]]);
+    assert.match(repeated.findings[0].message, /missing a remaining condition/);
+  }
+  for (const separator of ['，', '；', '、', '。', '！', '？', '…']) {
+    const result = await check('// TODO(sc-123): sc-456' + separator + 'sc-789。', options);
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /missing a remaining condition/);
+    const linked = await check('// FIXME: retry' + separator + 'TODO-123', externalDiff('^TODO-[0-9]+$'));
+    assert.equal(linked.status, 'unverified', separator);
+    assert.match(linked.findings[0].message, /TODO-123$/);
+  }
+});
+
+test('only a complete selective slot may hide a colon-glued marker', async () => {
+  const lines = ['(TODO:ENG-1)', '[TODO:ENG-1]', '(FIXME:p1 retry)', '(TODO:ENG-1 retry)',
+    '(TODO:v2 retry)', 'TODO,ENG-1', 'TODO;ENG-1'];
+  for (const constraints of [
+    { keyPattern: '^\\S+:\\S+$' }, { keyPattern: '^.*(?:TODO|FIXME):.+$' },
+    { keyPattern: '.+', keyPrefixes: ['TODO'] },
+  ]) {
+    const result = await check(lines.map(line => '// ' + line).join('\n'), {
+      ...externalDiff(constraints.keyPattern), tracker: { name: 'Team', ...constraints },
+    });
+    assertBlocked(result, lines.map((_, i) => ['source.js', i + 1]));
+  }
+  const selective = externalDiff('^TODO:[0-9]+$');
+  for (const slot of ['(TODO:123)', '(TODO:123,)', '[TODO:123.]']) {
+    const linked = await check('// FIXME' + slot + ': retry', selective);
+    assert.deepEqual(linked.findings.map(f => f.message.split(' for ').at(-1)), ['TODO:123']);
+  }
+  for (const text of ['(TODO:123 retry)', '(see,TODO:123)']) {
+    assertBlocked(await check('// ' + text, selective), [['source.js', 1]]);
+  }
+  for (const text of ['(TODO,ENG-1)', '[TODO;ENG-1]']) {
+    assertBlocked(await check('// ' + text, externalDiff('^TODO[,;]ENG-[0-9]+$')), [['source.js', 1]]);
+  }
+});
+
+test('marker keys distinguish same-length prose from selective and numeric suffixes', async () => {
+  for (const [pattern, key] of [
+    ['^TODO-[A-Za-z0-9]+$', 'TODO-123'], ['^TODO-[A-Za-z0-9]+$', 'TODO-86a1b2'],
+    ['^TODO-[0-9a-f]{3,8}$', 'TODO-123'], ['^TODO-[0-9a-f]{3,8}$', 'TODO-86a1b2'],
+    ['^TODO-[0-9a-f]{3,8}$', 'TODO-deadbeef'], ['^TODO-[0-9a-f]{3,8}$', 'TODO-abcdef'],
+    ['^TODO-[A-Z]+$', 'TODO-ABC'], ['^TODO-[A-Z]+$', 'TODO-X'], ['^TODO:[0-9]+$', 'TODO:123'],
+  ]) {
+    const result = await check('// FIXME(' + key + '): retry', externalDiff(pattern));
+    assert.equal(result.status, 'unverified', key);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [key]);
+  }
+  for (const [pattern, text] of [
+    ['^TODO-.+$', 'TODO-fix'], ['^TODO-.+$', 'TODO-later'], ['^TODO-[A-Z][a-z]+$', 'TODO-Later'],
+    ['^(?:TODO|FIXME)-.{4,}$', 'FIXME-later'], ['^.*(?:TODO|FIXME)-.{4,}$', 'FIXME-urgent'],
+    ['^TODO@.{4,}$', 'TODO@alice'], ['^TODO/.{4,}$', 'TODO/urgent'],
+    ['^\\S+:\\S+$', '(TODO:fix)'], ['^\\S+:\\S{4,}$', '(TODO:later)'],
+  ]) {
+    assertBlocked(await check('// ' + text, externalDiff(pattern)), [['source.js', 1]]);
+  }
+});
+
+test('selective marker-word keys work in spaced, non-adjacent, multi-word and wrapped slots', async () => {
+  for (const [text, pattern, keys] of [
+    ['FIXME (TODO-123): retry', '^TODO-[0-9]+$', ['TODO-123']],
+    ['FIXME(TODO 123): retry', '^TODO [0-9]+$', ['TODO 123']],
+    ['FIXME([TODO-123]): retry', '^\\[TODO-[0-9]+\\]$', ['[TODO-123]']],
+    ['FIXME([TODO:123]): retry', '^\\[TODO:[0-9]+\\]$', ['[TODO:123]']],
+    ['TODO((TODO:123)): retry', '^\\(TODO:[0-9]+\\)$', ['(TODO:123)']],
+    ['FIXME: retry ENG-TODO-123', '^ENG-TODO-[0-9]+$', ['ENG-TODO-123']],
+    ['FIXME: retry ENG.TODO-123', '^ENG\\.TODO-[0-9]+$', ['ENG.TODO-123']],
+    ['FIXME: retry ENG_TODO-123', '^ENG_TODO-[0-9]+$', ['ENG_TODO-123']],
+    ['TODO: retry A+B.9', '^A\\+B\\.[0-9]+$', ['A+B.9']],
+    ['TODO: retry (TODO-1) FIXME[FIXME-2]: fix', '^[A-Z]+-[0-9]+$', ['TODO-1', 'FIXME-2']],
+    ['FIXME: retry REQ/TODO-123', '^REQ/TODO-[0-9]+$', ['REQ/TODO-123']],
+    ['FIXME: retry TODO-1,TODO-2', '^TODO-[0-9]+$', ['TODO-1']],
+    ['FIXME: retry TODO-1;TODO-2', '^TODO-[0-9]+$', ['TODO-1']],
+  ]) {
+    const result = await check('// ' + text, externalDiff(pattern));
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), keys);
+  }
+  assert.deepEqual(await check('// See (TODO-123)', externalDiff('^TODO-[0-9]+$')), pass);
+  assert.deepEqual(await check('// See REQ/TODO-123', externalDiff('^REQ/TODO-[0-9]+$')), pass);
+});
+
+test('broad patterns preserve prose markers even with a configured marker prefix', async () => {
+  const combined = externalDiff('.+');
+  combined.tracker.keyPrefixes = ['TODO'];
+  for (const text of ['FIXME(TODO-123): retry', 'FIXME retry TODO-123']) {
+    const result = await check('// ' + text, combined);
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), ['TODO-123']);
+  }
+  assertBlocked(await check('// TODO-fix', combined), [['source.js', 1]]);
+  assertBlocked(await check('// TODO-fix', externalDiff('^.*(?:TODO|FIXME).+$')), [['source.js', 1]]);
+  assertBlocked(await check('// (TODO:fix)', externalDiff('^\\S+:\\S+$')), [['source.js', 1]]);
+});
+
+test('secondary citations cannot supply conditions when separated by punctuation', async () => {
+  for (const [keyPattern, text] of [
+    ['^wk_[0-9a-f]{6}$', 'TODO(wk_8f9a2b): [wk_123abc]'],
+    ['^wk_[0-9a-f]{6}$', 'TODO(wk_8f9a2b):wk_123abc'],
+    ['^ENG-[0-9]+$', 'TODO(ENG-1): ENG-2,ENG-3'],
+    ['^ENG-[0-9]+$', 'TODO(ENG-1): ENG-2:ENG-3'],
+    ['^[A-Z][A-Za-z0-9_-]+$', 'TODO(ENG-1): ENG-2,ENG-3'],
+    ['^[A-Z][A-Za-z0-9_-]+$', 'TODO(ENG-A): [ENG-B]'],
+    ['^[a-z0-9]{6,12}$', 'TODO(86a1b2c3): [86a1b2c3]'],
+    ['^[a-z0-9]{6,12}$', 'TODO(86a1b2c3): [abc123]'],
+    ['^[0-9a-f]{6,12}$', 'TODO(86a1b2c3): [deadbeef]'],
+    ['.+', 'TODO(ENG-1): [ENG-2]'],
+    ['.*', 'TODO(ENG-1): ENG-1'],
+    ['^ENG-[0-9]+$', 'TODO(ENG-1): ENG-2;ENG-3：ENG-4!'],
+    ['^ENG-[0-9]+$', 'TODO(ENG-1): (ENG-2, ENG-3)'],
+  ]) {
+    const result = await check('// ' + text, externalDiff(keyPattern));
+    assertBlocked(result, [['source.js', 1]]);
+    assert.match(result.findings[0].message, /missing a remaining condition/);
+  }
+  for (const suffix of ['.', ',', ':', ';', '!', '?', '：', '…']) {
+    const result = await check('// TODO：ENG-1' + suffix + ' retry', externalDiff('^ENG-[0-9]+$'));
+    assert.equal(result.status, 'unverified');
+    assert.match(result.findings[0].message, /ENG-1$/);
+  }
+});
+
+test('prose matching the configured key length remains visible after the primary reference', async () => {
+  for (const [pattern, key, condition] of [
+    ['^[a-z0-9]{6,12}$', '86a1b2c3', 'remove legacy fallback'],
+    ['^[a-z0-9]{4,6}$', 'ab12cd', 'retry later'],
+    ['^[A-Za-z0-9_-]{5,}$', 'ENG-123', 'retry after deploy'],
+    ['^[A-Z][A-Za-z0-9_-]+$', 'ENG-1', 'Retry'],
+    ['^[A-Z][A-Za-z0-9_-]+$', 'ENG-A', 'Retry'],
+    ['^[A-Z][A-Za-z0-9 _-]+$', 'ENG-A', '[Retry-Later]'],
+    ['^[A-Z0-9 _-]+$', 'ENG-1', '[RETRY-LATER]'],
+    ['^\\S+$', 'ENG-A', '(later)'],
+    ['.+', 'ENG-A', '[fix-later]'],
+    ['.+', 'ENG-A', '(fix later)'],
+    ['.*', 'ENG-A', '(retry after deploy)'],
+    ['^[A-Z0-9-]+$', 'ENG-1', 'RETRY'],
+    ['^\\S{5,}$', 'ENG-123', 'retry after deploy'],
+    ['^.{5,}$', 'ENG-123', 'retry after deploy'],
+    ['^\\S+$', 'REQ/2026/42', '修复超时。'],
+    ['^\\S+$', 'ENG-1', '(修复超时。)'],
+    ['^\\S+$', 'ENG-1', 'v1.2'],
+  ]) {
+    const result = await check(`// TODO(${key}): ${condition}`, externalDiff(pattern));
+    assert.equal(result.status, 'unverified', pattern);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [key]);
+  }
+});
+
+test('permissive patterns select one key per marker and prefer explicit slots over prose', async () => {
+  const cases = [
+    ['TODO(REQ/2026/42): (retry after deploy)', 'REQ/2026/42'],
+    ['TODO(REQ/2026/42): 修复超时。', 'REQ/2026/42'],
+    ['TODO: retry (REQ/2026/42)', 'REQ/2026/42'], ['TODO: retry [REQ/2026/42]', 'REQ/2026/42'],
+    ['TODO(ENG-1): (fix later)', 'ENG-1'], ['TODO(ENG-1): [fix later]', 'ENG-1'],
+    ['TODO(ENG-1): (a, b)', 'ENG-1'], ['TODO(ENG-1): v1.2', 'ENG-1'], ['TODO:ENG-1 retry', 'ENG-1'],
+    ['TODO(alice, ENG-1): retry', 'ENG-1'], ['TODO: retry (see ENG-1)', 'ENG-1'],
+    ['TODO: [see ENG-1] retry', 'ENG-1'], ['TODO：ENG-1 retry', 'ENG-1'],
+    ['TODO([ENG-1]): retry', 'ENG-1'], ['TODO[(ENG-1)]: retry', 'ENG-1'],
+  ];
+  for (const pattern of ['.+', '.*']) {
+    const options = externalDiff(pattern);
+    const result = await check(cases.map(([text]) => '// ' + text).join('\n'), options);
+    assert.equal(result.status, 'unverified');
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), cases.map(([, key]) => key));
+    const bad = ['TODO(ENG-1):', 'TODO:ENG-1', 'TODO:fix'];
+    assertBlocked(await check(bad.map(text => '// ' + text).join('\n'), options),
+      bad.map((_, i) => ['source.js', i + 1]));
+    for (const second of ['TODO:fix', 'FIXME:ENG-2']) {
+      const mixed = await check('// TODO(ENG-1): retry ' + second, options);
+      assert.deepEqual(mixed.findings.map(f => f.severity), ['warn', 'block']);
+      assert.ok(mixed.findings[1].message.startsWith(second.split(':')[0]));
+    }
+  }
+});
+
+test('permissive single-token patterns leave prose after a key visible', async () => {
+  for (const pattern of ['^\\S+$', '^[A-Za-z0-9_-]+$']) {
+    const options = externalDiff(pattern);
+    for (const text of ['TODO(ENG-1): retry', 'FIXME: retry [ENG-1]']) {
+      const result = await check('// ' + text, options);
+      assert.equal(result.status, 'unverified');
+      assert.match(result.findings[0].message, /ENG-1$/);
+    }
+    assertBlocked(await check('// TODO(ENG-1):', options), [['source.js', 1]]);
+  }
+});
+
+test('selective external patterns distinguish nested keys, repeated keys and parenthetical prose', async () => {
+  const options = externalDiff('^ENG-[0-9]+$');
+  for (const text of ['TODO([ENG-1]): retry', 'TODO[(ENG-1)]: retry', '[TODO(ENG-1)] retry']) {
+    const result = await check('// ' + text, options);
+    assert.equal(result.status, 'unverified', text);
+    assert.match(result.findings[0].message, /ENG-1$/);
+  }
+  for (const [text, pattern, ref] of [
+    ['TODO([ENG-1]): retry', '^\\[ENG-[0-9]+\\]$', '[ENG-1]'],
+    ['FIXME(TODO-123): retry', '^TODO-[0-9]+$', 'TODO-123'],
+    ['FIXME(TODO:123): retry', '^TODO:[0-9]+$', 'TODO:123'],
+    ['FIXME: retry TODO/123', '^TODO/[0-9]+$', 'TODO/123'],
+    ['TODO: retry FIXME.42', '^FIXME\\.[0-9]+$', 'FIXME.42'],
+    ['FIXME([TODO-123]): retry', '^TODO-[0-9]+$', 'TODO-123'],
+    ['FIXME[(TODO:123)]: retry', '^TODO:[0-9]+$', 'TODO:123'],
+    ['FIXME(alice, TODO-123): retry', '^TODO-[0-9]+$', 'TODO-123'],
+    ['TODO(REQ/1): (REQ/2 is blocked)', '^REQ/.+', 'REQ/1'],
+    ['TODO(REQ 12): retry', '^REQ [0-9]+$', 'REQ 12'],
+  ]) {
+    const result = await check('// ' + text, externalDiff(pattern));
+    assert.equal(result.status, 'unverified', text);
+    assert.deepEqual(result.findings.map(f => f.message.split(' for ').at(-1)), [ref]);
+  }
+  assertBlocked(await check('// TODO(wk_8f9a2b): [wk_123abc]', externalDiff('^wk_[0-9a-f]{6}$')),
+    [['source.js', 1]]);
+  assertBlocked(await check('// TODO:123', externalDiff('^TODO:[0-9]+$')), [['source.js', 1]]);
+});
+
+test('a wrapper cannot repair an invalid standalone pattern', async () => {
+  await assert.rejects(check('// TODO(a): retry', { tracker: { name: 'Broken', keyPattern: 'a)(b' } }), SyntaxError);
+});
+
 test('snapshot config accepts missing files and fails closed on unsafe files or invalid tracker shapes', async () => {
   const options = { snapshotMode: 'commit', tracker, allTrackedFiles: ['source.js'] };
   const content = { 'source.js': '// TODO(#4): fix crash' };
@@ -895,6 +1554,76 @@ test('a config-only diff rechecks invalidated anchors without pulling in unrelat
   }), [['existing.ts', 2], ['existing.ts', 3]]);
 });
 
+test('Git config diffs recheck only newly invalid keys across pattern and literal changes', async t => {
+  const { write, commit, scan } = gitFixture(t);
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
+  const configure = rules => write('.ofidd/config.json', JSON.stringify({ ...project, tracker: { name: 'Team', ...rules } }));
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('existing.ts', [
+    '// TODO(ENG-1): fix', '// FIXME(OPS-2): fix', '// TODO(REQ/3): fix', '// TODO: old', '// TODO(sc-0):',
+  ].join('\n'));
+  configure(tracker);
+  const base = commit();
+  configure({ keyPattern: 'ENG-[0-9]+|REQ/[0-9]+|sc-0' });
+  const worktree = await scan({ scope: 'diff' });
+  assertBlocked(worktree.results[0], [['existing.ts', 2]]);
+  const pattern = commit();
+  configure({ keyPattern: 'REQ/[0-9]+' });
+  const narrowed = commit();
+  configure({ keyPattern: 'REQ/[0-9]+', keySeparator: '#' });
+  const separator = commit();
+  configure({ keyPattern: 'REQ/[0-9]+', keyPrefixes: ['ENG'] });
+  const prefix = commit();
+  configure(tracker);
+  const restored = commit();
+  for (const [from, head, line] of [[base, pattern, 2], [pattern, narrowed, 1], [narrowed, separator, 3],
+    [narrowed, prefix, 3], [pattern, restored, 3]]) {
+    const report = await scan({ base: from, head });
+    assertBlocked(report.results[0], [['existing.ts', line]]);
+  }
+});
+
+test('config type changes recheck unchanged anchors without reading a symlink baseline', async t => {
+  const { repo, write, commit, scan } = gitFixture(t);
+  const config = '.ofidd/config.json';
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  const previous = previousKeys({
+    activeMode: 'in-repo', scope: 'diff', changes: [{ path: config, status: 'typechange' }],
+  }, null, { read() { assert.fail('A symlink has no config blob to validate'); } });
+  assert.equal(previous.valid('OPS-2'), true);
+  assert.equal(previous.valid(''), false);
+  fs.symlinkSync('missing', path.join(repo, config));
+  write('existing.ts', '// TODO(ENG-1): retry\n// TODO(OPS-2): retry\n// FIXME: old\n');
+  const base = commit();
+  fs.unlinkSync(path.join(repo, config));
+  write(config, JSON.stringify({ version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+    tracker: { name: 'Team', keyPattern: 'ENG-[0-9]+' } }));
+  const head = commit();
+  const report = await scan({ base, head });
+  assertBlocked(report.results[0], [['existing.ts', 2]]);
+});
+
+test('Git config repairs recheck tracked keys even when the previous tracker was unreadable', async t => {
+  const { write, commit, scan } = gitFixture(t);
+  const config = '.ofidd/config.json';
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
+  const withPattern = keyPattern => JSON.stringify({ ...project, tracker: { name: 'Team', keyPattern } });
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('existing.ts', '// TODO(ENG-1): retry\n// TODO(OPS-2): retry\n// FIXME: old\n');
+  for (const invalid of ['{', withPattern(''), withPattern('[unclosed'), withPattern('a)(b')]) {
+    write(config, invalid);
+    const base = commit();
+    write(config, withPattern('ENG-[0-9]+'));
+    const head = commit();
+    const report = await scan({ base, head });
+    assert.equal(report.exitCode, 1);
+    assertBlocked(report.results[0], [['existing.ts', 2]]);
+  }
+});
+
 test('Git commit ranges use the selected head tracker and reject corrupt snapshot configs', async t => {
   const { git, write, commit, scan, scanCli } = gitFixture(t);
   write('source.js', 'start\n');
@@ -910,8 +1639,10 @@ test('Git commit ranges use the selected head tracker and reject corrupt snapsho
   const invalid = commit();
   write(config, JSON.stringify({ ...project, trackers: tracker }));
   const typo = commit();
+  write(config, JSON.stringify({ ...project, tracker: { name: 'Bad', keyPattern: '[unclosed' } }));
+  const regex = commit();
   git('checkout', '--detach', '-q', base);
-  const failures = [[corrupt, /Invalid JSON/], [invalid, /tracker/], [typo, /trackers/]];
+  const failures = [[corrupt, /Invalid JSON/], [invalid, /tracker/], [typo, /trackers/], [regex, /tracker\.keyPattern/]];
   const checks = failures.map(([revision, problem]) =>
     assert.rejects(scanCli('--base', base, '--head', revision), error => {
       assert.equal(error.code, 2);

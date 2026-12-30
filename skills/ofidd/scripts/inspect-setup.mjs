@@ -251,12 +251,26 @@ export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   };
 }
 
-function resolveTracker(tracker, schema) {
+export function validateProjectConfig(config, schema) {
+  const result = validateAgainstSchema(config, schema);
+  if (result.valid && config.tracker?.keyPattern !== undefined) {
+    try {
+      new RegExp(config.tracker.keyPattern);
+    } catch (error) {
+      return { valid: false, errors: [`$.tracker.keyPattern: ${error.message}`] };
+    }
+  }
+  return result;
+}
+
+export function resolveTracker(tracker) {
   if (!tracker) return null;
+  const keyPattern = tracker.keyPattern ?? null;
   return {
     name: tracker.name,
-    keyPrefixes: [...tracker.keyPrefixes],
-    keySeparator: tracker.keySeparator ?? schema.properties.tracker.properties.keySeparator.default,
+    keyPrefixes: tracker.keyPrefixes ? [...tracker.keyPrefixes] : null,
+    keySeparator: tracker.keySeparator ?? (keyPattern === null ? '-' : null),
+    keyPattern,
   };
 }
 
@@ -269,7 +283,7 @@ function resolveAutonomy(configured, override) {
   };
 }
 
-function resolveEffectiveConfig(mainConfig, localConfig, mainSchema, autonomyConfig) {
+function resolveEffectiveConfig(mainConfig, localConfig, autonomyConfig) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -289,7 +303,7 @@ function resolveEffectiveConfig(mainConfig, localConfig, mainSchema, autonomyCon
     version: mainConfig.version,
     ref: mainConfig.ref,
     host: mainConfig.host,
-    tracker: resolveTracker(mainConfig.tracker, mainSchema),
+    tracker: resolveTracker(mainConfig.tracker),
     autonomy: autonomyConfig ? resolveAutonomy(autonomyConfig.autonomy, localConfig?.autonomy) : resolveAutonomy(),
     skills,
   };
@@ -1816,7 +1830,7 @@ function inspectConfigFile(realRoot, relPath, schema) {
       errors: [err instanceof Error ? err.message : String(err)],
     };
   }
-  const validation = validateAgainstSchema(parsed, schema);
+  const validation = validateProjectConfig(parsed, schema);
   if (!validation.valid) {
     return {
       status: 'schema_invalid',
@@ -1916,7 +1930,7 @@ function inspectExternalConfigFile(extDir, configPath, externalSchema) {
     };
   }
 
-  const validation = validateAgainstSchema(parsed, externalSchema);
+  const validation = validateProjectConfig(parsed, externalSchema);
   if (!validation.valid) {
     return {
       status: 'schema_invalid',
@@ -2743,7 +2757,7 @@ function readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollba
     const raw = blob('.ofidd/config.json');
     if (!raw) return null;
     const config = JSON.parse(raw);
-    if (!validateAgainstSchema(config, mainSchema).valid) return null;
+    if (!validateProjectConfig(config, mainSchema).valid) return null;
     for (const [key, fallback, candidate] of [
       ['changeTieringPolicyFile', DEFAULT_POLICY, policyInfo],
       ['rollbackCheckScript', DEFAULT_ROLLBACK_CHECK, rollbackInfo],
@@ -3110,7 +3124,6 @@ export function scanFootprintLeaks(
 
 function resolveEffectiveExternalConfig(
   extConfig,
-  externalSchema,
   gitInfo,
   extPaths,
   extRulesFileInfo,
@@ -3124,7 +3137,7 @@ function resolveEffectiveExternalConfig(
     ref: extConfig.ref,
     repoId: extConfig.repoId,
     host: extConfig.host ?? gitInfo.inferredHost ?? null,
-    tracker: resolveTracker(extConfig.tracker, externalSchema),
+    tracker: resolveTracker(extConfig.tracker),
     autonomy: resolveAutonomy(extConfig.autonomy),
     prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
@@ -3689,7 +3702,6 @@ export function inspectSetup(
           intact = true;
           extEffective = resolveEffectiveExternalConfig(
             extCfg,
-            externalSchema,
             gitInfo,
             extPaths,
             extRulesFileInfo,
@@ -4077,7 +4089,7 @@ export function inspectSetup(
     ? mainInfo.value
     : readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollbackCheckScriptInfo);
   const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.value, mainSchema, autonomyConfig)
+    ? resolveEffectiveConfig(mainInfo.value, localInfo.value, autonomyConfig)
     : unavailableConfig;
   if (mainInfo.valid) {
     effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
