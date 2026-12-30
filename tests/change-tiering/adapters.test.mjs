@@ -133,6 +133,10 @@ test('distributed scripts only import built-ins and relative modules', () => {
     const code = fs.readFileSync(path.join(root, file), 'utf8');
     function visit(node) {
       if (!node?.type) return;
+      if (file === 'utils/vendor/ajv.mjs') {
+        assert.ok(!(node.source && imports.has(node.type)), 'Ajv must be fully bundled');
+        assert.ok(node.type !== 'Identifier' || node.name !== 'require', 'Ajv must not depend on CommonJS');
+      }
       if (node.source && imports.has(node.type)) {
         const source = node.source;
         const specifier = source.type === 'TemplateLiteral' && !source.expressions.length

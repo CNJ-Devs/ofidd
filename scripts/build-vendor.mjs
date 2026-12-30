@@ -7,7 +7,11 @@ import { parseArgs } from 'node:util';
 const { values } = parseArgs({ options: { check: { type: 'boolean' }, verify: { type: 'boolean' } } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vendor = path.join(root, 'skills/ofidd/scripts/utils/vendor');
-const packages = { acorn: 'LICENSE', ignore: 'LICENSE-MIT' };
+const packages = {
+  acorn: { notice: 'LICENSE' },
+  ajv: { notice: 'LICENSE', entry: 'dist/2020.js', bundled: ['fast-deep-equal', 'fast-uri', 'json-schema-traverse'] },
+  ignore: { notice: 'LICENSE-MIT' },
+};
 const digest = data => createHash('sha256').update(data).digest('hex');
 
 function header(name, { version, license }) {
@@ -54,14 +58,17 @@ async function build() {
   }
 
   const manifest = {};
-  for (const [name, notice] of Object.entries(packages)) {
+  for (const [name, { notice, entry, bundled = [] }] of Object.entries(packages)) {
     const dir = path.join(root, 'node_modules', name);
     const { version, license, module, main } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
-    const copyright = fs.readFileSync(path.join(dir, notice), 'utf8').trimEnd();
+    const copyright = [
+      path.join(dir, notice),
+      ...bundled.map(dep => path.join(root, 'node_modules', dep, 'LICENSE')),
+    ].map(file => fs.readFileSync(file, 'utf8').trimEnd()).join('\n\n');
     const banner = header(name, { version, license }) + `/*\n${copyright}\n*/`;
     const { outputFiles } = buildSync({
-      entryPoints: [path.join(dir, module || main || 'index.js')],
-      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022',
+      entryPoints: [path.join(dir, entry || module || main || 'index.js')],
+      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022',
       minify: true, legalComments: 'inline', banner: { js: banner }, write: false,
     });
     const data = outputFiles[0].contents;

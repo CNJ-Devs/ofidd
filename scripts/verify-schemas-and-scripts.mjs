@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
+import { once } from "node:events";
+import { settleChecks } from "./settle-checks.mjs";
+import { isMainThread, Worker } from "node:worker_threads";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
 import {
   deriveRepoKey,
   detectRepoIdentity,
@@ -19,9 +21,9 @@ import { runRollbackCheck } from "../skills/ofidd/scripts/run-rollback-check.mjs
 import { runHygieneChecks } from "../skills/ofidd/scripts/check-hygiene.mjs";
 import { writeTemplates } from "../skills/ofidd/scripts/render-templates.mjs";
 
-assert.ok(process.env.TMP_AJV, "TMP_AJV must be set (run via bash scripts/verify-schemas-and-scripts.sh)");
-const require = createRequire(path.join(process.env.TMP_AJV, "index.js"));
-const Ajv2020 = require("ajv/dist/2020");
+const { default: Ajv2020 } = fs.existsSync(new URL("../node_modules/ajv", import.meta.url))
+  ? await import("ajv/dist/2020.js")
+  : await import("../skills/ofidd/scripts/utils/vendor/ajv.mjs");
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 
 const { mainSchema, localSchema, externalSchema, policySchema } = loadProjectSchemas();
@@ -367,38 +369,60 @@ function assertLegacyConfigRejected(report, layer) {
 
 const CANONICAL_OFIDD_GITIGNORE = fs.readFileSync("skills/ofidd/assets/templates/ofidd.gitignore", "utf8");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ofidd-inspect-"));
-try {
-  const makeCase = name => {
-    const dir = path.join(tmpRoot, name);
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  };
-  const writeText = (root, rel, text) => {
-    const abs = path.join(root, rel);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, text, "utf8");
-  };
-  const seedIntact = (
-    name,
-    host = "github",
-    {
-      ref = "v0.1.0",
-      entrypoint = "AGENTS.md",
-      ofiddGitignore = CANONICAL_OFIDD_GITIGNORE,
-      rootGitignore = null,
-      extraConfig = {},
-    } = {},
-  ) => {
-    const dir = makeCase(name);
-    const rendered = writeTemplates(host, dir);
-    writeText(dir, entrypoint, "# Rules\nFollow OFIDD.\n");
-    if (ofiddGitignore !== null) writeText(dir, ".ofidd/.gitignore", ofiddGitignore);
-    if (rootGitignore !== null) writeText(dir, ".gitignore", rootGitignore);
-    const cfg = { version: 1, ref, host, templates: rendered.templates, ...extraConfig };
-    writeText(dir, ".ofidd/config.json", JSON.stringify(cfg, null, 2));
-    return { dir, rendered, cfg };
-  };
+const makeCase = name => {
+  const dir = path.join(tmpRoot, name);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const writeText = (root, rel, text) => {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, text, "utf8");
+};
+const seedIntact = (
+  name,
+  host = "github",
+  {
+    ref = "v0.1.0",
+    entrypoint = "AGENTS.md",
+    ofiddGitignore = CANONICAL_OFIDD_GITIGNORE,
+    rootGitignore = null,
+    extraConfig = {},
+  } = {},
+) => {
+  const dir = makeCase(name);
+  const rendered = writeTemplates(host, dir);
+  writeText(dir, entrypoint, "# Rules\nFollow OFIDD.\n");
+  if (ofiddGitignore !== null) writeText(dir, ".ofidd/.gitignore", ofiddGitignore);
+  if (rootGitignore !== null) writeText(dir, ".gitignore", rootGitignore);
+  const cfg = { version: 1, ref, host, templates: rendered.templates, ...extraConfig };
+  writeText(dir, ".ofidd/config.json", JSON.stringify(cfg, null, 2));
+  return { dir, rendered, cfg };
+};
 
+const rollbackCLI = "skills/ofidd/scripts/run-rollback-check.mjs";
+const assertCLI = (expected, args, { status, stdout, stderr }) => {
+  assert.equal(status, expected, JSON.stringify({ args, stdout, stderr }));
+  if (expected === 1) {
+    assert.equal(stdout, "");
+    const error = JSON.parse(stderr);
+    assert.equal(error.status, "error");
+    assert.ok(error.error);
+    return error;
+  }
+  return { result: JSON.parse(stdout), stderr };
+};
+const checkCLI = (dir, expected, ...args) => assertCLI(expected, args,
+  spawnSync(process.execPath, [rollbackCLI, "--repo", dir, ...args], { encoding: "utf8" }));
+const noCheck = {
+  configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null,
+  verified: false, verification: { configured: false, status: "not_run", reasons: [] },
+};
+const absent = { configured: false, status: "absent", reasons: [] };
+const starter = fs.readFileSync("skills/ofidd/assets/templates/rollback-check.mjs", "utf8");
+const secretFile = path.join(tmpRoot, "secret.json");
+
+async function verifyInRepo() {
   {
     const { dir, cfg } = seedIntact("policy");
     execFileSync("git", ["init", "-q", dir]);
@@ -791,7 +815,6 @@ try {
   assert.equal(inspectSetup(s13.dir, { targetRef: "v0.1.0" }).state, "broken");
 
   // 14. Symlink attacks fail closed as broken
-  const secretFile = path.join(tmpRoot, "secret.json");
   fs.writeFileSync(secretFile, JSON.stringify(s03.cfg), "utf8");
   const s14a = seedIntact("s14-sym-main", "github");
   fs.unlinkSync(path.join(s14a.dir, ".ofidd/config.json"));
@@ -1498,26 +1521,12 @@ try {
   assert.equal(r30c.effective, null);
 
   // 31. Optional check discovery, precedence, and shared path safety.
-  const rollbackCLI = "skills/ofidd/scripts/run-rollback-check.mjs";
-  const assertCLI = (expected, args, { status, stdout, stderr }) => {
-    assert.equal(status, expected, JSON.stringify({ args, stdout, stderr }));
-    if (expected === 1) {
-      assert.equal(stdout, "");
-      const error = JSON.parse(stderr);
-      assert.equal(error.status, "error");
-      assert.ok(error.error);
-      return error;
-    }
-    return { result: JSON.parse(stdout), stderr };
-  };
-  const checkCLI = (dir, expected, ...args) => assertCLI(expected, args,
-    spawnSync(process.execPath, [rollbackCLI, "--repo", dir, ...args], { encoding: "utf8" }));
   const runCLI = promisify(execFile);
   // Batch independent CLI cases only. Each case must have its own writable inputs.
   async function checkBatch(cases, check) {
     const width = Math.min(4, os.availableParallelism());
     for (let i = 0; i < cases.length; i += width) {
-      await Promise.all(cases.slice(i, i + width).map((value, offset) => check(value, i + offset)));
+      await settleChecks(cases.slice(i, i + width).map((value, offset) => check(value, i + offset)));
     }
   }
   async function checkAsync(dir, expected, ...args) {
@@ -1527,15 +1536,9 @@ try {
     });
     return assertCLI(expected, args, { status: code, stdout, stderr });
   }
-  const noCheck = {
-    configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null,
-    verified: false, verification: { configured: false, status: "not_run", reasons: [] },
-  };
-  const absent = { configured: false, status: "absent", reasons: [] };
   assert.deepEqual(await runRollbackCheck(s03.dir, { forceVerify: true }), { ...noCheck, verification: absent });
   assert.deepEqual(await runRollbackCheck(s03.dir), noCheck);
   assert.deepEqual(checkCLI(s16a, 0).result, noCheck);
-  const starter = fs.readFileSync("skills/ofidd/assets/templates/rollback-check.mjs", "utf8");
   const customScript = "checks/rollback.mjs";
   const { dir: checkDir, cfg } = seedIntact("s31-check");
   const setConfig = extra => writeText(checkDir, ".ofidd/config.json", JSON.stringify({ ...cfg, ...extra }));
@@ -1677,7 +1680,7 @@ try {
   };
   for (const fail of [false, true]) {
     const first = runRollbackCheck(noConfig, { files: fail ? ["fail"] : [] });
-    await Promise.all([
+    await settleChecks([
       fail ? assert.rejects(first, /check failed/) : first,
       runRollbackCheck(noConfig, { files: [] }),
     ]);
@@ -1872,7 +1875,10 @@ try {
   fs.renameSync(path.join(customEntry.dir, "AGENTS.md"), path.join(customEntry.dir, "CLAUDE.md"));
   assert.match(checkCLI(customEntry.dir, 1, "--files-json", "[]").error, /missing_entrypoint/);
   assert.equal(checkCLI(customEntry.dir, 0, "--entrypoint", "CLAUDE.md", "--files-json", "[]").result.configured, false);
+}
 
+async function verifyExternal() {
+  fs.writeFileSync(secretFile, JSON.stringify(liveConfig), "utf8");
   // 37-49. External harness mode deterministic tests (symmetrical .ofidd/ mirror layout)
   const persistentParent = fs.mkdtempSync(path.join(os.homedir(), ".ofidd-verify-ext-"));
   try {
@@ -3993,8 +3999,19 @@ try {
   } finally {
     fs.rmSync(persistentParent, { recursive: true, force: true });
   }
+}
+
+// Each suite owns its temporary tree and process environment. Wait for both
+// before reporting success, including any failure in the external worker.
+try {
+  if (isMainThread) {
+    const external = new Worker(new URL(import.meta.url));
+    const [[status]] = await settleChecks([once(external, "exit"), verifyInRepo()]);
+    assert.equal(status, 0, "external setup verification failed");
+    console.log("schemas=4 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
+  } else {
+    await verifyExternal();
+  }
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
-
-console.log("schemas=4 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
