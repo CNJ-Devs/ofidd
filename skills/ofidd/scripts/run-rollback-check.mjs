@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
-import { buildSanitizedGitEnv, inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema } from './inspect-setup.mjs';
+import {
+  buildSanitizedGitEnv, inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema, validateProjectConfig,
+} from './inspect-setup.mjs';
 import { sanitizeErrorMessage, validateCheckResult } from './rollback-check-worker.mjs';
 import {
   CASE_FOLD, assertSafeRelativeTarget, assertValidOutDir, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
@@ -489,16 +491,16 @@ export function readTrustedGovernance(git, commit, templatesDir, entrypoint = 'A
     if (!isRegular(entry?.mode)) throw new Error(`Missing or unsafe trusted base file: ${file}`);
     return git(['cat-file', 'blob', entry.oid], { binary: true });
   }
-  function document(raw, file, schema) {
+  function document(raw, file, schema, validate = validateAgainstSchema) {
     let value;
     try {
       if (isUtf8(raw)) value = JSON.parse(raw);
     } catch {}
-    if (!validateAgainstSchema(value, schema).valid) throw new Error(`Invalid trusted base file: ${file}`);
+    if (!validate(value, schema).valid) throw new Error(`Invalid trusted base file: ${file}`);
     return value;
   }
   const rawConfig = blob(configPath, false);
-  const config = rawConfig ? document(rawConfig, configPath, mainSchema) : {};
+  const config = rawConfig ? document(rawConfig, configPath, mainSchema, validateProjectConfig) : {};
   const policyPath = config.changeTieringPolicyFile ?? defaultPolicy;
   const rollbackPath = config.rollbackCheckScript ?? defaultRollback;
   const fold = CASE_FOLD || git(['config', '--type=bool', '--get', 'core.ignorecase'], { statuses: [0, 1] }).trim() === 'true';

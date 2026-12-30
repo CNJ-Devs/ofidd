@@ -29,7 +29,7 @@ Every fact has **one canonical home (SSOT)**: code, inline comments, and rare st
 
 ## Engineering Harness & Deployment Modes
 
-1. [Project Config & Sync](harness/project-config.md) — Active state-root model, tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness workspace (`<external-dir>/config.json`), sandbox fallbacks, repository governance rules and optional local overlays, rollback-check discovery, baseline digests, setup lifecycle, and version upgrades.
+1. [Project Config & Sync](harness/project-config.md) — Active state-root model, tracked project config (`.ofidd/config.json`), local overrides, zero-footprint external harness workspace (`<external-dir>/config.json`), sandbox fallbacks, repository governance rules and optional local overlays, rollback-check discovery, baseline digests, setup lifecycle, version upgrades, change tiering policy, and per-stage execution authorization and circuit breakers.
 2. [External Mode Adaptations](harness/external-mode.md) — Four-zone inspection scope, Zone 4 unconditional zero-footprint leak enforcement, and upstream-convention adaptations for code anchors, Issues, PRs/MRs, and commits on non-OFIDD repositories.
 
 ## Playbooks

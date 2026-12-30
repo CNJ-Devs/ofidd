@@ -6,7 +6,7 @@ Load [Project Config & Sync](../harness/project-config.md) and [Inspection Crite
 
 1. **Collect Scope & Read Context**
    - Inspect the active diff (`git status`, `git diff`, or PR changeset), any PR description, Issue, or default-branch commit in scope, and all surrounding context required by **Context-First Reading** in [Inspection Criteria](../references/inspection-criteria.md) before evaluating any added or modified text, rule, or anchor.
-   - Use the same mode flags for setup, hygiene, and rollback checks. In external mode pass `--external` with any `--external-dir <dir>` and `--remote <name>` overrides. Reserve `--in-repo` for an uncommitted **external → in-repo promotion** diff, never to bypass Zone 4 leak checks.
+   - Use the same mode flags for setup, hygiene, and rollback checks. In external mode pass `--external` with any `--external-dir <dir>` and `--remote <name>` overrides. Reserve `--in-repo` for an explicit **external → in-repo promotion** diff, never to bypass Zone 4 leak checks.
    - In external mode, run [`inspect-setup.mjs`](../scripts/inspect-setup.mjs) per [`init`](init.md) step 1 to check `sandboxBlocked` and `footprintLeaks` (treating incomplete footprint scans as `block`), and inspect untracked/gitignored worktree paths and `.git/info/exclude` per Zones 3–4 of [External Mode Adaptations](../harness/external-mode.md#1-four-zone-inspection-scope).
 
 2. **Run Shared Inspection Checks**

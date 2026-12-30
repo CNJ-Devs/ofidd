@@ -2497,6 +2497,7 @@ function inspectOptionalFile(
     ofiddGitignoreInfo = null,
     caseInsensitive = false,
     env = process.env,
+    gitState,
   } = {},
 ) {
   const isConfigured = typeof configuredPath === 'string';
@@ -2604,7 +2605,7 @@ function inspectOptionalFile(
     return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
   }
 
-  const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath, env);
+  const gitIgnoreStatus = checkGitIgnoreStatus(realRoot, relPath, env, gitState);
   if (gitIgnoreStatus === 'ignored') {
     return { path: relPath, source, status: 'unsafe', targetState: 'ignored', symlinkPath: null };
   }
@@ -3718,7 +3719,7 @@ export function inspectSetup(
 
   function inspectRepositoryFiles(reasons, { requireLocalIgnored = false } = {}) {
     const { rulesFile, rollbackCheckScript } = mainInfo.value ?? {};
-    const options = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive, env };
+    const options = { rootGitignoreInfo, ofiddGitignoreInfo, caseInsensitive, env, gitState: inspectGitEntry(gitInfo.gitTop) };
     const rulesFileInfo = inspectOptionalFile(realRoot, rulesFile, DEFAULT_RULES_FILE, {
       ...options,
       forbiddenPaths: [...forbiddenPaths, DEFAULT_LOCAL_RULES_FILE, DEFAULT_ROLLBACK_CHECK, rollbackCheckScript].filter(Boolean),

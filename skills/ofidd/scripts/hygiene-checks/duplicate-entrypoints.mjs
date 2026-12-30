@@ -16,7 +16,7 @@ const prefix = new RegExp(`^(?:${location}|${direction}) `, 'i');
 const suffix = new RegExp(`(?: for ${subject})?[.!]?$`, 'i');
 const neutralLabel = new RegExp(`^${subject}$`, 'i');
 
-function pointerTarget(content, path, names) {
+export function pointerTarget(content, path, names) {
   const text = content.trim();
   if (!text || /[\r\n\u0085\u2028\u2029]/.test(text)) return null;
 

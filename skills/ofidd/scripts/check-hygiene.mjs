@@ -152,16 +152,11 @@ function changeStatuses(git, diff, range) {
   }
 
   const files = records(git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none'));
-  for (let i = 0; i < files.length; i += 1) {
-    const xy = files[i].slice(0, 2);
-    const file = files[i].slice(3);
+  for (const record of files) {
+    const xy = record.slice(0, 2);
+    const file = record.slice(3);
     if (xy.includes('U') || xy === 'AA' || xy === 'DD') throw new Error(`Unmerged path: ${file}`);
-    if (/[RC]/.test(xy)) {
-      // Porcelain -z puts the unprefixed source after the destination.
-      const source = files[++i];
-      if (xy.includes('R')) changes.set(source, 'deleted');
-      changes.set(file, 'added');
-    } else if (xy === '??') {
+    if (xy === '??') {
       changes.set(file, 'untracked');
     } else {
       const code = ['D', 'A', 'T', 'M'].find(code => xy.includes(code));
@@ -272,20 +267,19 @@ function buildContext({
   if (inspection.gitError) throw new Error(inspection.gitError);
 
   const externalRequested = external || externalDir !== undefined;
+  const ext = inspection.external;
+  const extFiles = [ext.rulesFile, ext.localRulesFile, ext.rollbackCheckScript, ext.changeTieringPolicyFile];
+  const extBlocked = Boolean(ext.probeSandboxBlocked || inspection.sandboxBlocked || ext.safety.sandboxBlocked ||
+    ext.prepDraftsState === 'blocked' || inspection.config.external.status === 'sandbox_blocked' ||
+    extFiles.some(file => file?.status === 'sandbox_blocked'));
   // Preserve external footprint checks when the checked-out PR commit introduces in-repo setup signals.
   const switchedFromExternal = !inRepo && inspection.activeMode === 'in-repo' && Boolean(comparisonBase) &&
-    (externalRequested || inspection.externalBindingDormant) && !hasBuiltInSetupAtCommit(git, comparisonBase, entrypoint);
+    (externalRequested || extBlocked || ext.hasExistingBinding) && !hasBuiltInSetupAtCommit(git, comparisonBase, entrypoint);
   const activeMode = switchedFromExternal ? 'external' : inspection.activeMode;
 
   let footprintLeaks = inspection.footprintLeaks;
   if (switchedFromExternal) {
-    const ext = inspection.external;
-    const extFiles = [ext.rulesFile, ext.localRulesFile, ext.rollbackCheckScript];
-    if (ext.safety.sandboxBlocked || ext.prepDraftsState === 'blocked' ||
-        inspection.config.external.status === 'sandbox_blocked' ||
-        extFiles.some(file => file?.status === 'sandbox_blocked')) {
-      throw new Error('blocked setup: sandbox_read_blocked');
-    }
+    if (extBlocked) throw new Error('blocked setup: sandbox_read_blocked');
     if (!ext.safety.safe) throw new Error('broken setup: unsafe_external_dir');
     if ((ext.ambiguousBoundRepoIds?.length ?? 0) > 1 ||
         (ext.remoteAmbiguous && inspection.config.external.status === 'valid')) {
@@ -299,7 +293,7 @@ function buildContext({
     if (inspection.config.external.status === 'valid' && inspection.config.external.value?.repoId !== ext.repoId) {
       throw new Error('broken setup: repo_id_mismatch');
     }
-    if ([ext.rulesFile, ext.rollbackCheckScript].some(file => file?.status === 'missing' || file?.status === 'unsafe')) {
+    if (extFiles.some(file => ['missing', 'unsafe', 'invalid_json', 'schema_invalid'].includes(file?.status))) {
       throw new Error('broken setup: invalid_external_files');
     }
     footprintLeaks = scanFootprintLeaks(repoRoot, { entrypoint, env });

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { DEFAULT_TEMPLATES_DIR, assertValidOutDir, readFileNoFollowVerified } from '../render-templates.mjs';
+import { pointerTarget } from './duplicate-entrypoints.mjs';
 
 export const id = 'doc-headers';
 export const description = 'Document headers';
@@ -48,13 +49,7 @@ function exemptions(ctx) {
 }
 
 function isPointer(path, text, entrypoint) {
-  const line = text.trim();
-  if (line.includes('\n')) return false;
-  const link = /^(?:See\s+)?\[[^\]]*\]\(([^)]+)\)\.?$/i.exec(line);
-  if (!link && !line.startsWith('@')) return false;
-  const target = link ? link[1] : line.slice(1);
-  return (!link && target === entrypoint) ||
-    (!target.startsWith('/') && posix.join(posix.dirname(path), target) === entrypoint);
+  return pointerTarget(text, path, new Set([entrypoint])) !== null;
 }
 
 function headerFields() {

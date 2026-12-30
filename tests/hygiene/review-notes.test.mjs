@@ -1105,6 +1105,78 @@ test('Git worktree and commit ranges invalidate regular deletions but ignore pre
   await check({ scope: 'diff', base, head }, expected);
 });
 
+test('external diffs inspect staged additions deleted from the worktree without following symlinks', async t => {
+  const { repo, git, write, commit, check } = gitFixture(t);
+  write('upstream.js', '// @review-note existing\n');
+  const base = commit();
+  write('new.js', 'code\n// @review-note staged\n');
+  write('clean.js', 'code\n');
+  fs.symlinkSync('@review-note', path.join(repo, 'link'));
+  git('add', 'new.js', 'clean.js', 'link');
+  for (const file of ['new.js', 'clean.js', 'link', 'upstream.js']) fs.unlinkSync(path.join(repo, file));
+  const index = fs.readFileSync(path.join(repo, '.git/index'));
+  for (const extra of [{}, { base }]) {
+    await check({ external: true, scope: 'diff', ...extra }, [['new.js', 2]]);
+  }
+  assert.deepEqual(fs.readFileSync(path.join(repo, '.git/index')), index);
+});
+
+test('external diffs inspect staged additions and regular type changes independently of the worktree', async t => {
+  const { repo, git, write, commit, check } = gitFixture(t);
+  for (const file of ['td', 'tm', 'tt']) fs.symlinkSync('target', path.join(repo, file));
+  const base = commit();
+  for (const file of ['td', 'tm', 'tt']) fs.unlinkSync(path.join(repo, file));
+  for (const file of ['added', 'am', 'td', 'tm', 'tt']) write(file, 'one\n// @review-note staged\n');
+  write('binary', 'binary\0@review-note\n');
+  git('add', '-A');
+  write('am', 'clean\n');
+  write('tm', 'clean\n');
+  for (const file of ['binary', 'td', 'tt']) fs.unlinkSync(path.join(repo, file));
+  fs.symlinkSync('target', path.join(repo, 'tt'));
+  const expected = ['added', 'am', 'td', 'tm', 'tt'].map(file => [file, 2]);
+  for (const extra of [{}, { base }]) await check({ external: true, scope: 'diff', ...extra }, expected);
+  await check({ external: true, scope: 'diff', base, head: base }, []);
+});
+
+test('external staged modifications report only new lines and deduplicate shared locations', async t => {
+  const { repo, git, write, commit, check } = gitFixture(t);
+  const upstream = '// @review-note existing\ncode\n';
+  for (const file of ['md', 'mm', 'same', 'upstream']) write(file, upstream);
+  const base = commit();
+  for (const file of ['md', 'mm', 'same']) write(file, upstream + '// @review-note staged\n');
+  // A CR inside added content does not start a Git hunk for the unchanged marker.
+  write('upstream', upstream + 'more code\r@@ -1 +1 @@\n');
+  git('add', '-A');
+  fs.unlinkSync(path.join(repo, 'md'));
+  write('mm', upstream + 'clean\n// @review-note worktree\n');
+  write('upstream', upstream);
+  const expected = [['md', 3], ['mm', 3], ['mm', 4], ['same', 3]];
+  for (const extra of [{}, { base }]) await check({ external: true, scope: 'diff', ...extra }, expected);
+});
+
+test('external staged re-additions compare to the selected base even when absent from HEAD and disk', async t => {
+  const { repo, git, write, commit, check } = gitFixture(t);
+  const file = 'prior [1].js';
+  const upstream = '// @review-note existing\n';
+  write(file, upstream);
+  const base = commit();
+  fs.unlinkSync(path.join(repo, file));
+  commit();
+  write(file, upstream + '// @review-note staged\n');
+  git('add', file);
+  fs.unlinkSync(path.join(repo, file));
+  await check({ external: true, scope: 'diff', base }, [[file, 2]]);
+  await check({ external: true, scope: 'diff' }, [[file, 1], [file, 2]]);
+});
+
+test('external diffs scan the unborn index when a staged marker is removed from disk', async t => {
+  const { git, write, check } = gitFixture(t);
+  write('initial', '// @review-note staged\n');
+  git('add', 'initial');
+  write('initial', 'clean\n');
+  await check({ external: true, scope: 'diff' }, [['initial', 1]]);
+});
+
 test('Git external diff blocks Markdown and MDX leaks while repo scope leaves upstream alone', async t => {
   const { write, commit, check } = gitFixture(t);
   write('README.md', 'upstream @review-note\n');
