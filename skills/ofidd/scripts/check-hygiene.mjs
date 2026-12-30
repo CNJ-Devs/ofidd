@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { inspectSetup, parseGitignoreRules, scanFootprintLeaks } from './inspect-setup.mjs';
-import { withCapturedOutput } from './output-capture.mjs';
+import { createGitReader, fileModes, hunkLines, parseHunk, records } from './utils/git.mjs';
+import {
+  hasOfiddGitignoreRules, inspectSetup, matchesFootprintTemplate, parseGitignoreRules, scanFootprintLeaks,
+} from './inspect-setup.mjs';
+import { withCapturedOutput } from './utils/output-capture.mjs';
 import {
   CASE_FOLD, DEFAULT_TEMPLATES_DIR, VALID_HOSTS, assertSafeRelativeTarget, assertValidOutDir,
-  buildManifest, computeNormalizedSha256, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
+  buildManifest, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
 } from './render-templates.mjs';
 import * as docHeaders from './hygiene-checks/doc-headers.mjs';
 import * as docLinks from './hygiene-checks/doc-links.mjs';
@@ -40,15 +42,7 @@ function selectChecks(modules, checks) {
 }
 
 function gitReader(repoRoot, callerEnv) {
-  // Keep discovery and scope on the same worktree, even when invoked from a Git hook.
-  const env = { ...(callerEnv ?? process.env), LC_ALL: 'C', LANG: 'C' };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
-  }
-  const gitOptions = ['--no-optional-locks', '-C', repoRoot];
-  const git = (...args) => execFileSync('git', [...gitOptions, ...args], {
-    env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024,
-  });
+  const git = createGitReader(repoRoot, { env: callerEnv, literalPathspecs: false });
   if (git('rev-parse', '--is-inside-work-tree', '--show-prefix').trimEnd() !== 'true') {
     throw new Error('--repo must be the Git worktree root');
   }
@@ -59,19 +53,6 @@ function resolveCommit(git, ref) {
   if (ref === undefined) return null;
   if (typeof ref !== 'string' || !ref || ref.startsWith('-')) throw new Error(`Invalid Git ref: ${ref}`);
   return git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
-}
-
-function records(output) {
-  return output.split('\0').slice(0, -1);
-}
-
-function fileModes(entries) {
-  const modes = new Map();
-  for (const entry of records(entries)) {
-    const file = entry.slice(entry.indexOf('\t') + 1);
-    modes.set(file, entry.slice(0, 6));
-  }
-  return modes;
 }
 
 function snapshotFiles(git, repoRoot, headCommit) {
@@ -183,11 +164,9 @@ function modifiedLines(git, diff, range) {
       added = [];
       lines.set(paths[index++], added);
     } else if (line.startsWith('@@ ')) {
-      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (!match || !added) throw new Error('Invalid Git diff hunk');
-      const start = Number(match[1]);
-      const count = Number(match[2] ?? 1);
-      for (let n = 0; n < count; n += 1) added.push(start + n);
+      const hunk = parseHunk(line);
+      if (!hunk || !added) throw new Error('Invalid Git diff hunk');
+      for (const number of hunkLines(hunk)) added.push(number);
     }
   }
   if (index !== paths.length) throw new Error('Git diff records and patches disagree');
@@ -400,7 +379,6 @@ function invokeCheck(run, ctx) {
   return withCapturedOutput(async () => validateResult(await run(ctx)));
 }
 
-const OFIDD_GITIGNORE_RE = /(?:^|\/)(?:\.ofidd|ofidd\.json|ofidd\.local\.json|ofidd\.external\.json)(?:$|\/)/i;
 const ROOT_FOOTPRINT_NAMES = ['.ofidd', 'ofidd.json', 'ofidd.local.json', 'ofidd.external.json'];
 
 function footprintTemplates() {
@@ -408,12 +386,11 @@ function footprintTemplates() {
 }
 
 function matchFootprintContent(path, content, entrypoint, templates) {
-  if (path === '.gitignore' && parseGitignoreRules(content).some(r => !r.negated && OFIDD_GITIGNORE_RE.test(r.raw))) {
+  if (path === '.gitignore' && hasOfiddGitignoreRules(parseGitignoreRules(content))) {
     return path;
   }
   if (path === entrypoint && /\bofidd\b/i.test(content)) return path;
-  if (templates.has(path) && (computeNormalizedSha256(content) === templates.get(path) ||
-      /\bOFIDD\b|Commit-Locked Source Anchor/i.test(content))) return path;
+  if (templates.has(path) && matchesFootprintTemplate(content, templates.get(path))) return path;
   return null;
 }
 

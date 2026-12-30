@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { createBaselineReader } from '../utils/git.mjs';
 
 export const id = 'doc-links';
 export const description = 'Local Markdown and MDX link targets and anchors';
@@ -712,31 +712,12 @@ function resolveLink(source, { raw, html }) {
 // The runner exposes only the selected snapshot. Read historical blobs from
 // the same comparison base as its worktree diff or three-dot commit range.
 function baselineReader(ctx) {
-  const env = { ...process.env, LC_ALL: 'C', LANG: 'C' };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
-  }
-  const git = (...args) => execFileSync('git', ['--no-optional-locks', '--literal-pathspecs', '-C', ctx.repoRoot, ...args], {
-    env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024,
-  });
-  function comparisonBase() {
-    if (ctx.headCommit) return git('merge-base', ctx.baseCommit, ctx.headCommit).trim();
-    if (ctx.baseCommit) return ctx.baseCommit;
-    try {
-      return git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').trim();
-    } catch (err) {
-      if (err.status === 1) return null;
-      throw err;
-    }
-  }
-
-  let base;
+  const baseline = createBaselineReader(ctx, { verifyHead: 'HEAD^{commit}' });
   const documents = new Map();
   return file => {
     if (!ctx.repoRoot) return null;
     if (!documents.has(file)) {
-      if (base === undefined) base = comparisonBase();
-      const doc = extract(file, base === null ? '' : git('cat-file', 'blob', base + ':' + file));
+      const doc = extract(file, baseline.revision() === null ? '' : baseline.read(file));
       documents.set(file, doc);
     }
     return documents.get(file);

@@ -5,12 +5,11 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 node --check skills/ofidd/scripts/render-templates.mjs
 node --check skills/ofidd/scripts/inspect-setup.mjs
-node --check skills/ofidd/scripts/output-capture.mjs
 node --check skills/ofidd/scripts/run-rollback-check.mjs
 node --check skills/ofidd/scripts/rollback-check-worker.mjs
 node --check skills/ofidd/scripts/check-hygiene.mjs
 node --check skills/ofidd/scripts/evaluate-change-tiering.mjs
-for check in skills/ofidd/scripts/hygiene-checks/*.mjs tests/hygiene/*.test.mjs tests/change-tiering/*.mjs; do
+for check in skills/ofidd/scripts/utils/*.mjs skills/ofidd/scripts/hygiene-checks/*.mjs tests/hygiene/*.test.mjs tests/change-tiering/*.mjs; do
   node --check "$check"
 done
 node --check skills/ofidd/assets/templates/rollback-check.mjs

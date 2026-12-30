@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { createBaselineReader, createGitReader, readStagedDiff, records } from '../utils/git.mjs';
 import { DEFAULT_TEMPLATES_DIR, assertValidOutDir, readFileNoFollowVerified } from '../render-templates.mjs';
 import { pointerTarget } from './duplicate-entrypoints.mjs';
 
@@ -250,26 +250,16 @@ function normalizeText(text) {
   return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 }
 
-function gitReader(ctx) {
-  const env = { ...process.env, LC_ALL: 'C', LANG: 'C' };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
-  }
-  return (...args) => execFileSync('git', ['--no-optional-locks', '--literal-pathspecs', '-C', ctx.repoRoot, ...args],
-    { env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
-}
-
 function baselineReader(ctx, git) {
-  let base;
+  const baseline = createBaselineReader(ctx, { git });
   let rules;
   const roots = new Set();
   return function previousHeader(path, fields) {
     if (!ctx.repoRoot) return null;
-    // Use the same three-dot comparison as the runner for commit ranges.
-    base ??= ctx.headCommit ? git('merge-base', ctx.baseCommit, ctx.headCommit).trim() : ctx.baseCommit ?? 'HEAD';
+    const base = baseline.revision();
     let previous;
     try {
-      previous = git('cat-file', 'blob', base + ':' + path);
+      previous = baseline.read(path);
     } catch (error) {
       if (!git('ls-tree', '-z', base, '--', path)) return null;
       throw error;
@@ -279,10 +269,10 @@ function baselineReader(ctx, git) {
       // Unchanged manifests still exempt their subtrees in the current snapshot.
       const manifests = ctx.changes.map(change => change.path).filter(path => SKILL.test(path));
       let config = null;
-      for (const entry of git('ls-tree', '-z', base, '--', CONFIG, ...manifests).split('\0')) {
+      for (const entry of records(git('ls-tree', '-z', base, '--', CONFIG, ...manifests))) {
         if (!/^100[0-7]{3} blob /.test(entry)) continue;
         const file = entry.slice(entry.indexOf('\t') + 1);
-        if (file === CONFIG) config = git('cat-file', 'blob', base + ':' + CONFIG);
+        if (file === CONFIG) config = baseline.read(CONFIG);
         else if (SKILL.test(file)) roots.add(posix.dirname(file));
       }
       rules = configuredRules(config);
@@ -296,11 +286,7 @@ function stagedDocuments(ctx, git) {
   const staged = new Map();
   if (!ctx.repoRoot || ctx.snapshotMode !== 'worktree') return staged;
   // A restored worktree can hide an index-only edit from the runner's combined diff.
-  const entries = git('diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff',
-    '--no-textconv', '--no-relative', '--diff-filter=AMT', '-z', ...(ctx.baseCommit ? [ctx.baseCommit] : []), '--').split('\0');
-  for (let i = 0; i + 1 < entries.length; i += 2) {
-    const [, mode, , oid, status] = entries[i].split(' ');
-    const path = entries[i + 1];
+  for (const { path, mode, oid, status } of readStagedDiff(git, ctx.baseCommit)) {
     if (/^100[0-7]{3}$/.test(mode) && /\.(?:md|markdown)$/i.test(path)) {
       staged.set(path, { raw: git('cat-file', 'blob', oid), modified: status === 'M' });
     }
@@ -360,7 +346,7 @@ export async function run(ctx) {
   const external = ctx.activeMode === 'external';
   if (external && ctx.scope === 'repo') return { status: 'pass', findings: [] };
   const exempt = external ? null : exemptions(ctx);
-  const git = gitReader(ctx);
+  const git = createGitReader(ctx.repoRoot);
   const previousHeader = baselineReader(ctx, git);
   const staged = external ? stagedDocuments(ctx, git) : new Map();
   const files = ctx.scope === 'repo' ? ctx.allTrackedFiles.map(path => ({ path })) : ctx.changes;

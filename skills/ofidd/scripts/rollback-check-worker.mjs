@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
-import { withCapturedOutput } from './output-capture.mjs';
+import { withCapturedOutput } from './utils/output-capture.mjs';
 import { assertValidOutDir, inspectExistingTarget, isMainScript } from './render-templates.mjs';
 
 export function validateCheckResult(result) {
