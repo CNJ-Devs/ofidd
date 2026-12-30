@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { formatTable, HYGIENE_CHECKS, runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
+import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { buildManifest, CASE_FOLD, renderTemplates } from '../../skills/ofidd/scripts/render-templates.mjs';
 
 const exec = promisify(execFile);
@@ -401,6 +402,53 @@ test('external ranges inspect committed ignore rules, rendered templates and the
   await assert.rejects(cli('--external', '--external-dir', externalDir, '--entrypoint', entrypoint,
     '--base', base, '--head', unsupported), err =>
     err.code === 2 && err.stdout === '' && /Unsupported POSIX/.test(JSON.parse(err.stderr).error));
+});
+
+test('committed promotion requires explicit in-repo routing and preserves dormant binding checks', async t => {
+  const { repo, env, write, commit, run, cli, node } = fixture(t);
+  write('src.txt');
+  const base = commit('upstream');
+  const repoId = 'local:' + repo;
+  const { externalDir, configPath } = resolveExternalPaths({ repoId, env });
+  fs.mkdirSync(externalDir, { recursive: true });
+  fs.writeFileSync(configPath, JSON.stringify({
+    version: 1, ref: 'v0.1.0', repoId, changeTieringPolicyFile: 'policy.json',
+  }));
+  const policy = path.join(externalDir, 'policy.json');
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v0.1.0', host: 'github', templates: buildManifest('github').templates,
+  }));
+  for (const [file, body] of Object.entries(renderTemplates('github'))) write(file, body);
+  const head = commit('promote');
+  assert.equal(inspectSetup(repo, { env }).externalBindingDormant, true);
+  const check = () => run({ base, head, checks: 'doc-links' });
+  await assert.rejects(check(), /broken setup: invalid_external_files/);
+  fs.symlinkSync('config.json', policy);
+  await assert.rejects(check(), /broken setup: invalid_external_files/);
+  fs.unlinkSync(policy);
+  for (const invalid of ['{', '{}']) {
+    fs.writeFileSync(policy, invalid);
+    await assert.rejects(check(), /broken setup: invalid_external_files/);
+  }
+  fs.writeFileSync(policy, JSON.stringify({ version: 1, dimensions: [] }));
+  const implicit = await check();
+  assert.equal(implicit.activeMode, 'external');
+  assert.equal(implicit.results[0].id, 'external-footprint');
+  assert.equal(implicit.exitCode, 1);
+
+  const args = ['--in-repo', '--base', base, '--head', head];
+  const hygiene = JSON.parse((await cli('--offline', ...args)).stdout);
+  assert.equal(hygiene.activeMode, 'in-repo');
+  assert.equal(hygiene.exitCode, 0);
+  const invoke = async (file, ...prefix) =>
+    JSON.parse((await node(fileURLToPath(new URL(file, script)), ...prefix, ...args)).stdout);
+  const rollback = await invoke('run-rollback-check.mjs');
+  const tiering = await invoke('evaluate-change-tiering.mjs', 'prepare');
+  assert.equal(tiering.governanceSource, 'trusted_base');
+  assert.equal(rollback.configured, false);
+  assert.deepEqual(tiering.rollback, rollback);
 });
 
 test('external mode still flags committed entrypoint pointer and .ofidd/.gitignore on checked-out HEAD', async t => {

@@ -440,6 +440,21 @@ try {
     }
   }
 
+  {
+    const { dir, cfg } = seedIntact("monorepo/project");
+    const root = path.dirname(dir);
+    const name = ".ofidd/change-tiering-policy.json";
+    execFileSync("git", ["init", "-q", root]);
+    writeText(dir, name, JSON.stringify(policy));
+    execFileSync("git", ["-C", dir, "add", name]);
+    const inspect = () => inspectSetup(dir, { inRepo: true, targetRef: cfg.ref });
+    const report = inspect();
+    assert.equal(report.intact, true, JSON.stringify(report.reasons));
+    assert.equal(report.effective.changeTieringPolicyFile, name);
+    writeText(root, ".gitignore", "project/" + name + "\n");
+    assert.equal(inspect().changeTieringPolicyFile.targetState, "ignored");
+  }
+
   // 1. Empty repo -> uninitialized (root .gitignore absent is valid)
   const r01 = inspectSetup(makeCase("s01-empty"), { targetRef: "v0.1.0" });
   assert.equal(r01.state, "uninitialized");

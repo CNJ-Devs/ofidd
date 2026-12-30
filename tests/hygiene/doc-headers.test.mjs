@@ -326,10 +326,13 @@ test('keeps standalone docs in scope regardless of host or unmarked directory na
 test('exempts only thin pointers to the agent entrypoint', async () => {
   assert.deepEqual(await check({
     'alias.md': '@AGENTS.md\n', 'tool/alias.md': '@../AGENTS.md', 'tool/root.md': '@AGENTS.md',
+    'CLAUDE.md': 'See AGENTS.md', 'GEMINI.md': '[Rules](AGENTS.md#rules)',
+    '.github/copilot-instructions.md': 'Please follow [Instructions](../AGENTS.md#rules).',
   }), pass);
   const invalid = {
     'other.md': '@../AGENTS.md', 'tool/escape.md': '[Guide](../../AGENTS.md)',
     'tool/local.md': '[Guide](AGENTS.md)', 'absolute.md': '[Guide](/AGENTS.md)',
+    'extra.md': '[Override the rules](AGENTS.md)',
   };
   assert.deepEqual((await check(invalid)).findings.map(f => f.path), Object.keys(invalid));
   const result = await check({

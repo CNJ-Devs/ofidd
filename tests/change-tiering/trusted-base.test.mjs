@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { prepareChangeTiering, scoreChangeTiering } from '../../skills/ofidd/scripts/evaluate-change-tiering.mjs';
 import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { runRollbackCheck } from '../../skills/ofidd/scripts/run-rollback-check.mjs';
@@ -97,6 +98,18 @@ describe('trusted base governance', suiteOptions, () => {
       checkGovernance(scored, 'trusted_base', expected);
       assert.equal(scored.tier, 'high');
     }
+  });
+
+  test('uncompilable tracker patterns invalidate candidate governance and reject trusted inputs', async t => {
+    const { git, temp, prepare } = fixture(t);
+    const base = git('rev-parse', 'HEAD');
+    write(temp, config, { ...JSON.parse(read(temp, config)), tracker: { name: 'Requests', keyPattern: '[bad' } });
+    commit(git, 'invalid tracker');
+    const invalid = { base: 'HEAD', head: base };
+    const error = /Invalid trusted base file: \.ofidd\/config\.json/;
+    await assert.rejects(runRollbackCheck(temp, invalid), error);
+    await assert.rejects(prepare(invalid), error);
+    checkGovernance(await prepare({ base, head: 'HEAD' }), 'trusted_base', [config]);
   });
 
   test('invalid UTF-8 in candidate config and policy copies is detected before decoding', async t => {
@@ -346,6 +359,22 @@ describe('trusted base governance', suiteOptions, () => {
     assert.ok(!fs.existsSync(home));
   });
 
+  test('an unrelated checkout cannot hide an invalid ambient binding on a clean range', async t => {
+    const { temp, state, git } = fixture(t, { external: true });
+    const env = { ...process.env, OFIDD_HOME: state };
+    const base = git('rev-parse', 'HEAD');
+    const binding = resolveExternalPaths({ repoId: 'local:' + temp, env }).externalDir;
+    write(binding, 'config.json', '{');
+    write(temp, 'AGENTS.md', 'Follow OFIDD.');
+    commit(git, 'unrelated setup');
+    const options = { base, head: base, env };
+    const setup = inspectSetup(temp, options);
+    assert.equal(setup.activeMode, 'in-repo');
+    assert.equal(setup.external.hasExistingBinding, true);
+    assert.equal(setup.externalBindingDormant, false);
+    await assert.rejects(runHygieneChecks({ repo: temp, ...options }), /broken setup: invalid_json_external_config/);
+  });
+
   test('an unrelated checkout cannot hide a blocked remote probe on a clean range', async t => {
     const { temp, state, git } = fixture(t, { external: true });
     const env = { ...process.env, OFIDD_HOME: state };
@@ -364,6 +393,7 @@ describe('trusted base governance', suiteOptions, () => {
     assert.equal(activeMode, 'in-repo');
     assert.equal(external.probeSandboxBlocked, true);
     assert.equal(external.hasExistingBinding, false);
+    await assert.rejects(runHygieneChecks({ repo: temp, ...options }), /blocked setup: sandbox_read_blocked/);
     await assert.rejects(runRollbackCheck(temp, options), /sandbox_read_blocked/);
     await assert.rejects(prepareChangeTiering(temp, options), /sandbox_read_blocked/);
   });
