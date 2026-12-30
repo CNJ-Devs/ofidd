@@ -3622,6 +3622,8 @@ export function inspectSetup(
     remoteAmbiguous: gitInfo.remoteAmbiguous,
     ambiguousBoundRepoIds: gitInfo.ambiguousBoundRepoIds ?? [],
     candidateRepoIds: gitInfo.candidateRepoIds,
+    probeSandboxBlocked: Boolean(gitInfo.probeSandboxBlocked),
+    hasExistingBinding: hasExistingExternalBinding,
     bindingPresent: matchingExternalBinding,
     prepDraftsState,
     hasPrepDrafts: hasExternalPrepDrafts,

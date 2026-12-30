@@ -42,7 +42,7 @@ describe('policy masking', suiteOptions, () => {
     const change = file => write(state, 'config.json', { ...config, changeTieringPolicyFile: file });
     for (const file of ['Base.json', 'Head.json', 'Index.json']) {
       change(file);
-      write(temp, file, '{"tier":"high"}');
+      write(temp, file, file === 'Base.json' ? policy : '{"tier":"high"}');
       git('add', '.ofidd/config.json', file);
       if (file !== 'Index.json') git('commit', '-qm', file);
     }
@@ -71,8 +71,8 @@ describe('policy masking', suiteOptions, () => {
     write(state, 'config.json', original);
     git('add', '.ofidd/config.json');
     git('commit', '-qm', 'repair');
-    for (const base of refs) {
-      const { runDir, units } = await prepare({ base, head: 'HEAD' });
+    for (const head of refs) {
+      const { runDir, units } = await prepare({ base: refs[0] + '^', head });
       assert.equal(read(runDir, 'repo/stable'), 'unchanged\n');
       await score(runDir, answers(units.map(u => u.id)));
     }
