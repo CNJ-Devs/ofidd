@@ -27,7 +27,7 @@ description: >-
 
 ### 2. Prepare, Validate & Guard Final `HEAD`
 - Run any required in-scope preparation (e.g., formatting, code generation, lint fixes) without overwriting unrelated edits, then re-inspect the resulting diff.
-- Run `ofidd`'s `scripts/run-rollback-check.mjs` for the full PR/MR diff (`--base <merge-base> --head HEAD`, `--entrypoint <path>` when not using `AGENTS.md`, and mode flags matching the active mode) and apply the semantic review and recovery verification in `references/evidence-trail.md`.
+- Run `ofidd`'s `scripts/run-rollback-check.mjs` for the full PR/MR diff (`--base <target-base-ref> --head HEAD` with the verified target branch tip or its commit SHA, `--entrypoint <path>` when not using `AGENTS.md`, and mode flags matching the active mode) and apply the semantic review and recovery verification in `references/evidence-trail.md`.
 - **Ready vs. Draft** — Publish as Ready for Review only after final-`HEAD` verification gates, applicable independent white-box review and `guard` pass. Any PR/MR opened before verification completes must be a Draft.
 - Follow `ofidd`’s `playbooks/write.md` step 6 for verification, review, post-repair checks and promotion or retirement of per-change gates. Reuse fresh results only on an unchanged snapshot.
 - Keep disposable verification outputs, review scratch, and unpromoted per-change gate artifacts out of Git tracking per `ofidd`'s `references/evidence-trail.md` §5 and `harness/project-config.md` (never staging them alongside promoted tracked tests or task changes).

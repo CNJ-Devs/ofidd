@@ -3,7 +3,7 @@ import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { parseArgs } from 'node:util';
 import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from './inspect-setup.mjs';
 import {
   CASE_FOLD, assertValidOutDir, assertSafeRelativeTarget, inspectExistingTarget, isMainScript, isPlainObject,
@@ -160,8 +160,7 @@ function governancePaths(ctx, scope, inputs) {
     includeGraph(script, rollbackGraph(script, read(script), policy, policySchema, read));
   }
   if (!before.valid || !after.valid || before.config.changeTieringPolicyFile !== after.config.changeTieringPolicyFile ||
-      before.config.rollbackCheckScript !== after.config.rollbackCheckScript ||
-      !isDeepStrictEqual(before.config.autonomy, after.config.autonomy)) {
+      before.config.rollbackCheckScript !== after.config.rollbackCheckScript) {
     paths.add(configPath);
   }
   return { paths: [...paths], configAt, live };

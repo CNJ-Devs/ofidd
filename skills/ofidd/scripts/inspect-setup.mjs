@@ -274,16 +274,7 @@ export function resolveTracker(tracker) {
   };
 }
 
-function resolveAutonomy(configured, override) {
-  const merged = override === null ? {} : { ...configured, ...override };
-  return {
-    issue: merged.issue ?? 'none',
-    pr: merged.pr ?? 'none',
-    merge: merged.merge ?? 'none',
-  };
-}
-
-function resolveEffectiveConfig(mainConfig, localConfig, autonomyConfig) {
+function resolveEffectiveConfig(mainConfig, localConfig) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
     if (localConfig.skills === null) {
@@ -304,7 +295,6 @@ function resolveEffectiveConfig(mainConfig, localConfig, autonomyConfig) {
     ref: mainConfig.ref,
     host: mainConfig.host,
     tracker: resolveTracker(mainConfig.tracker),
-    autonomy: autonomyConfig ? resolveAutonomy(autonomyConfig.autonomy, localConfig?.autonomy) : resolveAutonomy(),
     skills,
   };
 }
@@ -661,9 +651,9 @@ export function buildSanitizedGitEnv(baseEnv = process.env) {
   return env;
 }
 
-function execGitRaw(cwd, args, env = process.env, binary = false) {
+function execGitRaw(cwd, args, env = process.env) {
   const res = spawnSync('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...args], {
-    encoding: binary ? 'buffer' : 'utf8',
+    encoding: 'utf8',
     maxBuffer: GIT_MAX_BUFFER,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...buildSanitizedGitEnv(env), GIT_NO_LAZY_FETCH: '1' },
@@ -693,7 +683,7 @@ function execGitRaw(cwd, args, env = process.env, binary = false) {
     status: res.status,
     signal: null,
     stdout: res.stdout ?? '',
-    stderr: res.stderr?.toString() ?? '',
+    stderr: res.stderr ?? '',
     errorCode: null,
   };
 }
@@ -2737,52 +2727,6 @@ function readFileOnHead(gitInfo, relPath, env = process.env) {
   return execGit(gitInfo.gitTop, ['cat-file', 'blob', `HEAD:${relPath}`], env);
 }
 
-function readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollbackInfo) {
-  if (typeof baseRef !== 'string' || !baseRef || baseRef.includes('\0')) return null;
-  const read = (...args) => {
-    const result = execGitRaw(realRoot, [
-      '--no-replace-objects', '--literal-pathspecs', '-c', 'core.warnAmbiguousRefs=true', ...args,
-    ], env, args[0] === 'cat-file');
-    if (!result.ok || (args[0] === 'rev-parse' && /ambiguous/i.test(result.stderr))) return null;
-    return result.stdout;
-  };
-  const commit = stripTrailingNewline(read('rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`));
-  if (!/^[0-9a-f]{40}$/.test(commit)) return null;
-  const entry = file => read('ls-tree', '-z', commit, '--', file);
-  const blob = file => {
-    const match = /^(?:100644|100755) blob ([0-9a-f]{40})\t([^\0]+)\0$/.exec(entry(file));
-    return match?.[2] === file ? read('cat-file', 'blob', match[1]) : null;
-  };
-  try {
-    const raw = blob('.ofidd/config.json');
-    if (!raw) return null;
-    const config = JSON.parse(raw);
-    if (!validateProjectConfig(config, mainSchema).valid) return null;
-    for (const [key, fallback, candidate] of [
-      ['changeTieringPolicyFile', DEFAULT_POLICY, policyInfo],
-      ['rollbackCheckScript', DEFAULT_ROLLBACK_CHECK, rollbackInfo],
-    ]) {
-      const file = config[key] ?? fallback;
-      if (file !== (candidate.path ?? fallback)) return null;
-      if (candidate.status === 'none') {
-        if (config[key] !== undefined || entry(file) !== '' || inspectExistingTarget(realRoot, file).state !== 'missing') return null;
-        // A symlink or non-directory ancestor can hide a missing default from ls-tree.
-        const parent = entry(path.posix.dirname(file));
-        if (parent !== '' && !parent?.startsWith('040000 tree ')) return null;
-        continue;
-      }
-      const expected = blob(file);
-      const target = inspectExistingTarget(realRoot, file);
-      if (!expected || target.state !== 'file') return null;
-      const flag = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
-      if (!expected.equals(fs.readFileSync(target.absTarget, { flag }))) return null;
-    }
-    return config;
-  } catch {
-    return null;
-  }
-}
-
 function inspectRegularFilesInDir(dirPath) {
   let st;
   try {
@@ -3138,7 +3082,6 @@ function resolveEffectiveExternalConfig(
     repoId: extConfig.repoId,
     host: extConfig.host ?? gitInfo.inferredHost ?? null,
     tracker: resolveTracker(extConfig.tracker),
-    autonomy: resolveAutonomy(extConfig.autonomy),
     prepDir: extPaths.prepDir,
     alignmentDir: extPaths.alignmentDir,
     runtimeDir: extPaths.runtimeDir,
@@ -3235,7 +3178,6 @@ export function inspectSetup(
   repoDir,
   {
     targetRef,
-    baseRef,
     templatesDir = DEFAULT_TEMPLATES_DIR,
     recordedTemplatesDir,
     entrypoint = 'AGENTS.md',
@@ -3763,8 +3705,6 @@ export function inspectSetup(
   }
 
   // Built-in in-repo mode (default, and always wins when built-in setup exists or --in-repo is specified)
-  const autonomySource = baseRef === undefined ? 'worktree' : 'trusted_base';
-  const unavailableConfig = baseRef === undefined ? null : { autonomy: resolveAutonomy() };
   const externalBindingDormant = Boolean(hasBuiltInSetup && matchingExternalBinding);
   const dormantExternalDrafts = externalBindingDormant ? hasExternalPrepDrafts : false;
 
@@ -3862,9 +3802,7 @@ export function inspectSetup(
         reasons: reasonList,
         recordedRef: null,
         targetRef: targetRef ?? null,
-        autonomySource,
-        autonomyBaseVerified: false,
-        effective: unavailableConfig,
+        effective: null,
         config: { main: mainInfo, local: localInfo, external: extConfigInfo },
         external: publicExternalMeta,
         entrypoint: entrypointInfo,
@@ -3897,9 +3835,7 @@ export function inspectSetup(
       reasons: [],
       recordedRef: null,
       targetRef: targetRef ?? null,
-      autonomySource,
-      autonomyBaseVerified: false,
-      effective: unavailableConfig,
+      effective: null,
       config: { main: mainInfo, local: localInfo, external: extConfigInfo },
       external: publicExternalMeta,
       entrypoint: entrypointInfo,
@@ -4087,12 +4023,7 @@ export function inspectSetup(
   });
   const reasonList = [...reasons];
   const intact = reasonList.length === 0;
-  const autonomyConfig = !intact ? null : baseRef === undefined
-    ? mainInfo.value
-    : readAutonomyBase(realRoot, baseRef, mainSchema, env, policyInfo, rollbackCheckScriptInfo);
-  const effective = mainInfo.valid
-    ? resolveEffectiveConfig(mainInfo.value, localInfo.value, autonomyConfig)
-    : unavailableConfig;
+  const effective = mainInfo.valid ? resolveEffectiveConfig(mainInfo.value, localInfo.value) : null;
   if (mainInfo.valid) {
     effective.rulesFile = rulesFileInfo.status === 'ok' ? rulesFileInfo.path : null;
     effective.globalRulesFile = globalRulesFileInfo.status === 'ok' ? globalRulesFileInfo.path : null;
@@ -4128,8 +4059,6 @@ export function inspectSetup(
     reasons: reasonList,
     recordedRef: mainInfo.valid ? mainInfo.value.ref : null,
     targetRef: targetRef ?? null,
-    autonomySource,
-    autonomyBaseVerified: baseRef !== undefined && autonomyConfig !== null,
     effective,
     config: { main: mainInfo, local: localInfo, external: extConfigInfo },
     external: publicExternalMeta,
@@ -4149,8 +4078,7 @@ export function inspectSetup(
   };
 }
 
-const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--base <ref>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]
-  --base <ref>  Read in-repo autonomy from the supplied target tip. Without it, report worktree settings only.`;
+const USAGE = `Usage: inspect-setup.mjs [--repo <dir>] [--target-ref <ref>] [--templates-dir <dir>] [--recorded-templates-dir <dir>] [--entrypoint <relPath>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]`;
 
 function main() {
   let values;
@@ -4160,7 +4088,6 @@ function main() {
       allowPositionals: false,
       options: {
         repo: { type: 'string', default: '.' },
-        base: { type: 'string' },
         'target-ref': { type: 'string' },
         'templates-dir': { type: 'string' },
         'recorded-templates-dir': { type: 'string' },
@@ -4185,7 +4112,6 @@ function main() {
 
   try {
     const result = inspectSetup(values.repo, {
-      baseRef: values.base,
       targetRef: values['target-ref'],
       templatesDir: values['templates-dir'] ?? DEFAULT_TEMPLATES_DIR,
       recordedTemplatesDir: values['recorded-templates-dir'],

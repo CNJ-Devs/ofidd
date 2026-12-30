@@ -100,16 +100,6 @@
         "enum": ["enabled", "declined"]
       }
     },
-    "autonomy": {
-      "type": "object",
-      "description": "Maximum impact tier authorized for each mutation stage without interactive confirmation.",
-      "additionalProperties": false,
-      "properties": {
-        "issue": { "type": "string", "enum": ["none", "low", "medium"], "default": "none" },
-        "pr": { "type": "string", "enum": ["none", "low", "medium"], "default": "none" },
-        "merge": { "type": "string", "enum": ["none", "low", "medium"], "default": "none" }
-      }
-    },
     "rulesFile": {
       "type": "string",
       "description": "Tracked entrypoint for repository-specific OFIDD governance rules (when omitted, .ofidd/rules.md is auto-discovered if present).",
