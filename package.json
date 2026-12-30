@@ -12,7 +12,15 @@
   "devDependencies": {
     "acorn": "^8.19.2",
     "ajv": "^8.21.0",
+    "decode-named-character-reference": "^1.1.0",
     "esbuild": "^0.25.12",
-    "ignore": "^7.0.18"
+    "github-slugger": "^2.0.0",
+    "ignore": "^7.0.18",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-frontmatter": "^2.0.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-frontmatter": "^2.0.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "yaml": "^2.9.1"
   }
 }

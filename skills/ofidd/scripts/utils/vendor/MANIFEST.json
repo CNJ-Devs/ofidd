@@ -7,10 +7,10 @@
     "version": "8.19.2"
   },
   "ajv.mjs": {
-    "bytes": 141059,
+    "bytes": 140095,
     "license": "MIT",
     "package": "ajv",
-    "sha256": "7f8dff02f835dd8cc37c5b0c298d3511c48d08510a5c6ba9ad7de9557fbbe9c3",
+    "sha256": "5ad3ea7c7fd4ece827dfc5e3b858a6a13346a6cd4fec55ec2b8a354d12fe19f8",
     "version": "8.21.0"
   },
   "ignore.mjs": {
@@ -19,5 +19,19 @@
     "package": "ignore",
     "sha256": "512044b819d7f2f11b5d07c5825c6043058c2cd2405826420543b19458da0dba",
     "version": "7.0.18"
+  },
+  "markdown.mjs": {
+    "bytes": 143841,
+    "license": "MIT",
+    "package": "mdast-util-from-markdown",
+    "sha256": "acff5879822d99f91b7eca510e7cab3ca6de5cc2a002c17817d91464779a3fb9",
+    "version": "2.1.0"
+  },
+  "yaml.mjs": {
+    "bytes": 104691,
+    "license": "ISC",
+    "package": "yaml",
+    "sha256": "f916d1785a87199125c47e4d0bf8337dce5036051197d1c1b1431290d825fc51",
+    "version": "2.9.1"
   }
 }

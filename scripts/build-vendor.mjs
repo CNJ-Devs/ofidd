@@ -8,10 +8,22 @@ const { values } = parseArgs({ options: { check: { type: 'boolean' }, verify: { 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vendor = path.join(root, 'skills/ofidd/scripts/utils/vendor');
 const packages = {
-  acorn: { notice: 'LICENSE' },
-  ajv: { notice: 'LICENSE', entry: 'dist/2020.js', bundled: ['fast-deep-equal', 'fast-uri', 'json-schema-traverse'] },
-  ignore: { notice: 'LICENSE-MIT' },
+  acorn: 'acorn',
+  ajv: 'ajv',
+  ignore: 'ignore',
+  markdown: 'mdast-util-from-markdown',
+  yaml: 'yaml',
 };
+const entries = { ajv: 'dist/2020.js', yaml: 'browser/index.js' };
+const markdown = `
+  export { fromMarkdown } from 'mdast-util-from-markdown';
+  export { frontmatter } from 'micromark-extension-frontmatter';
+  export { frontmatterFromMarkdown } from 'mdast-util-frontmatter';
+  export { gfm } from 'micromark-extension-gfm';
+  export { gfmFromMarkdown } from 'mdast-util-gfm';
+  export { default as GithubSlugger } from 'github-slugger';
+  export { decodeNamedCharacterReference } from 'decode-named-character-reference';
+`;
 const digest = data => createHash('sha256').update(data).digest('hex');
 
 function header(name, { version, license }) {
@@ -41,11 +53,35 @@ function verify() {
     const file = name + '.mjs';
     const data = read(file);
     const entry = manifest[file];
-    if (entry?.package !== name || entry.bytes !== data.length || entry.sha256 !== digest(data) ||
-        !data.toString('utf8').startsWith(header(name, entry))) {
+    if (entry?.package !== packages[name] || entry.bytes !== data.length || entry.sha256 !== digest(data) ||
+        !data.toString('utf8').startsWith(header(packages[name], entry))) {
       throw new Error(`Vendor manifest mismatch: ${file}`);
     }
   }
+}
+
+// Include the complete notices of bundled dependencies, sharing identical texts.
+function notices(inputs) {
+  const groups = new Map();
+  const dirs = new Set();
+  for (const [file, { bytesInOutput }] of Object.entries(inputs)) {
+    if (!bytesInOutput || file === '<stdin>') continue;
+    const dir = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1];
+    if (!dir) throw new Error(`Missing package for ${file}`);
+    dirs.add(path.resolve(root, dir));
+  }
+  for (const dir of [...dirs].sort()) {
+    const { name, version, license, licenses } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
+    const file = fs.readdirSync(dir).find(file => /^license(?:-mit|\.md)?$/i.test(file));
+    // format publishes its copyright in the source and links to the MIT terms.
+    const text = name === 'format'
+      ? fs.readFileSync(path.join(root, 'node_modules/mdast-util-from-markdown/license'), 'utf8')
+          .replace(/^Copyright .*$/m, 'Copyright 2010 - 2014 Sami Samhuri <sami@samhuri.net>').trimEnd()
+      : fs.readFileSync(path.join(dir, file), 'utf8').trimEnd();
+    if (!groups.has(text)) groups.set(text, []);
+    groups.get(text).push(`${name}@${version} (${license ?? licenses[0].type})`);
+  }
+  return [...groups].map(([text, names]) => (dirs.size > 1 ? names.join('\n') + '\n\n' : '') + text).join('\n\n');
 }
 
 async function build() {
@@ -58,22 +94,21 @@ async function build() {
   }
 
   const manifest = {};
-  for (const [name, { notice, entry, bundled = [] }] of Object.entries(packages)) {
-    const dir = path.join(root, 'node_modules', name);
+  for (const [name, pkg] of Object.entries(packages)) {
+    const dir = path.join(root, 'node_modules', pkg);
     const { version, license, module, main } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
-    const copyright = [
-      path.join(dir, notice),
-      ...bundled.map(dep => path.join(root, 'node_modules', dep, 'LICENSE')),
-    ].map(file => fs.readFileSync(file, 'utf8').trimEnd()).join('\n\n');
-    const banner = header(name, { version, license }) + `/*\n${copyright}\n*/`;
-    const { outputFiles } = buildSync({
-      entryPoints: [path.join(dir, entry || module || main || 'index.js')],
-      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022',
-      minify: true, legalComments: 'inline', banner: { js: banner }, write: false,
+    const entry = entries[name] || module || main || 'index.js';
+    const { outputFiles, metafile } = buildSync({
+      absWorkingDir: root,
+      ...(name === 'markdown' ? { stdin: { contents: markdown, resolveDir: root }, platform: 'node' }
+        : { entryPoints: [path.join(dir, entry)], platform: 'neutral', mainFields: ['module', 'main'] }),
+      bundle: true, format: 'esm', target: 'es2022', minify: true,
+      legalComments: 'inline', write: false, metafile: true,
     });
-    const data = outputFiles[0].contents;
+    const banner = header(pkg, { version, license }) + `/*\n${notices(Object.values(metafile.outputs)[0].inputs)}\n*/\n`;
+    const data = Buffer.concat([Buffer.from(banner), outputFiles[0].contents]);
     const file = name + '.mjs';
-    manifest[file] = { bytes: data.length, license, package: name, sha256: digest(data), version };
+    manifest[file] = { bytes: data.length, license, package: pkg, sha256: digest(data), version };
     emit(file, data);
   }
   emit('MANIFEST.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));

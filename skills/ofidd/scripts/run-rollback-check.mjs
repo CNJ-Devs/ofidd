@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import {
   inspectSetup, loadProjectSchemas, validateAgainstSchema, validateProjectConfig,
 } from './inspect-setup.mjs';
+import { inspectRecoverySection } from './utils/markdown.mjs';
 import { relativeImports } from './utils/esm.mjs';
 import { isPathIgnoredAcrossGitignores, parseGitignoreRules } from './utils/gitignore.mjs';
 import { createGitProcess, records } from './utils/git.mjs';
@@ -418,70 +419,6 @@ function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onT
     child.once('close', settle);
     child.send({ scriptRoot, scriptPath, input, trusted });
   });
-}
-
-const RECOVERY_HEADING = /^ {0,3}##\s+Rollback\s*\/\s*Recovery(?:\s*\(optional\))?(?:[ \t]+#+[ \t]*)?\s*$/i;
-const NEXT_SECTION_HEADING = /^ {0,3}#{1,2}(?:\s|$)/;
-const SUBHEADING = /^ {0,3}#{3,6}(?:\s|$)/;
-const CONTAINER_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$)))*/;
-const EMPTY_SCAFFOLDING = /^(?:\[x?\]|-{3,}|\*{3,}|_{3,})$/i;
-
-function stripHtmlComments(line, state) {
-  if (state.inComment) line = '<!--' + line;
-  return line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--.*?(-->|$)/g, (match, ticks, end) => {
-    if (ticks) return match;
-    state.inComment = !end;
-    return '';
-  });
-}
-
-function inspectRecoverySection(markdown) {
-  let fence = null;
-  let listContentIndent = 0;
-  const commentState = { inComment: false };
-  let inSection = false;
-  let hasHeading = false;
-  for (let line of markdown.split(/\r\n?|\n/)) {
-    const prefix = line.match(CONTAINER_PREFIX)[0];
-    const depth = prefix.split('>').length - 1;
-    const listItem = /[-*+\d]/.test(prefix);
-    const rest = line.slice(prefix.length);
-    const leadingIndent = rest.match(/^[ \t]*/)[0].length;
-    const [, , marker, info] = rest.match(/^([ \t]*)(`{3,}|~{3,})(.*)$/) ?? [];
-
-    // A quoted fence ends when its blockquote ends, even without a closing marker.
-    if (fence && depth >= fence.depth) {
-      if (depth === fence.depth && !listItem && marker?.startsWith(fence.marker) &&
-          leadingIndent <= fence.maxIndent && !info.trim()) fence = null;
-      continue;
-    }
-    fence = null;
-
-    const isListContinuation = !listItem && leadingIndent >= listContentIndent && listContentIndent > 0;
-    if (!commentState.inComment && marker && leadingIndent <= (isListContinuation ? listContentIndent + 3 : 3) &&
-        !(marker[0] === '`' && info.includes('`'))) {
-      fence = { depth, marker, maxIndent: 3 + (listItem ? prefix.length : isListContinuation ? listContentIndent : 0) };
-      continue;
-    }
-
-    if (listItem) listContentIndent = prefix.length;
-    else if (rest.trim() && leadingIndent < listContentIndent) listContentIndent = 0;
-
-    line = stripHtmlComments(line, commentState);
-    if (!inSection) {
-      if (RECOVERY_HEADING.test(line)) {
-        hasHeading = true;
-        inSection = true;
-      }
-      continue;
-    }
-    if (NEXT_SECTION_HEADING.test(line)) break;
-    const stripped = line.replace(CONTAINER_PREFIX, '');
-    if (SUBHEADING.test(stripped)) continue;
-    const content = stripped.replace(/\s/g, '');
-    if (content && !EMPTY_SCAFFOLDING.test(content)) return { hasHeading: true, hasNote: true };
-  }
-  return { hasHeading, hasNote: false };
 }
 
 function noCheck({ forceVerify, onTrigger }) {
