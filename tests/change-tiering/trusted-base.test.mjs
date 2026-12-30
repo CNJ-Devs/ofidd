@@ -38,7 +38,8 @@ describe('trusted base governance', suiteOptions, () => {
     write(temp, mapping, tip);
     write(temp, script, `export default ({files}) => ({
       required: files.includes('src/app.js'), reasons: [files.join(',')]
-    });`);
+    });
+    export const verifyRollback = () => ({ verified: true });`);
     commit(git, 'advance both checks');
     git('checkout', '-q', 'feature');
     const run = (args, input) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--repo', temp],
@@ -57,7 +58,9 @@ describe('trusted base governance', suiteOptions, () => {
       assert.deepEqual(JSON.parse(read(runDir, 'questions.json')), tip.dimensions.map(({ tier, ...rest }) => rest));
       const reply = answers();
       reply.dimensions.push({ id: 'app', hit: true, reason: 'App changed', evidence: ['D1'] });
-      const scored = run(['score', '--run-dir', runDir, '--rollback-verified'], reply);
+      const scored = run(['score', '--run-dir', runDir], reply);
+      assert.equal(scored.rollback.verified, true);
+      assert.deepEqual(scored.reasons, ['rollback_verified']);
       checkGovernance(scored, 'trusted_base');
       assert.equal(scored.tier, 'high');
       assert.equal(scored.dimensions.at(-1).tier, 'high');
@@ -179,15 +182,29 @@ describe('trusted base governance', suiteOptions, () => {
 
   test('external binding and local worktree keep distinct sources and scopes', async t => {
     for (const external of [true, false]) {
-      const { git, temp, prepare, score } = fixture(t, { external, rollback: true });
+      const { git, temp, state, prepare, score } = fixture(t, { external, rollback: true });
+      write(state, 'scripts/rollback-check.mjs', `
+        export default () => ({ required: true, reasons: ['recover'] });
+        export async function verifyRollback({ files }) {
+          return { verified: files.includes('src/ab.js'), reasons: ['checked'] };
+        }`);
       write(temp, mapping, { ...policy, protectedPaths: [] });
       if (external) write(temp, script, trap);
-      const paths = () => fs.readdirSync(temp, { recursive: true }).sort();
+      else {
+        git('add', script);
+        git('commit', '-qm', 'install verifier');
+      }
+      const paths = () => fs.readdirSync(temp, { recursive: true }).sort()
+        .map(file => [file, fs.statSync(path.join(temp, file)).mtimeMs]);
       const before = paths();
       const result = await prepare(external ? { base: git('rev-parse', 'HEAD') } : {});
       assert.equal(result.rollback.required, true);
       if (external) assert.deepEqual(paths(), before);
       const scored = await score(result.runDir, answers(result.units.map(item => item.id)));
+      assert.equal(scored.tier, 'medium');
+      assert.equal(scored.rollback.verified, true);
+      assert.deepEqual(scored.rollback.verification, { configured: true, status: 'verified', reasons: ['checked'] });
+      assert.deepEqual(scored.rollback, result.rollback);
       for (const item of [result, scored]) checkGovernance(item, external ? 'external' : 'worktree', external ? [] : [mapping]);
       if (external) assert.deepEqual(paths(), before);
     }

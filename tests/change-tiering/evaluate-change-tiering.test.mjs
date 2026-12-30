@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -34,12 +34,23 @@ describe('tier scoring', suiteOptions, () => {
     await score(runDir, answers(['D1', 'D2']));
   });
 
-  test('rollback raises the floor until verified and keeps a medium floor afterwards', async t => {
-    const { prepare, score } = fixture(t, { rollback: true });
+  test('default-only checks stay high and self-attestation is rejected', async t => {
+    const { temp, prepare, score } = fixture(t, { rollback: true });
     const { runDir, rollback } = await prepare();
     assert.equal(rollback.required, true);
-    assert.equal((await score(runDir, answers(), { keepSnapshot: true })).tier, 'high');
-    assert.equal((await score(runDir, answers(), { rollbackVerified: true })).tier, 'medium');
+    assert.equal(rollback.verified, false);
+    assert.deepEqual(rollback.verification, { configured: false, status: 'absent', reasons: [] });
+    for (const rollbackVerified of [true, false]) {
+      await assert.rejects(score(runDir, answers(), { rollbackVerified }), /rollbackVerified/);
+    }
+    const rejected = spawnSync(process.execPath, [cli, 'score', '--repo', temp, '--run-dir', runDir, '--rollback-verified'],
+      { input: JSON.stringify(answers()), encoding: 'utf8' });
+    assert.equal(rejected.status, 1);
+    assert.match(JSON.parse(rejected.stderr).error, /Unknown option.*rollback-verified/);
+    const scored = await score(runDir, answers());
+    assert.deepEqual(scored.rollback, rollback);
+    assert.deepEqual(scored.reasons, ['rollback_unverified']);
+    assert.equal(scored.tier, 'high');
   });
 
   test('empty and absent policies return mechanical evidence without a snapshot', async t => {
@@ -73,14 +84,13 @@ describe('tier scoring', suiteOptions, () => {
     assert.equal(saved.rollback.required, true);
     assert.equal((await score(saved.runDir, answers())).tier, 'high');
     const { runDir } = await prepare();
-    for (const verified of [false, true]) {
-      const flags = verified ? ['--rollback-verified'] : ['--keep-snapshot'];
-      const result = JSON.parse(execFileSync(process.execPath, [cli, 'score', '--repo', temp, '--run-dir', runDir,
-        '--rollback-required', ...flags], { input: JSON.stringify(answers()), encoding: 'utf8' }));
-      assert.equal(result.rollback.configured, false);
-      assert.equal(result.rollback.required, true);
-      assert.equal(result.tier, verified ? 'medium' : 'high');
-    }
+    assert.deepEqual(saved.rollback.verification, { configured: false, status: 'absent', reasons: [] });
+    const result = JSON.parse(execFileSync(process.execPath, [cli, 'score', '--repo', temp, '--run-dir', runDir,
+      '--rollback-required'], { input: JSON.stringify(answers()), encoding: 'utf8' }));
+    assert.equal(result.rollback.configured, false);
+    assert.equal(result.rollback.required, true);
+    assert.deepEqual(result.rollback, saved.rollback);
+    assert.equal(result.tier, 'high');
   });
 
   test('semantic rollback also raises the floor when an installed check reports no trigger', async t => {

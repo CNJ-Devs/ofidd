@@ -564,9 +564,14 @@ test('interleaved rollback and hygiene runs leave stdout usable for later calls'
 test('lazy hygiene import during rollback preserves capture after rollback completes', async t => {
   const { node, write, commit } = fixture(t);
   write('.ofidd/scripts/rollback-check.mjs', `
+    import fs from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
     export default async () => {
-      globalThis.started();
-      await globalThis.pending;
+      fs.writeFileSync('started', '');
+      for (let i = 0; !fs.existsSync('release'); i++) {
+        if (i === 1000) throw new Error('rollback was not released');
+        await delay(10);
+      }
       console.log('rollback noise');
       return { required: false, reasons: [] };
     };
@@ -576,11 +581,13 @@ test('lazy hygiene import during rollback preserves capture after rollback compl
   const child = await node('--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { runRollbackCheck } from ${JSON.stringify(rollback.href)};
-    let release;
-    const started = new Promise(resolve => { globalThis.started = resolve; });
-    globalThis.pending = new Promise(resolve => { release = resolve; });
+    import fs from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
     const running = runRollbackCheck('.');
-    await started;
+    for (let i = 0; !fs.existsSync('started'); i++) {
+      if (i === 1000) throw new Error('rollback did not start');
+      await delay(10);
+    }
     const { runHygieneChecks } = await import(${JSON.stringify(script.href)});
     const noisy = () => runHygieneChecks({ modules: [{
       id: 'noisy', async run() {
@@ -592,7 +599,7 @@ test('lazy hygiene import during rollback preserves capture after rollback compl
     }] });
     assert.equal((await noisy()).exitCode, 0);
     console.log('unrelated');
-    release();
+    fs.writeFileSync('release', '');
     assert.equal((await running).configured, true);
     assert.equal((await noisy()).exitCode, 0);
     process.stdout.write('ok\\n');

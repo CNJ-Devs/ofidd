@@ -7,6 +7,7 @@ node --check skills/ofidd/scripts/render-templates.mjs
 node --check skills/ofidd/scripts/inspect-setup.mjs
 node --check skills/ofidd/scripts/output-capture.mjs
 node --check skills/ofidd/scripts/run-rollback-check.mjs
+node --check skills/ofidd/scripts/rollback-check-worker.mjs
 node --check skills/ofidd/scripts/check-hygiene.mjs
 node --check skills/ofidd/scripts/evaluate-change-tiering.mjs
 for check in skills/ofidd/scripts/hygiene-checks/*.mjs tests/hygiene/*.test.mjs tests/change-tiering/*.mjs; do
