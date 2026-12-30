@@ -565,7 +565,7 @@ function* stagedSources(ctx) {
     let added = null;
     if (status === 'M') {
       added = new Set();
-      for (const hunk of patchHunks(patch(), { lfOnly: true })) {
+      for (const hunk of patchHunks(patch())) {
         for (const number of hunkLines(hunk)) added.add(number);
       }
     }

@@ -14,6 +14,16 @@ export function* nodes(node) {
   }
 }
 
+export function decodePercent(value) {
+  return value.replace(/(?:%[\da-f]{2})+/gi, encoded => {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      return encoded;
+    }
+  });
+}
+
 export function span({ position: { start, end } }) {
   return { startLine: start.line, endLine: end.line, start: start.offset, end: end.offset };
 }
@@ -188,13 +198,14 @@ export function parseMarkdown(source, {
   // Keep identifying uses when a formerly valid definition was deleted.
   if (previous?.size) {
     const seeded = new WeakSet();
-    extensions.push({ text: { 91: { tokenize(effects, ok, nok) {
+    const seed = { tokenize(effects, ok, nok) {
       if (!seeded.has(this.parser)) {
         for (const key of previous.keys()) this.parser.defined.push(key.toUpperCase());
         seeded.add(this.parser);
       }
       return nok;
-    } } } });
+    } };
+    extensions.push({ text: { 33: seed, 91: seed } });
   }
   if (links) extensions.push({ flow: { 91: interruptDefinition } });
   mdastExtensions.push({ exit: {
@@ -733,6 +744,9 @@ function fenced(node, source) {
   return /^(?:`{3,}|~{3,})/.test(source.slice(node.position.start.offset));
 }
 
+const containerPrefix = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$)))*/;
+const emptyScaffolding = /^(?:\[x?\]|-{3,}|\*{3,}|_{3,})?$/i;
+
 function hasContent(node, source) {
   if (node.type === 'code') {
     if (fenced(node, source)) return false;
@@ -745,7 +759,10 @@ function hasContent(node, source) {
   if (node.type === 'break') return false;
   if (node.type === 'inlineCode') return true;
   const value = node.value;
-  return value === undefined || value.split(/\r\n?|\n/).some(line => !/^(?:\[x?\])?$/i.test(line.replace(/\s/g, '')));
+  return value === undefined || value.split(/\r\n?|\n/).some(line => {
+    const stripped = line.replace(containerPrefix, '');
+    return !emptyScaffolding.test(stripped.replace(/\s/g, ''));
+  });
 }
 
 function escaped(text, start) {
