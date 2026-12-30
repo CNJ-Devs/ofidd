@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import childProcess, { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,6 +10,8 @@ import { promisify } from 'node:util';
 import { formatTable, HYGIENE_CHECKS, runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { buildManifest, CASE_FOLD, renderTemplates } from '../../skills/ofidd/scripts/render-templates.mjs';
+import { fileModes, hunkLines, patchHunks } from '../../skills/ofidd/scripts/utils/git.mjs';
+import { externalKeys, externalMarkers, externalSpan } from '../../skills/ofidd/scripts/utils/external-keys.mjs';
 
 const exec = promisify(execFile);
 const script = new URL('../../skills/ofidd/scripts/check-hygiene.mjs', import.meta.url);
@@ -71,6 +74,76 @@ function fixture(t) {
     return captured;
   };
   return { repo, home, env, git, write, commit, cli, node, run, context };
+}
+
+test('Git utility preserves NUL-delimited paths and zero-length hunk ranges', () => {
+  const file = 'folder/a\tb\nc';
+  const entries = '100644 blob abc\t' + file + '\0' + '120000 blob def\tlink\0';
+  assert.deepEqual([...fileModes(entries)], [[file, '100644'], ['link', '120000']]);
+  const patch = '@@ -1 +1 @@ title\n+@@ -1 +99 @@\n@@ -3,2 +2,0 @@\n@@ -6,0 +5,2 @@\n';
+  assert.deepEqual([...patchHunks('+text\r@@ -1 +99 @@', { lfOnly: true })], []);
+  const hunks = [...patchHunks(patch)];
+  assert.deepEqual(hunks.map(hunk => [...hunkLines(hunk)]), [[1], [], [5, 6]]);
+  assert.deepEqual(hunks.map(({ oldStart, oldCount }) => [oldStart, oldCount]), [[1, 1], [3, 2], [6, 0]]);
+});
+
+test('external key utility separates marker words inside tracker keys from conditions', () => {
+  const keyPattern = 'TODO-[0-9]+';
+  const keys = externalKeys({ keyPattern, prefixes: ['TODO-'], valid: ref => /^TODO-[0-9]+$/.test(ref) });
+  const body = 'FIXME (TODO-42): retry';
+  assert.deepEqual(externalMarkers(body, keys).map(match => match[0]), ['FIXME']);
+  assert.deepEqual(externalSpan(' (TODO-42): retry', keys), { ref: 'TODO-42', condition: true });
+  assert.deepEqual(externalSpan(' (TODO-42)', keys), { ref: 'TODO-42', condition: false });
+});
+
+for (const id of ['todo-anchors', 'review-notes']) {
+  test(`${id} uses the sanitized Git environment and literal pathspecs`, async t => {
+    const { repo, git, write, commit } = fixture(t);
+    const file = 'a[1].js';
+    const source = '// TODO(#4): finish migration\n';
+    write(file, source);
+    commit('baseline');
+    const updated = source + '// @review-note IO: Closing early drops writes.\n';
+    write(file, updated);
+    git('add', '-A');
+
+    const calls = [];
+    const original = childProcess.execFileSync;
+    const spy = t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
+      if (command === 'git') calls.push({ args, env: options.env });
+      return original(command, args, options);
+    });
+    const saved = process.env;
+    try {
+      process.env = { ...saved, GIT_EXEC_PATH: git('--exec-path').trim(), GIT_DIR: 'wrong',
+        LANG: 'fr_FR', LC_ALL: 'fr_FR', LANGUAGE: 'fr', LC_MESSAGES: 'fr_FR' };
+      syncBuiltinESMExports();
+      const result = await HYGIENE_CHECKS.find(check => check.id === id).run({
+        repoRoot: repo, scope: 'diff', snapshotMode: 'worktree',
+        activeMode: id === 'todo-anchors' ? 'in-repo' : 'external',
+        changes: [{ path: file, status: 'modified', addedLines: [2] }],
+        inspectFile: () => ({ kind: 'file' }), readFile: () => updated,
+      });
+      assert.equal(result.status, id === 'todo-anchors' ? 'pass' : 'fail');
+      assert.ok(calls.some(({ args }) => args.includes('cat-file')));
+      assert.ok(calls.some(({ args }) => args.includes(file) && args.includes('-U0')));
+      for (const { args, env } of calls) {
+        assert.equal(env.GIT_EXEC_PATH, process.env.GIT_EXEC_PATH);
+        assert.equal(env.GIT_DIR, undefined);
+        assert.equal(env.LC_ALL, 'C');
+        assert.equal(env.LANG, 'C');
+        assert.equal(env.LANGUAGE, undefined);
+        assert.equal(env.LC_MESSAGES, undefined);
+        assert.equal(env.GIT_OPTIONAL_LOCKS, '0');
+        if (id === 'todo-anchors') assert.equal(env.GIT_NO_LAZY_FETCH, '1');
+        assert.ok(args.includes('--literal-pathspecs'));
+      }
+    } finally {
+      process.env = saved;
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
 }
 
 test('CLI registers seven modules, validates every selection and keeps registry order', async t => {
