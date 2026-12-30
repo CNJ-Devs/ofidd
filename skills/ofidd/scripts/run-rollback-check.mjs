@@ -8,8 +8,10 @@ import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 import {
-  inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema, validateProjectConfig,
+  inspectSetup, loadProjectSchemas, validateAgainstSchema, validateProjectConfig,
 } from './inspect-setup.mjs';
+import { relativeImports } from './utils/esm.mjs';
+import { isPathIgnoredAcrossGitignores, parseGitignoreRules } from './utils/gitignore.mjs';
 import { createGitProcess, records } from './utils/git.mjs';
 import { sanitizeErrorMessage, validateCheckResult } from './rollback-check-worker.mjs';
 import {
@@ -168,281 +170,24 @@ function validateTrustedIgnores(git, commit, files, caseInsensitive) {
   const ignores = new Map();
   for (const file of files) {
     const parts = file.split('/');
-    for (let i = 0; i < parts.length; i++) ignores.set([...parts.slice(0, i), '.gitignore'].join('/'), []);
+    for (let i = 0; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join('/');
+      ignores.set(path.posix.join(dir, '.gitignore'), dir);
+    }
   }
+  const levels = [];
   const entries = gitEntries(git, commit, ...ignores.keys());
-  for (const file of ignores.keys()) {
+  for (const [file, dir] of ignores) {
     const entry = entries.get(file);
     if (!entry) continue;
     if (!isRegular(entry.mode)) throw new Error('Unsafe trusted base ignore file: ' + file);
-    ignores.set(file, parseGitignoreRules(git(['cat-file', 'blob', entry.oid]), { caseInsensitive }));
+    const rules = parseGitignoreRules(git(['cat-file', 'blob', entry.oid]), { caseInsensitive });
+    levels.push({ dir, rules });
   }
   for (const file of files) {
-    const parts = file.split('/');
-    for (let end = 1; end <= parts.length; end++) {
-      let ignored = false;
-      for (let depth = 0; depth < end; depth++) {
-        const rules = ignores.get([...parts.slice(0, depth), '.gitignore'].join('/'));
-        const relative = parts.slice(depth, end).join('/');
-        for (const rule of rules) {
-          if ((!rule.dirOnly || end < parts.length) && rule.regex.test(relative)) ignored = !rule.negated;
-        }
-      }
-      if (ignored) throw new Error('Ignored file in trusted base: ' + file);
+    if (isPathIgnoredAcrossGitignores(levels, file, { caseInsensitive })) {
+      throw new Error('Ignored file in trusted base: ' + file);
     }
-  }
-}
-
-const expressionPrefix = /^(?:=>|\.\.\.|[=([,!?&|+*%<>^~/-]|return|throw|yield|await|void|typeof|delete|in|instanceof|case|new|default|extends)$/;
-const methodPrefix = new Set(['{', ';', ',', 'static', 'async', 'get', 'set', '*', ']']);
-const memberAccess = new Set(['.', '?.', '#']);
-const identifier = /^(?:[\p{ID_Start}$_]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))/u;
-const lineTerminator = /[\r\n\u2028\u2029]/;
-
-function expressionBefore(code, index) {
-  return !memberAccess.has(code[index - 2]) && expressionPrefix.test(code[index - 1]);
-}
-
-function braceContext(code, expressionMarkers, lineBreaks, closedParen, classStart) {
-  function startsExpression(index) {
-    const prefix = code[index - 1] ?? '';
-    if (lineBreaks.has(index) && (prefix === 'yield' || prefix === 'return')) return false;
-    return expressionMarkers.has(index - 1) || prefix.endsWith('${') || expressionBefore(code, index);
-  }
-  // A declaration may precede a regex statement. An expression can be a dividend.
-  function body(kind, start) {
-    const exported = code[start - 1] === 'default' && code[start - 2] === 'export';
-    return { kind, regexAfter: exported || !startsExpression(start) };
-  }
-  if (closedParen !== undefined) {
-    let start = closedParen - 1;
-    if (code[start] !== 'function' && identifier.test(code[start] ?? '')) start--;
-    if (code[start] === '*') start--;
-    if (code[start] === 'function' && !memberAccess.has(code[start - 1])) {
-      return body('block', code[start - 1] === 'async' && !lineBreaks.has(start) ? start - 1 : start);
-    }
-  }
-  if (code.at(-1) === '=>') return { kind: 'block', regexAfter: true };
-  const object = startsExpression(code.length);
-  if (classStart !== undefined && !object) return body('class', classStart);
-  return { kind: object ? 'object' : 'block', regexAfter: !object };
-}
-
-function forHeader(code, open) {
-  const start = code[open - 1] === 'await' ? open - 2 : open - 1;
-  return code[start] === 'for' && !memberAccess.has(code[start - 1]);
-}
-
-function endsJump(code, lineBreaks) {
-  const last = code.length - 1;
-  if (memberAccess.has(code[last - 1])) return false;
-  if (['break', 'continue', 'debugger'].includes(code[last])) return true;
-  return identifier.test(code[last]) && !lineBreaks.has(last) && !memberAccess.has(code[last - 2]) &&
-    ['break', 'continue'].includes(code[last - 1]);
-}
-
-// Match the clause immediately before a top-level "from", including combined default imports.
-function endsModuleClause(code, closedBrace) {
-  let start = code.length - 1;
-  if (code[start] === '}') start = closedBrace?.start;
-  else if (code[start - 1] === 'as' && code[start - 2] === '*') start -= 2;
-  if (start === undefined) return false;
-  const named = code[start] === '{' || code[start] === '*';
-  if (named && code[start - 1] === ',') start -= 2;
-  const declaration = code[start - 1];
-  return !memberAccess.has(code[start - 2]) &&
-    ((declaration === 'import' && (named || identifier.test(code[start]))) || (declaration === 'export' && named));
-}
-
-// Keep strings, comments and regex literals opaque, but scan expressions inside templates.
-function moduleTokens(source) {
-  const token = new RegExp([
-    /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\//,
-    /"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'/,
-    /=>|\.\.\.|\?\.(?![0-9])|\+\+|--/,
-    /#?(?:[\p{ID_Start}$_]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))(?:[\p{ID_Continue}$\u200c\u200d]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))*/u,
-    /0(?:[xX][\da-fA-F_]+|[oO][0-7_]+|[bB][01_]+)n?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?n?/,
-    /\S/,
-  ].map(part => part.source).join('|'), 'uy');
-  const pattern = /\/(?:\\.|\[(?:\\.|[^\]\\\r\n\u2028\u2029])*\]|[^/\\[\r\n\u2028\u2029])+\/[a-z]*/y;
-  const template = /(?:\\[\s\S]|[^`$\\]|\$(?!\{))*(?:`|\$\{)/y;
-  const code = [];
-  const specifiers = new Set();
-  let fromClause = false;
-  const braces = [];
-  const parens = [];
-  const ternaries = [];
-  const classes = [];
-  const declarations = new Map();
-  const lineBreaks = new Set();
-  let brackets = 0;
-  const expressionMarkers = new Set();
-  let sawNewline = false, postfixUpdate = false;
-  let closedParen, closedBrace;
-  const hashbang = /^#![^\r\n\u2028\u2029]*/.exec(source);
-  for (let i = hashbang?.[0].length ?? 0; i < source.length;) {
-    const char = source[i];
-    const depth = braces.length + parens.length + brackets;
-    if (char === '}' || char === ')' || char === ']') {
-      declarations.delete(depth);
-      const nextDepth = depth - 1;
-      while (classes.at(-1)?.depth > nextDepth) classes.pop();
-    }
-    token.lastIndex = i;
-    let word = token.exec(source)[0];
-    if (/^\s|^\/[/\*]/.test(word)) {
-      sawNewline ||= lineTerminator.test(word);
-      i += word.length;
-      continue;
-    }
-    const previous = code.at(-1) ?? '';
-    const yieldBreak = sawNewline && previous === 'yield' && !memberAccess.has(code.at(-2));
-    if (sawNewline && declarations.get(depth) === 'initialized' &&
-        word !== ',' && !(word === ':' && ternaries.at(-1) === depth) &&
-        (closedBrace?.regexAfter || yieldBreak || (postfixUpdate && ['(', '[', '`'].includes(word)))) {
-      declarations.delete(depth);
-    }
-    if (char === '`' || (char === '}' && braces.at(-1)?.kind === 'template')) {
-      if (char === '}') braces.pop();
-      else if (sawNewline && declarations.get(depth) === 'uninitialized') declarations.delete(depth);
-      template.lastIndex = i + 1;
-      const part = template.exec(source)?.[0];
-      if (!part) break;
-      if (part.endsWith('${')) braces.push({ kind: 'template' });
-      sawNewline = fromClause = postfixUpdate = false;
-      code.push(char + part);
-      closedParen = closedBrace = undefined;
-      i = template.lastIndex;
-      continue;
-    }
-    if (sawNewline) lineBreaks.add(code.length);
-    const member = memberAccess.has(previous);
-    const declaration = declarations.get(depth);
-    const afterControl = closedParen !== undefined && !memberAccess.has(code[closedParen - 2]) &&
-      (['if', 'while', 'with'].includes(code[closedParen - 1]) || forHeader(code, closedParen));
-    const canStartRegex = afterControl || closedBrace?.regexAfter || expressionMarkers.has(code.length - 1) ||
-      (sawNewline && (declaration === 'uninitialized' || specifiers.has(code.length - 1) || endsJump(code, lineBreaks))) ||
-      previous.endsWith('${') || expressionBefore(code, code.length) || ['', '{', ':', ';'].includes(previous) ||
-      (!memberAccess.has(code.at(-2)) && ['else', 'do'].includes(previous));
-    if (word === '/' && canStartRegex) {
-      pattern.lastIndex = i;
-      word = pattern.exec(source)?.[0] ?? word;
-    }
-    i += word.length;
-    if (depth === 0 && (word[0] === "'" || word[0] === '"') &&
-        (fromClause || (previous === 'import' && !memberAccess.has(code.at(-2))))) specifiers.add(code.length);
-    fromClause = depth === 0 && word === 'from' && endsModuleClause(code, closedBrace);
-    const loop = parens.at(-1);
-    if (loop?.forHeader && loop.depth === depth) {
-      if (word === ';' || word === '=') loop.forHeader = false;
-      if (word === 'of' && (identifier.test(previous) || previous.startsWith('#') || [')', ']', '}'].includes(previous)) &&
-          !expressionBefore(code, code.length) &&
-          !(code.length === loop.start + 2 && ['const', 'let', 'var'].includes(previous))) {
-        expressionMarkers.add(code.length);
-        loop.forHeader = false;
-      }
-    }
-    const frame = braces.at(-1);
-    const parent = frame?.kind;
-    const expression = !yieldBreak && (expressionBefore(code, code.length) || expressionMarkers.has(code.length - 1));
-    const prefixUpdate = ['++', '--'].includes(word) && (sawNewline || canStartRegex);
-    postfixUpdate = ['++', '--'].includes(word) && !prefixUpdate;
-    if (prefixUpdate) expressionMarkers.add(code.length);
-    // Only a comma at the declaration's own depth starts another binding.
-    if ((word === 'let' || word === 'var') && !member && parent !== 'class' && parent !== 'object') {
-      declarations.set(depth, 'binding');
-    } else if (declaration) {
-      if (word === ',') declarations.set(depth, 'binding');
-      else if (word === '=') declarations.set(depth, 'initialized');
-      else if (declaration === 'binding' && identifier.test(word)) declarations.set(depth, 'uninitialized');
-      else if (word === ';' || declaration === 'uninitialized') declarations.delete(depth);
-      else if (sawNewline && !member && !expression &&
-          (memberAccess.has(code.at(-2)) || !['function', 'class'].includes(previous))) {
-        const startsStatement = identifier.test(word) && !['in', 'instanceof', 'extends'].includes(word);
-        if (startsStatement || word.startsWith('#') || /^['"\d~]|^\.\d|^\+\+|^--/.test(word) || (word === '!' && source[i] !== '=')) {
-          declarations.delete(depth);
-        }
-      }
-    }
-    // Nested expressions in an extends clause may contain their own classes and braces.
-    const pending = classes.at(-1);
-    if (pending && word !== '{' && word !== 'extends') {
-      const offset = code.length - pending.start;
-      if ((offset === 1 && !identifier.test(word)) || (offset === 2 && previous !== 'extends')) classes.pop();
-    }
-    // A class body admits class expressions, but a bare class token names a member.
-    if (parent === 'class' && frame.depth === depth && identifier.test(word) &&
-        (['{', ';', '}', 'static'].includes(previous) || (sawNewline && (frame.field === code.length - 1 || !expression)))) {
-      frame.field = code.length;
-    }
-    if (word === 'class' && !member && frame?.field !== code.length && (parent !== 'class' || expression)) {
-      classes.push({ start: code.length, depth });
-    }
-    if (word === '{') {
-      const header = classes.at(-1);
-      const context = braceContext(code, expressionMarkers, lineBreaks, closedParen,
-        header?.depth === depth ? header.start : undefined);
-      if (context.kind === 'class') classes.pop();
-      if (sawNewline && declaration === 'initialized' && context.kind === 'block' && context.regexAfter && !expression) {
-        declarations.delete(depth);
-      }
-      if (context.kind === 'block' && closedParen !== undefined && code[closedParen - 1] === 'import') {
-        const prefix = code[closedParen - 2];
-        if ((parent === 'object' && methodPrefix.has(prefix)) ||
-            (parent === 'class' && !['=', ':', '.', '?.'].includes(prefix))) code[closedParen - 1] = 'method';
-      }
-      braces.push({ ...context, start: code.length, depth: depth + 1 });
-    }
-    if (word === '?' && source[i] !== '?' && previous !== '?') ternaries.push(depth);
-    if (word === ':') {
-      const conditional = ternaries.at(-1) === depth;
-      if (conditional) ternaries.pop();
-      if (conditional || braces.at(-1)?.kind === 'object') expressionMarkers.add(code.length);
-    }
-    if (word === '[') brackets++;
-    if (word === ']') brackets--;
-    if (word === '(') parens.push({ start: code.length, depth: depth + 1, forHeader: forHeader(code, code.length) });
-    closedParen = word === ')' ? parens.pop()?.start : undefined;
-    sawNewline = false;
-    closedBrace = word === '}' ? braces.pop() : undefined;
-    code.push(word);
-  }
-  return { code, specifiers };
-}
-
-function* relativeImports(bytes) {
-  const { code, specifiers } = moduleTokens(bytes.toString('utf8'));
-  for (let i = 0; i < code.length; i++) {
-    const dynamic = code[i] === 'import' && code[i + 1] === '(' && !memberAccess.has(code[i - 1]);
-    if (!dynamic && !specifiers.has(i)) continue;
-    let start = dynamic ? i + 2 : i;
-    let wrappers = 0;
-    while (dynamic && code[start] === '(') {
-      wrappers++;
-      start++;
-    }
-    const literal = code[start];
-    const quoted = literal && ['"', "'", '`'].includes(literal[0]) && literal.length >= 2 &&
-      literal.endsWith(literal[0]);
-    if (dynamic) {
-      let end = start + 1;
-      while (wrappers && code[end] === ')') {
-        wrappers--;
-        end++;
-      }
-      if (!quoted || wrappers || ![')', ','].includes(code[end])) {
-        throw new Error('Non-literal dynamic import in rollback dependency graph');
-      }
-    }
-    if (!quoted) continue;
-    const specifier = literal.slice(1, -1).replace(/\\(?:\r\n?|[\n\u2028\u2029]|u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(.))/g,
-      (escape, point, unicode, hex, char) => {
-        if (lineTerminator.test(escape[1])) return '';
-        if (char) return ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' })[char] ?? char;
-        const value = Number.parseInt(point ?? unicode ?? hex, 16);
-        return value <= 0x10ffff ? String.fromCodePoint(value) : '\uFFFD';
-      });
-    if (/^\.\.?\//.test(specifier)) yield specifier;
   }
 }
 
@@ -452,7 +197,12 @@ export function rollbackGraph(rollbackPath, script, policyPath, policySchema, re
   files.set(rollbackPath, script);
   const excluded = new Set([policyPath, defaultPolicy].filter(Boolean).map(file => file.normalize('NFC').toLowerCase()));
   for (const [parent, bytes] of files) {
-    for (const specifier of relativeImports(bytes)) {
+    const source = bytes.toString('utf8');
+    if (parent !== rollbackPath && parent.endsWith('.json')) {
+      JSON.parse(source.replace(/^\uFEFF/, ''));
+      continue;
+    }
+    for (const specifier of relativeImports(source)) {
       let file;
       try {
         const relative = decodeURIComponent(specifier.split(/[?#]/, 1)[0]);

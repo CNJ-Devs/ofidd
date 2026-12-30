@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { isIgnoredByGitignore, isPathIgnoredAcrossGitignores, parseGitignoreRules } from './utils/gitignore.mjs';
 import { buildSanitizedGitEnv } from './utils/git.mjs';
 import {
   CASE_FOLD,
@@ -19,7 +20,7 @@ import {
   readFileNoFollowVerified,
 } from './render-templates.mjs';
 
-export { buildSanitizedGitEnv };
+export { buildSanitizedGitEnv, isIgnoredByGitignore, parseGitignoreRules };
 
 const POLICY_NAME = 'change-tiering-policy.json';
 const DEFAULT_POLICY = `.ofidd/${POLICY_NAME}`;
@@ -300,176 +301,6 @@ function resolveEffectiveConfig(mainConfig, localConfig) {
     tracker: resolveTracker(mainConfig.tracker),
     skills,
   };
-}
-
-function stripTrailingUnescapedSpaces(line) {
-  let end = line.length;
-  while (end > 0 && line[end - 1] === ' ') {
-    let slashes = 0;
-    for (let i = end - 2; i >= 0 && line[i] === '\\'; i -= 1) {
-      slashes += 1;
-    }
-    if (slashes % 2 === 1) break;
-    end -= 1;
-  }
-  return line.slice(0, end);
-}
-
-function escapeRegexChar(ch) {
-  return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function compileGitignorePattern(rawPattern, anchored, { caseInsensitive = false } = {}) {
-  let rx = anchored ? '^' : '(?:^|/)';
-  let i = 0;
-  while (i < rawPattern.length) {
-    const ch = rawPattern[i];
-    if (ch === '\\' && i + 1 < rawPattern.length) {
-      rx += escapeRegexChar(rawPattern[i + 1]);
-      i += 2;
-      continue;
-    }
-    if (ch === '*') {
-      if (rawPattern[i + 1] === '*') {
-        const atStart = i === 0;
-        const afterSlash = i > 0 && rawPattern[i - 1] === '/';
-        const nextCh = rawPattern[i + 2];
-        if ((atStart || afterSlash) && nextCh === '/') {
-          rx += '(?:.*/)?';
-          i += 3;
-          continue;
-        }
-        if ((atStart || afterSlash) && nextCh === undefined) {
-          rx += '.*';
-          i += 2;
-          continue;
-        }
-        while (rawPattern[i] === '*') i += 1;
-        rx += '[^/]*';
-        continue;
-      }
-      rx += '[^/]*';
-      i += 1;
-      continue;
-    }
-    if (ch === '?') {
-      rx += '[^/]';
-      i += 1;
-      continue;
-    }
-    if (ch === '[') {
-      let j = i + 1;
-      let cls = '';
-      if (j < rawPattern.length && (rawPattern[j] === '!' || rawPattern[j] === '^')) {
-        cls += '^/';
-        j += 1;
-      }
-      if (j < rawPattern.length && rawPattern[j] === ']') {
-        cls += '\\]';
-        j += 1;
-      }
-      let closed = false;
-      while (j < rawPattern.length) {
-        if (rawPattern[j] === '\\' && j + 1 < rawPattern.length) {
-          cls += `\\${rawPattern[j + 1]}`;
-          j += 2;
-          continue;
-        }
-        if (rawPattern[j] === '[') {
-          const rest = rawPattern.slice(j);
-          if (/^\[:[a-z]+:\]/.test(rest) || /^\[\.[^\]]+\.\]/.test(rest) || /^\[=[^\]]+=\]/.test(rest)) {
-            const err = new Error(`Unsupported POSIX bracket expression in gitignore pattern "${rawPattern}"`);
-            err.code = 'UNSUPPORTED_GITIGNORE_SYNTAX';
-            throw err;
-          }
-        }
-        if (rawPattern[j] === ']') {
-          closed = true;
-          j += 1;
-          break;
-        }
-        cls += rawPattern[j];
-        j += 1;
-      }
-      if (closed) {
-        rx += `[${cls}]`;
-        i = j;
-        continue;
-      }
-      rx += '\\[';
-      i += 1;
-      continue;
-    }
-    rx += escapeRegexChar(ch);
-    i += 1;
-  }
-  rx += '$';
-  return new RegExp(rx, caseInsensitive ? 'i' : '');
-}
-
-export function parseGitignoreRules(text, { caseInsensitive = false } = {}) {
-  const rules = [];
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
-  for (const rawLine of lines) {
-    if (rawLine.startsWith('#')) continue;
-    const trimmed = stripTrailingUnescapedSpaces(rawLine);
-    if (trimmed === '') continue;
-
-    let negated = false;
-    let body = trimmed;
-    if (body.startsWith('!')) {
-      negated = true;
-      body = body.slice(1);
-    }
-    if (body === '') continue;
-
-    const dirOnly = body.endsWith('/');
-    if (dirOnly) {
-      body = body.slice(0, -1);
-    }
-    if (body === '') continue;
-
-    const hasLeadingSlash = body.startsWith('/');
-    if (hasLeadingSlash) {
-      body = body.slice(1);
-    }
-    const anchored = hasLeadingSlash || body.includes('/');
-    rules.push({
-      negated,
-      dirOnly,
-      anchored,
-      raw: body,
-      regex: compileGitignorePattern(body, anchored, { caseInsensitive }),
-    });
-  }
-  return rules;
-}
-
-function matchPathRules(rules, relPath, isDir, caseInsensitive = false) {
-  let ignored = false;
-  for (const rule of rules) {
-    if (rule.dirOnly && !isDir) continue;
-    const re = caseInsensitive && !rule.regex.ignoreCase
-      ? new RegExp(rule.regex.source, 'i')
-      : rule.regex;
-    if (re.test(relPath)) {
-      ignored = !rule.negated;
-    }
-  }
-  return ignored;
-}
-
-export function isIgnoredByGitignore(rules, relPath, { isDir = false, caseInsensitive = false } = {}) {
-  const normalized = relPath.replace(/^\/+|\/+$/g, '');
-  if (!normalized) return false;
-  const parts = normalized.split('/');
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const ancestor = parts.slice(0, i + 1).join('/');
-    if (matchPathRules(rules, ancestor, true, caseInsensitive)) {
-      return true;
-    }
-  }
-  return matchPathRules(rules, normalized, isDir, caseInsensitive);
 }
 
 function detectCaseInsensitive(realRoot, env = process.env) {
@@ -2124,59 +1955,6 @@ function inspectRootGitignore(realRoot, { caseInsensitive = false } = {}) {
     ignoresOfiddTracked,
     rules,
   };
-}
-
-function applyGitignoreRules(rules, subPath, isDir, ignored, caseInsensitive = false) {
-  let result = ignored;
-  for (const rule of rules) {
-    if (rule.dirOnly && !isDir) continue;
-    const re = caseInsensitive && !rule.regex.ignoreCase
-      ? new RegExp(rule.regex.source, 'i')
-      : rule.regex;
-    if (re.test(subPath)) {
-      result = !rule.negated;
-    }
-  }
-  return result;
-}
-
-function isPathIgnoredAcrossGitignores(levels, relPath, { caseInsensitive = false } = {}) {
-  const normalized = relPath.replace(/^\/+|\/+$/g, '');
-  if (!normalized) return false;
-  const parts = normalized.split('/');
-  const normPath = caseInsensitive ? normalized.toLowerCase() : normalized;
-
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const ancestor = parts.slice(0, i + 1).join('/');
-    const ancestorNorm = caseInsensitive ? ancestor.toLowerCase() : ancestor;
-    let dirIgnored = false;
-    for (const level of levels) {
-      if (level.dir === '') {
-        dirIgnored = applyGitignoreRules(level.rules, ancestor, true, dirIgnored, caseInsensitive);
-      } else {
-        const levelPrefix = `${caseInsensitive ? level.dir.toLowerCase() : level.dir}/`;
-        if (ancestorNorm.startsWith(levelPrefix)) {
-          const subPath = ancestor.slice(level.dir.length + 1);
-          dirIgnored = applyGitignoreRules(level.rules, subPath, true, dirIgnored, caseInsensitive);
-        }
-      }
-    }
-    if (dirIgnored) return true;
-  }
-
-  let fileIgnored = false;
-  for (const level of levels) {
-    if (level.dir === '') {
-      fileIgnored = applyGitignoreRules(level.rules, normalized, false, fileIgnored, caseInsensitive);
-    } else {
-      const levelPrefix = `${caseInsensitive ? level.dir.toLowerCase() : level.dir}/`;
-      if (normPath.startsWith(levelPrefix)) {
-        const subPath = normalized.slice(level.dir.length + 1);
-        fileIgnored = applyGitignoreRules(level.rules, subPath, false, fileIgnored, caseInsensitive);
-      }
-    }
-  }
-  return fileIgnored;
 }
 
 function normalizeCollisionKey(relPath, caseInsensitive = CASE_FOLD) {

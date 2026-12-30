@@ -1,0 +1,16 @@
+{
+  "acorn.mjs": {
+    "bytes": 124025,
+    "license": "MIT",
+    "package": "acorn",
+    "sha256": "bba3932afca49efb9e6757b4b6c5df8b3600b90379e79e1008047387fa18f93c",
+    "version": "8.19.2"
+  },
+  "ignore.mjs": {
+    "bytes": 9544,
+    "license": "MIT",
+    "package": "ignore",
+    "sha256": "512044b819d7f2f11b5d07c5825c6043058c2cd2405826420543b19458da0dba",
+    "version": "7.0.18"
+  }
+}
