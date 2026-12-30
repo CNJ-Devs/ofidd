@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { configuredIssueKeys, previousKeys } from './todo-anchors.mjs';
 
 export const id = 'review-notes';
 export const description = 'Review note anchors';
@@ -27,8 +28,8 @@ function parseNote(text) {
   return premise ? { ref: attrs.ref, premise } : null;
 }
 
-function localTarget(ref, file, invalidated) {
-  if (!ref || /^[a-z][a-z0-9+.-]*:\/\//i.test(ref) || /^RFC-\d+(?:#.*)?$/i.test(ref) ||
+function localTarget(ref, file, invalidated, issueKeys) {
+  if (!ref || issueKeys?.valid(ref) || /^[a-z][a-z0-9+.-]*:\/\//i.test(ref) || /^RFC-\d+(?:#.*)?$/i.test(ref) ||
       /^[A-Z][A-Z0-9_]*-\d+$/.test(ref) || /^@[^/\s]+\/[^/\s]+$/.test(ref)) return null;
   const [path] = ref.split('#', 1);
   if (path === '.' || path === '..' || path === './') return { path };
@@ -526,7 +527,7 @@ function* commentNotes(lines, family, jsx, typescript) {
   }
 }
 
-function checkNote(ctx, file, body, changed, invalidated) {
+function checkNote(ctx, file, body, changed, { invalidated, issueKeys, previous }) {
   const parsed = parseNote(body);
   if (!parsed) {
     if (!changed) return;
@@ -541,8 +542,9 @@ function checkNote(ctx, file, body, changed, invalidated) {
       fix: 'State what would break if the code changed.',
     };
   }
-  const target = localTarget(parsed.ref, file, invalidated);
-  if (target === null || (!changed && !invalidated.has(target.path))) return;
+  const target = localTarget(parsed.ref, file, invalidated, issueKeys);
+  if (target === null) return;
+  if (!changed && !invalidated.has(target.path) && !previous?.valid(parsed.ref)) return;
   const { kind } = ctx.inspectFile(target.path);
   if (kind !== 'file' && !(target.ambiguous && kind === 'missing')) {
     return {
@@ -587,6 +589,7 @@ export async function run(ctx) {
   const external = ctx.activeMode === 'external';
   if (external && ctx.scope === 'repo') return { status: 'pass', findings: [] };
 
+  const issueKeys = external ? null : configuredIssueKeys(ctx);
   const candidates = [];
   const files = new Map();
   for (const { path, status, addedLines } of ctx.changes ?? []) {
@@ -597,7 +600,12 @@ export async function run(ctx) {
     }
   }
   const invalidated = previousRegularFiles(ctx, candidates);
-  if (ctx.scope === 'repo' || invalidated.size) {
+  // Only a valid configured tracker could have exempted an unchanged citation.
+  const baseline = previousKeys(ctx, issueKeys);
+  const previous = baseline?.configured ? baseline : null;
+  const targets = { invalidated, issueKeys, previous };
+  const recheck = invalidated.size > 0 || previous !== null;
+  if (ctx.scope === 'repo' || recheck) {
     for (const path of ctx.allTrackedFiles) {
       if (!files.has(path) && !invalidated.has(path)) files.set(path, ctx.scope === 'repo' ? null : new Set());
     }
@@ -606,7 +614,7 @@ export async function run(ctx) {
   const findings = [];
   for (const [path, added] of files) {
     if (!external && /\.(?:md|markdown|mdx)$/i.test(path)) continue;
-    if (!invalidated.size && added?.size === 0) continue;
+    if (!recheck && added?.size === 0) continue;
     if (ctx.inspectFile(path).kind !== 'file') continue;
     const text = ctx.readFile(path);
     if (text.includes('\0') || !text.includes('@review-note')) continue;
@@ -630,8 +638,8 @@ export async function run(ctx) {
     for (const { line, body } of commentNotes(lines, family, jsx, typescript)) {
       if (family === 'mixed' && line === lastReported) continue;
       const changed = added === null || added.has(line);
-      if (!changed && !invalidated.size) continue;
-      const issue = checkNote(ctx, path, body, changed, invalidated);
+      if (!changed && !recheck) continue;
+      const issue = checkNote(ctx, path, body, changed, targets);
       if (issue) {
         findings.push({ severity: 'block', path, line, ...issue });
         lastReported = line;

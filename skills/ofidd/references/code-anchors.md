@@ -34,10 +34,11 @@ Any self-explanatory uppercase hyphenated semantic tag is valid (e.g., `CONCURRE
 
 Temporary deferrals in merged code must point to a live Issue so tracking stays out of Git-tracked files and never turns into orphaned code graffiti.
 
-Match the **entire** `<issue-ref>` against the active Issue tracker, even offline. In both forms the number is a positive decimal integer (`[1-9][0-9]*`).
+Match the **entire** `<issue-ref>` against the active Issue tracker, even offline. All configured constraints apply together.
 
-- **Git host (default)** — Use `#` followed by the number, as in the examples below.
-- **Configured external tracker** — Use one exact, case-sensitive `keyPrefixes` entry, the effective `keySeparator` (using the [schema default](../assets/templates/ofidd.schema.json) when omitted), then the number (e.g., `ENG-123`, `T1024` or `FS#123` under the respective configurations). Treat components as literals. Reject host numbers, unconfigured keys and arbitrary text.
+- **Git host (default)** — Use `#` followed by a positive decimal integer (`[1-9][0-9]*`).
+- **External tracker without `keyPattern`** — Use one literal, case-sensitive `keyPrefixes` entry, the effective `keySeparator` (see the [schema default](../assets/templates/ofidd.schema.json)), then a positive decimal integer (e.g., `ENG-123`, `T1024` or `FS#123`).
+- **External tracker with `keyPattern`** — The team owns the regular expression, which must match the full key (e.g., `REQ/2026/42`). If prefixes are configured, start with one exact prefix followed by the separator only when specified. Without prefixes, any specified nonempty separator must occur somewhere in the key.
 
 ```text
 TODO(#142): Replace sequential batch fetch once pagination cursor endpoint lands.
