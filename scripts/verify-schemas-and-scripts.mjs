@@ -245,12 +245,24 @@ for (const badExt of [
 
 // Issue routing belongs to the active shared config, independent of the Git host.
 const trackerBase = { name: "Work queue", keyPrefixes: ["ENG", "INFRA"] };
+const patternTracker = { name: "Requests", keyPattern: "^REQ/2026/[0-9]+$" };
+const invalidRegex = { name: "Invalid", keyPattern: "[unclosed" };
 const trackerCases = [
   trackerBase,
   { ...trackerBase, keySeparator: "-" },
   { name: "T", keyPrefixes: ["T"], keySeparator: "" },
   { name: "项目", keyPrefixes: ["FS"], keySeparator: "#" },
+  patternTracker,
+  { ...patternTracker, keyPattern: "a".repeat(300) },
+  { ...patternTracker, keyPattern: "a\nb|\u0000|\u001f|\u007f|\u0085|\u2028|\u2029" },
+  { name: "Stories", keyPattern: "^sc-[0-9]+$", keySeparator: "-" },
+  { ...patternTracker, keyPrefixes: ["REQ"] },
+  { ...trackerBase, keyPattern: "(ENG|INFRA)#[0-9]+", keySeparator: "#" },
+  { ...patternTracker, keyPattern: ".*", keySeparator: "" },
 ];
+function expectedTracker(tracker) {
+  return { keyPrefixes: null, keyPattern: null, keySeparator: tracker.keyPattern ? null : "-", ...tracker };
+}
 const maxPrefixes = Array.from({ length: 32 }, (_, i) => `A_${String(i).padStart(14, "0")}`);
 const nestedPrefix = "[".repeat(10000) + "0" + "]".repeat(10000);
 const malformedPrefixes = JSON.parse(`[${nestedPrefix},${nestedPrefix}]`);
@@ -259,14 +271,23 @@ for (const [validate, schema, base] of [
   [validateMain, mainSchema, liveConfig],
   [validateExternal, externalSchema, validExternalBase],
 ]) {
-  for (const tracker of [...trackerCases, { name: "🚀".repeat(64), keyPrefixes: maxPrefixes }]) {
+  const applyDefaults = new Ajv2020({ strict: true, useDefaults: true }).compile(schema);
+  for (const tracker of [patternTracker, { ...patternTracker, keyPrefixes: ["REQ"] }]) {
+    const config = { ...base, tracker: { ...tracker } };
+    assert.equal(applyDefaults(config), true);
+    assert.equal(Object.hasOwn(config.tracker, "keySeparator"), false);
+  }
+  for (const tracker of [...trackerCases, invalidRegex,
+    { name: "🚀".repeat(64), keyPrefixes: maxPrefixes }]) {
     assertSchemaParity(validate, schema, { ...base, tracker }, true, `valid tracker ${tracker.name}`);
   }
   assertSchemaParity(validate, schema, { ...base, tracker: { ...trackerBase, keyPrefixes: malformedPrefixes } },
     false, "deeply nested non-string prefixes must fail without recursing into their contents");
   for (const tracker of [
     null, [], "ENG", {}, { name: "Team" }, { keyPrefixes: ["ENG"] },
-    { ...trackerBase, pattern: ".*" },
+    { ...trackerBase, pattern: ".*" }, { keyPattern: ".*" }, { name: "Team", keySeparator: "-" },
+    { ...patternTracker, keyPrefixes: [] },
+    ...[null, 1, ""].map(keyPattern => ({ ...trackerBase, keyPattern })),
     ...[0, "", " ", " Team", "Team ", "a\nb", "a\u0000b", "a\u007fb",
       "\u0085", "a\u0085b", "a\u2028b", "a\u2029b", "🚀".repeat(65)]
       .map(name => ({ ...trackerBase, name })),
@@ -277,7 +298,7 @@ for (const [validate, schema, base] of [
     assertSchemaParity(validate, schema, { ...base, tracker }, false, `invalid tracker ${JSON.stringify(tracker)}`);
   }
 }
-for (const tracker of [trackerBase, null]) {
+for (const tracker of [trackerBase, patternTracker, null]) {
   assertSchemaParity(validateLocal, localSchema, { tracker }, false, "local tracker override");
 }
 
@@ -455,14 +476,23 @@ try {
     const report = inspectSetup(trackerRepo.dir, { targetRef: "v0.2.0" });
     assert.equal(report.state, "outdated");
     assert.equal(report.effective.host, "github");
-    assert.deepEqual(report.effective.tracker, { keySeparator: "-", ...tracker });
+    assert.deepEqual(report.effective.tracker, expectedTracker(tracker));
     assert.deepEqual(report.config.main.value.tracker, tracker);
   }
   writeText(trackerRepo.dir, ".ofidd/config.local.json", JSON.stringify({ tracker: null }));
   const localTracker = inspectSetup(trackerRepo.dir);
   assert.equal(localTracker.state, "broken");
   assert.ok(localTracker.reasons.includes("schema_invalid_local_config"));
-  assert.deepEqual(localTracker.effective.tracker, trackerCases.at(-1));
+  assert.deepEqual(localTracker.effective.tracker, expectedTracker(trackerCases.at(-1)));
+  fs.unlinkSync(path.join(trackerRepo.dir, ".ofidd/config.local.json"));
+  for (const tracker of [{ name: "Missing" }, invalidRegex]) {
+    writeText(trackerRepo.dir, ".ofidd/config.json", JSON.stringify({ ...trackerRepo.cfg, tracker }));
+    const report = inspectSetup(trackerRepo.dir);
+    assert.equal(report.state, "broken");
+    assert.equal(report.config.main.status, "schema_invalid");
+    assert.equal(report.effective, null);
+    if (tracker === invalidRegex) assert.match(report.config.main.errors.join(" "), /tracker\.keyPattern/);
+  }
   const badTracker = { ...trackerBase, keyPrefixes: ["ENG", "ENG"] };
   const badTrackerRepo = seedIntact("bad-tracker", "gitlab", { extraConfig: { tracker: badTracker } });
   const invalidTracker = inspectSetup(badTrackerRepo.dir);
@@ -1825,6 +1855,9 @@ try {
       gitRun(dir, ["commit", "-qam", "Corrupt JSON"]);
       writeText(dir, config, JSON.stringify({ ...cfg, autonomy: { merge: "high" } }));
       gitRun(dir, ["commit", "-qam", "Invalid schema"]);
+      gitRun(dir, ["checkout", "-qb", "invalid-pattern"]);
+      writeText(dir, config, JSON.stringify({ ...cfg, tracker: { name: "Broken", keyPattern: "a)(b" } }));
+      gitRun(dir, ["commit", "-qam", "Invalid tracker pattern"]);
       gitRun(dir, ["checkout", "-q", "stale"]);
 
       const base = inspect("main");
@@ -1846,6 +1879,7 @@ try {
       writeText(dir, local, JSON.stringify({ autonomy: { issue: null, pr: "low", merge: "medium" } }));
       assert.deepEqual(inspect("main").effective.autonomy, { issue: "none", pr: "low", merge: "medium" });
       assertClosed(cli("unknown-base"));
+      assertClosed(cli("invalid-pattern"));
       for (const ref of ["", "stale^", "invalid^", "invalid"]) assertClosed(inspect(ref));
       writeText(dir, local, "{");
       assertClosed(inspect("main"));
@@ -2019,9 +2053,16 @@ try {
       assert.equal(report.activeMode, "external");
       assert.equal(report.state, "up-to-date");
       assert.equal(report.effective.host, "gitlab");
-      assert.deepEqual(report.effective.tracker, { keySeparator: "-", ...tracker });
+      assert.deepEqual(report.effective.tracker, expectedTracker(tracker));
       assert.deepEqual(report.config.external.value.tracker, tracker);
       assert.deepEqual(report.footprintLeaks, []);
+    }
+    for (const tracker of [{ name: "Missing" }, invalidRegex]) {
+      const report = inspectTracker(tracker);
+      assert.equal(report.state, "broken");
+      assert.equal(report.config.external.status, "schema_invalid");
+      assert.equal(report.effective, null);
+      if (tracker === invalidRegex) assert.match(report.config.external.errors.join(" "), /tracker\.keyPattern/);
     }
     const invalidBinding = inspectTracker({ ...trackerBase, keySeparator: "/" });
     assert.equal(invalidBinding.state, "broken");
