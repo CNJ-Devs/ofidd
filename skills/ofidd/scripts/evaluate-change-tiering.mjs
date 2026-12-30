@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { inspectSetup, loadProjectSchemas, validateAgainstSchema } from './inspect-setup.mjs';
+import { inspectSetup, loadProjectSchemas, validateAgainstSchema, validateProjectConfig } from './inspect-setup.mjs';
 import {
   CASE_FOLD, assertValidOutDir, assertSafeRelativeTarget, inspectExistingTarget, isMainScript, isPlainObject,
   readFileNoFollowVerified,
@@ -129,7 +129,7 @@ function governancePaths(ctx, scope, inputs) {
     // Recover usable masking paths even when other fields are corrupt.
     const utf8 = data && isUtf8(data);
     const config = data && parseObject(data);
-    return { config, valid: utf8 && validateAgainstSchema(config, mainSchema).valid };
+    return { config, valid: utf8 && validateProjectConfig(config, mainSchema).valid };
   }
   function gitBytes(ref, file) {
     const entry = gitEntries(git, ref, file).get(file);

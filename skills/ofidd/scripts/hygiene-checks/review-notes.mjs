@@ -554,16 +554,77 @@ function checkNote(ctx, file, body, changed, { invalidated, issueKeys, previous 
   }
 }
 
-// The snapshot inspector exposes the new mode only. Look up the old mode for
-// deletions and type changes against the same comparison tree as the runner.
-function previousRegularFiles(ctx, candidates) {
-  if (!candidates.length || !ctx.repoRoot) return new Set(candidates);
+function gitReader(ctx) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
   }
-  const git = (...args) => execFileSync('git', ['--no-optional-locks', '-C', ctx.repoRoot, ...args],
+  return (...args) => execFileSync('git', ['--no-optional-locks', '-C', ctx.repoRoot, ...args],
     { env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
+}
+
+// The index can contain a leak even when the worktree diff is empty.
+function* stagedSources(ctx) {
+  if (!ctx.repoRoot || ctx.snapshotMode === 'commit') return;
+  const git = gitReader(ctx);
+  // With no explicit base, --cached uses HEAD or the empty tree on an unborn branch.
+  const base = ctx.baseCommit ? [ctx.baseCommit] : [];
+  const diff = ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-relative', '--no-color'];
+  const entries = git(...diff, '--raw', '--no-abbrev', '--diff-filter=AMT', '-z', ...base, '--').split('\0');
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    const [, mode, , oid, status] = entries[i].split(' ');
+    if (mode !== '100644' && mode !== '100755') continue;
+    const path = entries[i + 1];
+    const text = git('cat-file', 'blob', oid);
+    if (text.includes('\0') || !text.includes('@review-note')) continue;
+    let added = null;
+    if (status === 'M') {
+      added = new Set();
+      const patch = git('--literal-pathspecs', ...diff, '--diff-filter=M', '--text', '-U0', '--inter-hunk-context=0',
+        ...base, '--', path);
+      for (const [, start, count = '1'] of patch.matchAll(/(?:^|\n)@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/g)) {
+        const end = Number(start) + Number(count);
+        for (let line = Number(start); line < end; line++) added.add(line);
+      }
+    }
+    yield { path, text, added };
+  }
+}
+
+function externalNotes(ctx, files) {
+  const locations = new Map();
+  function scan(path, text, added) {
+    if (text.includes('\0') || !text.includes('@review-note')) return;
+    for (const [index, line] of text.split(/\r?\n/).entries()) {
+      if ((added === null || added.has(index + 1)) && MARKER.test(line)) {
+        if (!locations.has(path)) locations.set(path, new Set());
+        locations.get(path).add(index + 1);
+      }
+    }
+  }
+  for (const [path, added] of files) {
+    if (added?.size !== 0 && ctx.inspectFile(path).kind === 'file') scan(path, ctx.readFile(path), added);
+  }
+  for (const { path, text, added } of stagedSources(ctx)) scan(path, text, added);
+  const findings = [];
+  const paths = [...locations.keys()];
+  if (ctx.repoRoot) paths.sort();
+  for (const path of paths) {
+    for (const line of [...locations.get(path)].sort((a, b) => a - b)) {
+      findings.push({
+        severity: 'block', path, line, message: 'Added @review-note in external mode.',
+        fix: 'Remove the marker and express the premise in the upstream comment style.',
+      });
+    }
+  }
+  return { status: findings.length ? 'fail' : 'pass', findings };
+}
+
+// The snapshot inspector exposes the new mode only. Look up the old mode for
+// deletions and type changes against the same comparison tree as the runner.
+function previousRegularFiles(ctx, candidates) {
+  if (!candidates.length || !ctx.repoRoot) return new Set(candidates);
+  const git = gitReader(ctx);
   let base = ctx.baseCommit;
   if (ctx.headCommit) base = git('merge-base', base, ctx.headCommit).trim();
   if (!base) {
@@ -589,7 +650,6 @@ export async function run(ctx) {
   const external = ctx.activeMode === 'external';
   if (external && ctx.scope === 'repo') return { status: 'pass', findings: [] };
 
-  const issueKeys = external ? null : configuredIssueKeys(ctx);
   const candidates = [];
   const files = new Map();
   for (const { path, status, addedLines } of ctx.changes ?? []) {
@@ -599,6 +659,8 @@ export async function run(ctx) {
       files.set(path, addedLines === null ? null : new Set(addedLines));
     }
   }
+  if (external) return externalNotes(ctx, files);
+  const issueKeys = configuredIssueKeys(ctx);
   const invalidated = previousRegularFiles(ctx, candidates);
   // Only a valid configured tracker could have exempted an unchanged citation.
   const baseline = previousKeys(ctx, issueKeys);
@@ -613,23 +675,12 @@ export async function run(ctx) {
 
   const findings = [];
   for (const [path, added] of files) {
-    if (!external && /\.(?:md|markdown|mdx)$/i.test(path)) continue;
+    if (/\.(?:md|markdown|mdx)$/i.test(path)) continue;
     if (!recheck && added?.size === 0) continue;
     if (ctx.inspectFile(path).kind !== 'file') continue;
     const text = ctx.readFile(path);
     if (text.includes('\0') || !text.includes('@review-note')) continue;
     const lines = text.split(/\r?\n/);
-    if (external) {
-      for (const [index, line] of lines.entries()) {
-        if ((added === null || added.has(index + 1)) && MARKER.test(line)) {
-          findings.push({
-            severity: 'block', path, line: index + 1, message: 'Added @review-note in external mode.',
-            fix: 'Remove the marker and express the premise in the upstream comment style.',
-          });
-        }
-      }
-      continue;
-    }
     const family = syntaxFor(path);
     let lastReported;
     const jsx = /\.tsx$/i.test(path) ? 'tsx' :
