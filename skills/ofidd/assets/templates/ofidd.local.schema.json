@@ -13,16 +13,6 @@
       "type": "integer",
       "const": 1
     },
-    "autonomy": {
-      "type": ["object", "null"],
-      "description": "Local stage overrides. Use null to clear one inherited stage or the entire map.",
-      "additionalProperties": false,
-      "properties": {
-        "issue": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] },
-        "pr": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] },
-        "merge": { "type": ["string", "null"], "enum": ["none", "low", "medium", null] }
-      }
-    },
     "skills": {
       "type": ["object", "null"],
       "description": "Local override for skill preferences; null clears an inherited entry or the whole map.",

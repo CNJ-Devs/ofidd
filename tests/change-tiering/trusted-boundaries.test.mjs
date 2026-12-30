@@ -73,18 +73,19 @@ describe('trusted governance boundaries', suiteOptions, () => {
     }
   });
 
-  test('autonomy presence and each stage matter, while key order and unrelated fields do not', async t => {
+  test('skill preferences and key order do not change governance', async t => {
     const { git, temp, prepare } = fixture(t, { config: null });
     const original = JSON.parse(read(temp, config));
-    for (const [autonomy, changed] of [
-      [{}, true], [{ issue: 'low' }, true], [{ issue: 'low', pr: 'medium' }, true],
-      [{ issue: 'low', pr: 'medium', merge: 'none' }, true],
-      [{ merge: 'none', pr: 'medium', issue: 'low' }, false], [undefined, true],
+    for (const skills of [
+      { alpha: 'enabled', beta: 'declined' },
+      { beta: 'declined', alpha: 'enabled' },
+      undefined,
     ]) {
-      write(temp, config, { ...original, autonomy });
+      write(temp, config, { ...original, skills });
       const result = await prepare({ base: 'HEAD' });
-      assert.deepEqual(result.governanceModifiedFiles, changed ? [config] : []);
-      commit(git, 'switch authority');
+      assert.deepEqual(result.governanceModifiedFiles, []);
+      assert.equal(result.governanceModified, false);
+      commit(git, 'update skill preferences');
     }
   });
 
