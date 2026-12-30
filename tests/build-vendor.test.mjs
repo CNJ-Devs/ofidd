@@ -22,7 +22,7 @@ test('vendor check detects drift, missing files and extras without rewriting the
   }
   run(0);
   run(0, '--check');
-  for (const file of ['acorn.mjs', 'ignore.mjs', 'MANIFEST.json']) {
+  for (const file of ['acorn.mjs', 'ajv.mjs', 'ignore.mjs', 'MANIFEST.json']) {
     const target = path.join(temp, dir, file);
     const original = fs.readFileSync(path.join(root, dir, file));
     assert.deepEqual(fs.readFileSync(target), original);
