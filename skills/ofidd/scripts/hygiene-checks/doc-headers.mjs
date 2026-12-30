@@ -1,3 +1,4 @@
+import { headerLines } from '../utils/markdown.mjs';
 import { posix } from 'node:path';
 import { createBaselineReader, createGitReader, readStagedDiff, records } from '../utils/git.mjs';
 import { DEFAULT_TEMPLATES_DIR, assertValidOutDir, readFileNoFollowVerified } from '../render-templates.mjs';
@@ -59,25 +60,6 @@ function headerFields() {
   return new Map(fields.map(field => [field.toLowerCase(), field]));
 }
 
-function frontmatterEnd(lines) {
-  const marker = lines[0].trimEnd();
-  if (marker !== '---' && marker !== '+++') return 0;
-  const end = lines.findIndex((line, i) => i > 0 &&
-    (line.trimEnd() === marker || (marker === '---' && line.trimEnd() === '...')));
-  return end + 1;
-}
-
-function headerStart(lines, start) {
-  while (start < lines.length && !lines[start].trim()) start++;
-  if (start < lines.length && /^ {0,3}#\s+/.test(lines[start])) {
-    start++;
-  } else if (start + 1 < lines.length && /^ {0,3}\S/.test(lines[start]) && /^ {0,3}=+\s*$/.test(lines[start + 1])) {
-    start += 2;
-  }
-  while (start < lines.length && !lines[start].trim()) start++;
-  return start;
-}
-
 function parseField(line, fields) {
   const colon = line.indexOf(':');
   if (colon < 0) return null;
@@ -104,57 +86,13 @@ function unfilled(value) {
   return !text || (/^<[^<>]*>$/.test(text) && !autolink.test(text));
 }
 
-const SECTION = /^(?:#{1,6}(?:\s|$)|~~~|```|=+$|-+$|([*_-])(?:[ \t]*\1){2,}$)/;
-const HTML_BLOCK = /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i;
 const BULLET = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 
 function headerText(line) {
   const inner = line.replace(/^ {0,3}>[ \t]?/, '');
   const text = inner.replace(/^ {0,3}/, '').trimEnd();
-  const listItem = !SECTION.test(text) && BULLET.test(text);
+  const listItem = BULLET.test(text);
   return { line: listItem ? text.replace(BULLET, '') : text, listItem, quoted: inner !== line, indented: /^\s/.test(inner) };
-}
-
-// Comments may span blocks. Inline code may only hide text within a single block.
-function maskInline(lines, start, codeContinuations) {
-  let inComment = false;
-  while (start < lines.length) {
-    const first = headerText(lines[start]);
-    let end = start + 1;
-    if (first.line && !SECTION.test(first.line) && !HTML_BLOCK.test(first.line)) {
-      while (end < lines.length) {
-        const { line, listItem, quoted } = headerText(lines[end]);
-        if (!line || listItem || (quoted && (!first.quoted || /^>/.test(line))) ||
-            SECTION.test(line) || HTML_BLOCK.test(line)) break;
-        end++;
-      }
-    }
-    let block = lines.slice(start, end).join('\n');
-    if (inComment) {
-      const close = block.indexOf('-->');
-      inComment = close < 0;
-      const after = inComment ? block.length : close + 3;
-      block = block.slice(0, after).replace(/[^\n]+/g, '') + block.slice(after);
-    }
-    let row = start;
-    let nextBreak = block.indexOf('\n');
-    // Consume escapes outside spans only. A matching backtick run always ends an open span.
-    const masked = block.replace(/\\[\\`<]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!--[\s\S]*?(?:(-->)|$)/g,
-      (match, ticks, close, offset) => {
-        if (ticks) {
-          while (nextBreak >= 0 && nextBreak < offset + match.length) {
-            row++;
-            if (nextBreak >= offset) codeContinuations.add(row);
-            nextBreak = block.indexOf('\n', nextBreak + 1);
-          }
-          return ticks + match.replace(/^((?: {0,3}>[ \t]?)?[ \t]*)\S[^\n]*/gm, '$1x');
-        }
-        if (!match.startsWith('<!--')) return match;
-        inComment = !close;
-        return match.replace(/[^\n]+/g, '');
-      });
-    for (const line of masked.split('\n')) lines[start++] = line;
-  }
 }
 
 function damagedLabel(line, fields, hasField, nextField) {
@@ -174,12 +112,12 @@ function damagedLabel(line, fields, hasField, nextField) {
 }
 
 // A later field can identify a damaged first label, but cannot start a header after prose.
-function damagedHeaderEnd(lines, start, fields, endLine, hasField) {
+function damagedHeaderEnd(lines, start, fields, endLine, hasField, boundaries) {
   let gap = hasField;
   let tentative = false;
   for (let i = start; i < lines.length; i++) {
     const { line } = headerText(lines[i]);
-    if (SECTION.test(line) || HTML_BLOCK.test(line)) break;
+    if (boundaries.has(i)) break;
     if (!line) {
       if (!hasField) break;
       gap = true;
@@ -209,11 +147,7 @@ function damagedHeaderEnd(lines, start, fields, endLine, hasField) {
 function parseHeader(text, fields) {
   // Retain physical line offsets for both findings and Git hunk attribution.
   const original = text.split('\n');
-  const offset = frontmatterEnd(original);
-  const lines = original.slice();
-  const codeContinuations = new Set();
-  if (text.includes('`') || text.includes('<!--')) maskInline(lines, offset, codeContinuations);
-  const start = headerStart(lines, offset);
+  const { lines, start, codeContinuations, boundaries } = headerLines(text);
   const seen = new Map();
   const occurrences = [];
   let current;
@@ -232,10 +166,10 @@ function parseHeader(text, fields) {
       if (seen.has(field.name)) duplicate ??= current;
       else seen.set(field.name, current);
     } else if (!current) {
-      if (seen.size < fields.size) endLine = damagedHeaderEnd(lines, i, fields, endLine, seen.size > 0);
+      if (seen.size < fields.size) endLine = damagedHeaderEnd(lines, i, fields, endLine, seen.size > 0, boundaries);
       break;
     } else {
-      if ((quoted && (!current.quoted || /^>/.test(line))) || listItem || SECTION.test(line) || HTML_BLOCK.test(line)) break;
+      if ((quoted && (!current.quoted || /^>/.test(line))) || listItem || boundaries.has(i)) break;
       if (seen.size === fields.size && current.value && !indented && !codeContinuations.has(i)) break;
       current.value += ' ' + line;
       current.end = i + 1;
