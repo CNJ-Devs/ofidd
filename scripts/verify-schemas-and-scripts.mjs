@@ -1602,6 +1602,7 @@ try {
   const contractPaths = [
     "skills/ofidd/assets/templates/ofidd.schema.json", "skills/ofidd/assets/templates/ofidd.local.schema.json",
     "skills/ofidd/assets/templates/ofidd.external.schema.json",
+    "skills/ofidd/assets/templates/ofidd.change-tiering-policy.schema.json",
     "skills/ofidd/assets/templates/ofidd.gitignore", "skills/ofidd/assets/templates/labels.yml",
     "skills/ofidd/scripts/render-templates.mjs",
   ];
