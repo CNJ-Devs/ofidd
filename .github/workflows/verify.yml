@@ -22,6 +22,9 @@ jobs:
         with:
           node-version: 20
 
+      - name: Install build & verification devDependencies
+        run: npm ci
+
       - name: Run Trust Gates baseline
         run: npx --yes --package=https://github.com/CNJ-Devs/trust-gates/archive/fbd28200a42ac6331007d18ffc3a03dab3b7dd99.tar.gz -- trust-gates-run --repo .
 

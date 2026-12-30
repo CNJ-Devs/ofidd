@@ -3,6 +3,14 @@ set -euo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+if [[ -d node_modules/esbuild ]]; then
+  node scripts/build-vendor.mjs --check
+  node --test tests/build-vendor.test.mjs
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  echo "Missing esbuild in CI. Run npm ci before verification." >&2
+  exit 1
+fi
+
 tmp_ajv="$(mktemp -d)"
 tmp_ofidd_home="$(mktemp -d "${HOME}/.ofidd-verify-default-home-XXXXXX")"
 trap 'rm -rf "$tmp_ajv" "$tmp_ofidd_home"' EXIT

@@ -9,12 +9,15 @@ node --check skills/ofidd/scripts/run-rollback-check.mjs
 node --check skills/ofidd/scripts/rollback-check-worker.mjs
 node --check skills/ofidd/scripts/check-hygiene.mjs
 node --check skills/ofidd/scripts/evaluate-change-tiering.mjs
-for check in skills/ofidd/scripts/utils/*.mjs skills/ofidd/scripts/hygiene-checks/*.mjs tests/hygiene/*.test.mjs tests/change-tiering/*.mjs; do
+for check in skills/ofidd/scripts/utils/*.mjs skills/ofidd/scripts/utils/vendor/*.mjs skills/ofidd/scripts/hygiene-checks/*.mjs tests/hygiene/*.test.mjs tests/change-tiering/*.mjs; do
   node --check "$check"
 done
 node --check skills/ofidd/assets/templates/rollback-check.mjs
 node --check .ofidd/scripts/rollback-check.mjs
 node --check scripts/verify-schemas-and-scripts.mjs
+node --check scripts/build-vendor.mjs
+node --check tests/build-vendor.test.mjs
+node scripts/build-vendor.mjs --verify
 bash -n scripts/verify-templates.sh
 bash -n scripts/verify-schemas-and-scripts.sh
 ruby -c scripts/verify-yaml-and-skills.rb >/dev/null
