@@ -7,3 +7,10 @@ export default function checkRollback({ base, head, files }) {
   // }
   return { required: false, reasons: [] };
 }
+
+// Optional deterministic check (sync or async) for required rollback.
+// Return only `{ verified: boolean, reasons?: string[] }` with non-empty trimmed reasons.
+// Omit this export when no check is available to keep the rollback floor high.
+// export async function verifyRollback({ base, head, files }) {
+//   return { verified: await recoveryTest({ base, head, files }) };
+// }

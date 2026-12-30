@@ -578,7 +578,7 @@ function applySemanticRollback(rollback, required) {
   return { ...rollback, required: true, reasons: [...rollback.reasons, 'semantic_rollback_required'] };
 }
 
-async function collect(ctx) {
+async function collect(ctx, { forceVerify = false, validateSnapshot } = {}) {
   const { scope, options } = ctx;
   const inputs = governanceInputs(ctx, scope, options);
   const { policy, policyPath } = inputs;
@@ -597,19 +597,31 @@ async function collect(ctx) {
     governanceModified: governanceModifiedFiles.length > 0,
     governanceModifiedFiles,
   };
-  const rollback = governance.governanceSource === 'trusted_base'
-    ? await runTrustedRollbackCheck(inputs, { base: options.base, head: options.head ?? null, files }, options.prBodyFile)
-    : await runInspectedRollbackCheck(ctx.root, ctx.git, ctx.setup, scope, { ...options, files });
   const protectedPaths = protectedMatches(policy, packet.units);
   const questions = policy.dimensions.map(({ id, question, criteria }) => ({ id, question, criteria }));
-  const signature = digest(json([ctx.root, scope, governance, policyPath, policy, packet, patch, changes?.changeDigest, rollback]));
-  return { scope, governance, policy, packet, patch, mask, files: changes?.files, rollback, protectedPaths, questions, signature };
+  const snapshot = { scope, governance, policy, packet, patch, mask, files: changes?.files, protectedPaths, questions };
+  // Only the trigger is bound. Recovery readiness can change between prepare and score.
+  function onTrigger(trigger) {
+    snapshot.signature = digest(json([ctx.root, scope, governance, policyPath, policy, packet, patch, changes?.changeDigest, trigger]));
+    validateSnapshot?.(snapshot);
+  }
+  const rollback = governance.governanceSource === 'trusted_base'
+    ? await runTrustedRollbackCheck(inputs, { base: options.base, head: options.head ?? null, files },
+      options.prBodyFile, { repoRoot: ctx.root, forceVerify, onTrigger })
+    : await runInspectedRollbackCheck(ctx.root, ctx.git, ctx.setup, scope, { ...options, files, forceVerify, onTrigger });
+  return { ...snapshot, rollback };
+}
+
+function rejectSelfAttestation(options) {
+  if (Object.hasOwn(options, 'rollbackVerified')) throw new Error('rollbackVerified is unsupported. Configure verifyRollback instead.');
 }
 
 export async function prepareChangeTiering(repoDir, options = {}) {
+  rejectSelfAttestation(options);
   const ctx = context(repoDir, options);
-  const { packet, patch, scope, governance, mask, files, rollback, protectedPaths, questions, signature } = await collect(ctx);
   const rollbackRequired = options.rollbackRequired === true;
+  const { packet, patch, scope, governance, mask, files, rollback, protectedPaths, questions, signature } =
+    await collect(ctx, { forceVerify: rollbackRequired });
   const summary = { ...packet, ...governance, protectedPaths, rollback: applySemanticRollback(rollback, rollbackRequired) };
   if (!questions.length) {
     return { ...summary, needsEvaluator: false, tier: 'high', reason: 'unconfigured_change_tiering_policy' };
@@ -681,22 +693,28 @@ function validateAnswers(answers, questions, units) {
 }
 
 export async function scoreChangeTiering(repoDir, options = {}) {
+  rejectSelfAttestation(options);
   const runDir = assertValidOutDir(options.runDir);
   const ctx = context(repoDir, options, runDir);
   const { saved } = ctx;
-  const { answers, rollbackVerified, keepSnapshot } = options;
+  const { answers, keepSnapshot } = options;
   const prepared = JSON.parse(readFileNoFollowVerified(runDir, 'packet.json'));
   const preparedQuestions = JSON.parse(readFileNoFollowVerified(runDir, 'questions.json'));
   const errors = validateAnswers(answers, preparedQuestions, prepared.units);
   if (errors.length) return invalid(errors);
-  const { packet, governance, policy, questions, patch, protectedPaths, rollback: mechanical, mask, signature } = await collect(ctx);
-  const rollback = applySemanticRollback(mechanical, saved.rollbackRequired || options.rollbackRequired === true);
-  const bound = mask && digest(json([signature, mirrorDigest(runDir, mask), saved.rollbackRequired]));
-  if (!questions.length || bound !== saved.signature || readFileNoFollowVerified(runDir, 'packet.json') !== json(packet) ||
-      readFileNoFollowVerified(runDir, 'questions.json') !== json(questions) ||
-      readFileNoFollowVerified(runDir, 'changes.patch') !== patch) {
-    throw new Error('Prepared inputs changed. Run prepare again.');
-  }
+  const forceVerify = saved.rollbackRequired === true || options.rollbackRequired === true;
+  const { packet, governance, policy, protectedPaths, rollback: mechanical } = await collect(ctx, {
+    forceVerify,
+    validateSnapshot({ signature, mask, packet, questions, patch }) {
+      const bound = mask && digest(json([signature, mirrorDigest(runDir, mask), saved.rollbackRequired]));
+      if (!questions.length || bound !== saved.signature || readFileNoFollowVerified(runDir, 'packet.json') !== json(packet) ||
+          readFileNoFollowVerified(runDir, 'questions.json') !== json(questions) ||
+          readFileNoFollowVerified(runDir, 'changes.patch') !== patch) {
+        throw new Error('Prepared inputs changed. Run prepare again.');
+      }
+    },
+  });
+  const rollback = applySemanticRollback(mechanical, forceVerify);
   const hits = new Map(answers.dimensions.filter(item => item.hit).map(item => [item.id, item]));
   const dimensions = policy.dimensions.filter(item => hits.has(item.id))
     .map(({ id, tier }) => ({ ...hits.get(id), tier }));
@@ -710,8 +728,8 @@ export async function scoreChangeTiering(repoDir, options = {}) {
     reasons.push('uncovered_units');
   }
   if (rollback.required) {
-    signals.push(rollbackVerified === true ? 'medium' : 'high');
-    reasons.push(rollbackVerified === true ? 'rollback_verified' : 'rollback_unverified');
+    signals.push(rollback.verified === true ? 'medium' : 'high');
+    reasons.push(rollback.verified === true ? 'rollback_verified' : 'rollback_unverified');
   }
   const tier = signals.includes('high') ? 'high' : signals.includes('medium') ? 'medium' : 'low';
   if (!keepSnapshot) {
@@ -723,7 +741,7 @@ export async function scoreChangeTiering(repoDir, options = {}) {
 }
 
 const USAGE = `Usage: evaluate-change-tiering.mjs prepare [--base <ref> [--head <ref>]]
-       evaluate-change-tiering.mjs score --run-dir <dir> [--answers <file>|-] [--rollback-verified] [--keep-snapshot]
+       evaluate-change-tiering.mjs score --run-dir <dir> [--answers <file>|-] [--keep-snapshot]
 Both:  [--rollback-required] [--repo <path>] [--entrypoint <path>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>]
 Read questions.json, packet.json, changes.patch and repo/ from the run directory. Answer each question once.
 Partition all D# IDs between coveredUnits and uncoveredUnits. Cite covered D# IDs for each hit.
@@ -736,7 +754,7 @@ async function main() {
       repo: { type: 'string', default: '.' }, base: { type: 'string' }, head: { type: 'string' },
       entrypoint: { type: 'string' }, 'in-repo': { type: 'boolean' }, external: { type: 'boolean' },
       'external-dir': { type: 'string' }, remote: { type: 'string' }, 'run-dir': { type: 'string' },
-      'rollback-required': { type: 'boolean' }, answers: { type: 'string' }, 'rollback-verified': { type: 'boolean' }, 'keep-snapshot': { type: 'boolean' },
+      'rollback-required': { type: 'boolean' }, answers: { type: 'string' }, 'keep-snapshot': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -756,7 +774,7 @@ async function main() {
     result = invalid([`Cannot read answers: ${err.message}`]);
   }
   result ??= await scoreChangeTiering(values.repo, {
-    ...options, runDir: values['run-dir'], rollbackVerified: values['rollback-verified'], keepSnapshot: values['keep-snapshot'],
+    ...options, runDir: values['run-dir'], keepSnapshot: values['keep-snapshot'],
   });
   if (result.validationErrors) process.exitCode = 2;
   console.log(JSON.stringify(result));

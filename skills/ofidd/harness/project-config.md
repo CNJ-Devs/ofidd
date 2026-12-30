@@ -117,7 +117,7 @@ In addition to the repository rules entrypoint above, a developer may maintain o
 
 ## 8. Rollback-Check Script
 
-A repository (or an external binding) may maintain one deterministic check for [rollback and recovery evidence](../references/evidence-trail.md#rollback-and-recovery).
+A repository (or an external binding) may maintain one deterministic check for [rollback and recovery evidence](../references/evidence-trail.md#rollback-and-recovery). The check may export a deterministic `verifyRollback` function to confirm recovery readiness, which otherwise remains unverified (§9).
 
 - **Discovery**: Use `rollbackCheckScript` from `<state-root>/config.json` when declared (disabling default auto-discovery); otherwise auto-discover `<state-root>/scripts/rollback-check.mjs` if present, or skip cleanly if neither exists.
   - *In-repo*: `rollbackCheckScript` is repo-relative, must be readable and non-gitignored (never set in `.ofidd/config.local.json`), and must not collide with the canonical agent entrypoint, the configured or default rules file, or OFIDD-managed/reserved paths; any violation (or missing declared, unsafe, or unreadable target) fails closed as `broken` per §5.
@@ -138,7 +138,7 @@ Owners may define an optional [change tiering policy](../assets/templates/ofidd.
 
 - **Discovery** — Resolve `changeTieringPolicyFile` from the active `config.json` relative to the repository root in-repo or to `<external-dir>` externally. Only when omitted, look for `<state-root>/change-tiering-policy.json`. Absence of the default is valid. In-repo the policy must be tracked, non-ignored, and independent of local overrides.
 - **Safety** — Require a readable, regular file with no symlink components. Keep it separate from the canonical entrypoint, configuration, rules and overlays, rollback check, managed templates, and reserved paths (§§1–2). A missing declared file, unsafe path, or invalid policy makes setup `broken`. External sandbox read denial makes it `blocked`.
-- **Evaluation** — Use the highest applicable tier across matched questions, protected path floors, and rollback requirements. Required rollback sets a floor of `medium` after verification and `high` until then. Assign `high` for an absent policy, no questions, or any uncovered or unmatched changed file. Keep raw policy mappings outside the independent evaluator’s read-only view.
+- **Evaluation** — Use the highest applicable tier across matched questions, protected path floors, and rollback requirements. For required rollback, only successful deterministic verification by `verifyRollback` lowers the floor from `high` to `medium`. An absent, failing, or invalid verifier keeps it `high`. Assign `high` for an absent policy, no questions, or any uncovered or unmatched changed file. Keep raw policy mappings outside the independent evaluator’s read-only view.
 - **Ownership** — Initialization, upgrade, and repair preserve existing policy content and valid configuration. Migrate only explicitly confirmed items without overwriting (§1). Propose newly uncovered domains in separate Issues under [Issue Governance](../references/issue-governance.md), applying [external adaptations](external-mode.md) where applicable. Never silently change or weaken policy in an unrelated diff.
 
 ## 10. Per-Stage Execution Authorization & Circuit Breakers

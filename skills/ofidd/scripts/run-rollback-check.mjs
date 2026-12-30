@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Writable } from 'node:stream';
-import { pathToFileURL } from 'node:url';
+import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 import { buildSanitizedGitEnv, inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema } from './inspect-setup.mjs';
-import { withCapturedOutput } from './output-capture.mjs';
+import { sanitizeErrorMessage, validateCheckResult } from './rollback-check-worker.mjs';
 import {
   CASE_FOLD, assertSafeRelativeTarget, assertValidOutDir, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
 } from './render-templates.mjs';
@@ -558,33 +558,117 @@ function collectChangedFiles(git, scope, files) {
 
 let checkOutput = process.stderr;
 
-function validateCheckResult(result) {
-  if (
-    result === null || typeof result !== 'object' ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(result))
-  ) {
-    throw new Error('Expected a plain rollback-check result object');
+// Validate the worker's report against the decision made in the parent.
+function verificationReport(report, configured, shouldVerify) {
+  if (!report || report.configured !== configured) throw new Error('Inconsistent rollback verifier configuration');
+  if (Object.keys(report).some(key => !['configured', 'status', 'reasons'].includes(key))) {
+    throw new Error('Unexpected rollback verification report field');
   }
-  const { required, reasons } = result;
-  if (typeof required !== 'boolean' || !Array.isArray(reasons) || (required && !reasons.length)) {
-    throw new Error('Expected boolean required and a reasons array with at least one reason when required');
+  const { status, reasons } = report;
+  const expected = !shouldVerify ? ['not_run'] : !configured ? ['absent'] : ['verified', 'failed', 'invalid', 'error'];
+  if (!expected.includes(status)) throw new Error('Unexpected rollback verification status');
+  if (!Array.isArray(reasons)) throw new Error('Missing rollback verification reasons');
+  if (reasons.some(reason => typeof reason !== 'string' || !reason || reason !== reason.trim())) {
+    throw new Error('Invalid rollback verification reason');
   }
-  for (const reason of reasons) {
-    if (typeof reason !== 'string' || !reason || reason !== reason.trim()) {
-      throw new Error('Expected non-empty trimmed rollback-check reasons');
-    }
-  }
-  return { required, reasons };
+  if ((!shouldVerify || !configured) && reasons.length) throw new Error('Unexpected reasons for inactive rollback verification');
+  if (['invalid', 'error'].includes(status) && reasons.length !== 1) throw new Error('Expected one rollback verification diagnostic');
+  return { configured, status, reasons };
 }
 
-async function invokeCheck(scriptRoot, scriptPath, input) {
-  return withCapturedOutput(async () => {
-    const { state, absTarget } = inspectExistingTarget(scriptRoot, scriptPath);
-    if (state !== 'file') throw new Error(`Unsafe rollback check: ${scriptPath} (${state})`);
-    const mod = await import(pathToFileURL(absTarget).href);
-    if (typeof mod.default !== 'function') throw new Error('Expected a default rollback-check function');
-    return validateCheckResult(await mod.default(input));
-  }, checkOutput);
+function captureDiagnostics(stream) {
+  const decoder = new StringDecoder('utf8');
+  let flushed = false;
+  function flush() {
+    if (flushed) return;
+    flushed = true;
+    const tail = decoder.end();
+    if (tail) checkOutput.write(tail);
+  }
+  stream.on('data', chunk => {
+    const text = decoder.write(chunk);
+    if (text) checkOutput.write(text);
+  });
+  stream.once('end', flush);
+  return flush;
+}
+
+// A new process gives every invocation a fresh module graph and captures inherited file descriptors.
+function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onTrigger, prBodyFile, external, trusted }) {
+  if (!path.isAbsolute(repoRoot)) throw new Error('Expected an absolute repository root for the rollback check');
+  const target = inspectExistingTarget(scriptRoot, scriptPath);
+  if (target.state !== 'file') throw new Error(`Unsafe rollback check: ${scriptPath} (${target.state})`);
+  return new Promise((resolve, reject) => {
+    const child = fork(new URL('./rollback-check-worker.mjs', import.meta.url), [], {
+      cwd: repoRoot, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    const flushStdout = captureDiagnostics(child.stdout);
+    const flushStderr = captureDiagnostics(child.stderr);
+    let trigger, verification, failure, configured, shouldVerify, timer, cleanupSignal;
+    let drainTimer, settled = false;
+
+    // Allow a final report's diagnostics to drain. A hook may keep a timer open or ignore termination.
+    function terminate() {
+      if (child.kill('SIGTERM')) cleanupSignal = 'SIGTERM';
+      timer = setTimeout(() => {
+        if (child.kill('SIGKILL')) cleanupSignal = 'SIGKILL';
+      }, 500).unref();
+    }
+    function abort(error) {
+      failure ??= error;
+      if (!timer) terminate();
+    }
+    child.on('error', abort);
+    child.on('message', message => {
+      if (failure || settled) return;
+      try {
+        if (!message || typeof message !== 'object') throw new Error('Invalid rollback worker message');
+        if (verification) throw new Error('Duplicate rollback worker report');
+        if (message.error !== undefined) {
+          failure ??= new Error(message.error);
+        } else if (!trigger) {
+          if (typeof message.configured !== 'boolean') throw new Error('Missing rollback verifier configuration');
+          configured = message.configured;
+          trigger = triggerResult(scriptPath, validateCheckResult(message.check), prBodyFile, external);
+          onTrigger?.(trigger);
+          shouldVerify = trigger.required || forceVerify === true;
+          child.send(shouldVerify);
+          return;
+        } else {
+          verification = verificationReport(message.verification, configured, shouldVerify);
+        }
+        timer = setTimeout(terminate, 500).unref();
+      } catch (error) {
+        abort(error);
+      }
+    });
+    function settle(code, signal) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(drainTimer);
+      flushStdout();
+      flushStderr();
+      const cleanedUp = signal && signal === cleanupSignal;
+      if (!verification || (code !== 0 && !cleanedUp) || failure) {
+        const error = failure ?? new Error(`Rollback check exited unexpectedly (${signal ?? code})`);
+        if (!shouldVerify || !configured) return reject(error);
+        verification = { configured: true, status: 'error', reasons: [sanitizeErrorMessage(error, scriptRoot)] };
+      }
+      resolve({ ...trigger, verified: verification.status === 'verified', verification });
+    }
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      // A detached descendant can keep the pipes open long after the worker exits.
+      drainTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle(code, signal);
+      }, 250).unref();
+    });
+    child.once('close', settle);
+    child.send({ scriptRoot, scriptPath, input, trusted });
+  });
 }
 
 const RECOVERY_HEADING = /^ {0,3}##\s+Rollback\s*\/\s*Recovery(?:\s*\(optional\))?(?:[ \t]+#+[ \t]*)?\s*$/i;
@@ -651,20 +735,25 @@ function inspectRecoverySection(markdown) {
   return { hasHeading, hasNote: false };
 }
 
-function hasRecoveryNote(markdown) {
-  return inspectRecoverySection(markdown).hasNote;
+function noCheck({ forceVerify, onTrigger }) {
+  const trigger = { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
+  onTrigger?.(trigger);
+  return {
+    ...trigger, verified: false,
+    verification: { configured: false, status: forceVerify === true ? 'absent' : 'not_run', reasons: [] },
+  };
 }
 
-function inRepoResult(scriptPath, { required, reasons }, prBodyFile) {
-  const prBodyChecked = required && prBodyFile !== undefined;
-  const prBodyValid = prBodyChecked ? hasRecoveryNote(fs.readFileSync(prBodyFile, 'utf8')) : null;
-  return { configured: true, scriptPath, required, reasons, prBodyChecked, prBodyValid };
+function triggerResult(scriptPath, check, prBodyFile, external) {
+  const recovery = check.required && prBodyFile !== undefined
+    ? inspectRecoverySection(fs.readFileSync(prBodyFile, 'utf8')) : null;
+  // External repositories can use upstream-native headings subject to semantic review.
+  const prBodyChecked = recovery !== null && (!external || recovery.hasHeading);
+  return { configured: true, scriptPath, ...check, prBodyChecked, prBodyValid: prBodyChecked ? recovery.hasNote : null };
 }
 
-export async function runTrustedRollbackCheck({ rollbackPath, rollbackFiles }, input, prBodyFile) {
-  if (!rollbackFiles.size) {
-    return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
-  }
+export async function runTrustedRollbackCheck({ rollbackPath, rollbackFiles }, input, prBodyFile, options = {}) {
+  if (!rollbackFiles.size) return noCheck(options);
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ofidd-rollback-'));
   try {
     for (const [relative, bytes] of rollbackFiles) {
@@ -672,7 +761,7 @@ export async function runTrustedRollbackCheck({ rollbackPath, rollbackFiles }, i
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       fs.writeFileSync(target, bytes, { flag: 'wx', mode: 0o400 });
     }
-    return inRepoResult(rollbackPath, await invokeCheck(dir, rollbackPath, input), prBodyFile);
+    return await invokeCheck(dir, rollbackPath, input, { ...options, prBodyFile, trusted: true, external: false });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -690,7 +779,7 @@ export async function runRollbackCheck(repoDir, options = {}) {
 }
 
 export async function runInspectedRollbackCheck(realRoot, git, setup, scope, options) {
-  const { base, head, files, prBodyFile, templatesDir } = options;
+  const { base, head, files, prBodyFile, templatesDir, forceVerify, onTrigger } = options;
   const normalizedFiles = files === undefined ? undefined : normalizeFilePaths(files);
   const { activeMode, state, reasons: setupReasons, config, external: externalMeta, rollbackCheckScript } = setup;
 
@@ -710,7 +799,7 @@ export async function runInspectedRollbackCheck(realRoot, git, setup, scope, opt
     }
     // Never execute rollback modules from an unbound/uninitialized external workspace.
     if (config.external.status !== 'valid' || !setup.intact) {
-      return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
+      return noCheck(options);
     }
     if (externalMeta.remoteAmbiguous) {
       throw new Error('ambiguous_remote: pass --remote <name> to select the canonical binding');
@@ -719,28 +808,14 @@ export async function runInspectedRollbackCheck(realRoot, git, setup, scope, opt
     if (status === 'sandbox_blocked' || status === 'missing' || status === 'unsafe') {
       throw new Error(`${status}_rollback_check_script: ${scriptPath}`);
     }
-    if (status === 'none') {
-      return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
-    }
+    if (status === 'none') return noCheck(options);
     const scriptRoot = assertValidOutDir(externalMeta.externalDir);
-    const { required, reasons } = await invokeCheck(scriptRoot, scriptPath, input());
-    // On external non-OFIDD repos, validate the OFIDD heading when present; otherwise defer
-    // upstream-native recovery heading validation to semantic review instead of false-failing.
-    let prBodyChecked = false;
-    let prBodyValid = null;
-    if (required && prBodyFile !== undefined) {
-      const recovery = inspectRecoverySection(fs.readFileSync(prBodyFile, 'utf8'));
-      if (recovery.hasHeading) {
-        prBodyChecked = true;
-        prBodyValid = recovery.hasNote;
-      }
-    }
-    return { configured: true, scriptPath, required, reasons, prBodyChecked, prBodyValid };
+    return invokeCheck(scriptRoot, scriptPath, input(), { repoRoot: realRoot, forceVerify, onTrigger, prBodyFile, external: true });
   }
 
   if (scope?.baseCommit) {
     const trusted = readTrustedGovernance(git, scope.baseCommit, templatesDir, setup.entrypoint.path);
-    return runTrustedRollbackCheck(trusted, input(), prBodyFile);
+    return runTrustedRollbackCheck(trusted, input(), prBodyFile, { repoRoot: realRoot, forceVerify, onTrigger });
   }
   for (const file of [config.main, config.local]) {
     if (['unsafe', 'invalid_json', 'schema_invalid'].includes(file.status)) {
@@ -757,21 +832,19 @@ export async function runInspectedRollbackCheck(realRoot, git, setup, scope, opt
   if (status === 'missing' || status === 'unsafe') {
     throw new Error(`${status}_rollback_check_script: ${scriptPath}`);
   }
-  if (status === 'none') {
-    return { configured: false, scriptPath: null, required: false, reasons: [], prBodyChecked: false, prBodyValid: null };
-  }
+  if (status === 'none') return noCheck(options);
 
-  return inRepoResult(scriptPath, await invokeCheck(realRoot, scriptPath, input()), prBodyFile);
+  return invokeCheck(realRoot, scriptPath, input(), { repoRoot: realRoot, forceVerify, onTrigger, prBodyFile });
 }
 
 const USAGE = `Usage: run-rollback-check.mjs [--repo <dir>] [--base <ref> [--head <ref>]] [--files-json <json-array>]
   [--pr-body-file <path>] [--entrypoint <relPath>] [--target-ref <ref>] [--templates-dir <dir>]
   [--recorded-templates-dir <dir>] [--in-repo | --external] [--external-dir <dir>] [--remote <name>] [-h|--help]
-Imports the repository or external rollback check and calls its default export with { base, head, files } (Node.js >= 20).`;
+Calls the default check and, when required, optional verifyRollback with { base, head, files } (Node.js >= 20).`;
 
 async function main() {
   let diagnostics = '';
-  checkOutput = new Writable({ write(chunk, _, done) { diagnostics += chunk; done(); } });
+  checkOutput = new Writable({ decodeStrings: false, write(chunk, _, done) { diagnostics += chunk; done(); } });
   try {
     const { values } = parseArgs({
       strict: true,
