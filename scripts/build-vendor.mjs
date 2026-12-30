@@ -68,16 +68,19 @@ function notices(inputs) {
     if (!bytesInOutput || file === '<stdin>') continue;
     const dir = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1];
     if (!dir) throw new Error(`Missing package for ${file}`);
-    dirs.add(path.resolve(root, dir));
+    dirs.add(path.relative(root, path.resolve(root, dir)).split(path.sep).join('/'));
   }
-  for (const dir of [...dirs].sort()) {
+  for (const rel of [...dirs].sort()) {
+    const dir = path.join(root, rel);
     const { name, version, license, licenses } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
-    const file = fs.readdirSync(dir).find(file => /^license(?:-mit|\.md)?$/i.test(file));
+    const file = fs.readdirSync(dir).sort().find(file => /^license(?:-mit|\.md)?$/i.test(file));
     // format publishes its copyright in the source and links to the MIT terms.
-    const text = name === 'format'
+    const raw = name === 'format'
       ? fs.readFileSync(path.join(root, 'node_modules/mdast-util-from-markdown/license'), 'utf8')
-          .replace(/^Copyright .*$/m, 'Copyright 2010 - 2014 Sami Samhuri <sami@samhuri.net>').trimEnd()
-      : fs.readFileSync(path.join(dir, file), 'utf8').trimEnd();
+          .replace(/^Copyright .*$/m, 'Copyright 2010 - 2014 Sami Samhuri <sami@samhuri.net>')
+      : fs.readFileSync(path.join(dir, file), 'utf8');
+    const text = raw.replace(/\r\n?/g, '\n').trimEnd();
+    if (text.includes('*/')) throw new Error(`License notice contains block-comment terminator: ${name}`);
     if (!groups.has(text)) groups.set(text, []);
     groups.get(text).push(`${name}@${version} (${license ?? licenses[0].type})`);
   }

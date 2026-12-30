@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { formatTable, HYGIENE_CHECKS, runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { buildManifest, CASE_FOLD, renderTemplates } from '../../skills/ofidd/scripts/render-templates.mjs';
-import { fileModes, hunkLines, patchHunks } from '../../skills/ofidd/scripts/utils/git.mjs';
+import { createGitReader, fileModes, hunkLines, patchHunks } from '../../skills/ofidd/scripts/utils/git.mjs';
 import { externalKeys, externalMarkers, externalSpan } from '../../skills/ofidd/scripts/utils/external-keys.mjs';
 
 const exec = promisify(execFile);
@@ -76,15 +76,42 @@ function fixture(t) {
   return { repo, home, env, git, write, commit, cli, node, run, context };
 }
 
-test('Git utility preserves NUL-delimited paths and zero-length hunk ranges', () => {
+test('Git utility preserves NUL-delimited paths, LF-only hunks, and no-lazy-fetch defaults', t => {
   const file = 'folder/a\tb\nc';
   const entries = '100644 blob abc\t' + file + '\0' + '120000 blob def\tlink\0';
   assert.deepEqual([...fileModes(entries)], [[file, '100644'], ['link', '120000']]);
   const patch = '@@ -1 +1 @@ title\n+@@ -1 +99 @@\n@@ -3,2 +2,0 @@\n@@ -6,0 +5,2 @@\n';
-  assert.deepEqual([...patchHunks('+text\r@@ -1 +99 @@', { lfOnly: true })], []);
+  for (const sep of ['\r', '\u2028', '\u2029']) {
+    assert.deepEqual([...patchHunks(`+text${sep}@@ -1 +99 @@`)], []);
+  }
   const hunks = [...patchHunks(patch)];
   assert.deepEqual(hunks.map(hunk => [...hunkLines(hunk)]), [[1], [], [5, 6]]);
   assert.deepEqual(hunks.map(({ oldStart, oldCount }) => [oldStart, oldCount]), [[1, 1], [3, 2], [6, 0]]);
+
+  // Verify createGitReader and offline check-hygiene preserve GIT_NO_LAZY_FETCH=1 on every Git call.
+  const { repo, write, commit, run } = fixture(t);
+  write('README.md', '# ok\n');
+  const base = commit('base');
+  write('README.md', '# ok\nmore\n');
+  const head = commit('head');
+  const seen = [];
+  const origExecFileSync = childProcess.execFileSync;
+  const origSpawnSync = childProcess.spawnSync;
+  const spyExec = t.mock.method(childProcess, 'execFileSync', (cmd, args, opts) => {
+    if (cmd === 'git') seen.push(opts?.env?.GIT_NO_LAZY_FETCH ?? 'MISSING');
+    return origExecFileSync(cmd, args, opts);
+  });
+  const spySpawn = t.mock.method(childProcess, 'spawnSync', (cmd, args, opts) => {
+    if (cmd === 'git') seen.push(opts?.env?.GIT_NO_LAZY_FETCH ?? 'MISSING');
+    return origSpawnSync(cmd, args, opts);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { spyExec.mock.restore(); spySpawn.mock.restore(); syncBuiltinESMExports(); });
+  assert.equal(createGitReader(repo)('rev-parse', '--is-inside-work-tree').trim(), 'true');
+  return run({ scope: 'diff', base, head, offline: true, checks: 'doc-links' }).then(() => {
+    assert.ok(seen.length >= 2);
+    assert.ok(seen.every(v => v === '1'), `expected GIT_NO_LAZY_FETCH=1 on all Git calls, saw: ${seen.join(',')}`);
+  });
 });
 
 test('external key utility separates marker words inside tracker keys from conditions', () => {
