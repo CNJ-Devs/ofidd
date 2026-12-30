@@ -14,10 +14,10 @@ import {
   inspectRollbackSetup, policyDocument, readTrustedGovernance, rollbackGraph, runInspectedRollbackCheck, runTrustedRollbackCheck,
   withIsolatedGitDir,
 } from './run-rollback-check.mjs';
+import { records } from './utils/git.mjs';
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const digest = value => createHash('sha256').update(value).digest('hex');
-const records = text => text.split('\0').slice(0, -1);
 
 // Track reachable offsets so repeated wildcards never cause exponential backtracking.
 export function matchGlob(pattern, file) {

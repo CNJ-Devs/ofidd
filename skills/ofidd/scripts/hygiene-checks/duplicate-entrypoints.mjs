@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { createBaselineReader, records } from '../utils/git.mjs';
 
 export const id = 'duplicate-entrypoints';
 export const description = 'Duplicate agent entrypoints';
@@ -68,24 +68,10 @@ function baselineTargets(ctx, names, changes, targets) {
     return before;
   }
 
-  const env = { ...process.env, LC_ALL: 'C', LANG: 'C' };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
-  }
-  const git = (...args) => execFileSync('git', ['--no-optional-locks', '--literal-pathspecs', '-C', ctx.repoRoot, ...args],
-    { env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
-  let base = ctx.baseCommit;
-  if (ctx.headCommit) {
-    base = git('merge-base', base, ctx.headCommit).trim();
-  } else if (!base) {
-    try {
-      base = git('rev-parse', '--verify', '--quiet', 'HEAD').trim();
-    } catch (error) {
-      if (error.status === 1) return before; // Unborn HEAD.
-      throw error;
-    }
-  }
-  for (const record of git('ls-tree', '-z', base, '--', ...paths).split('\0')) {
+  const { git, revision } = createBaselineReader(ctx, { verifyHead: 'HEAD' });
+  const base = revision();
+  if (base === null) return before;
+  for (const record of records(git('ls-tree', '-z', base, '--', ...paths))) {
     const match = /^(100644|100755|120000) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(record);
     if (!match) continue;
     const [, mode, oid, path] = match;

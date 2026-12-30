@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { createBaselineReader, createGitReader, hunkLines, patchHunks, readStagedDiff, records } from '../utils/git.mjs';
 import { configuredIssueKeys, previousKeys } from './todo-anchors.mjs';
 
 export const id = 'review-notes';
@@ -554,37 +554,19 @@ function checkNote(ctx, file, body, changed, { invalidated, issueKeys, previous 
   }
 }
 
-function gitReader(ctx) {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key) && key.toUpperCase() !== 'GIT_EXEC_PATH') delete env[key];
-  }
-  return (...args) => execFileSync('git', ['--no-optional-locks', '-C', ctx.repoRoot, ...args],
-    { env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
-}
-
 // The index can contain a leak even when the worktree diff is empty.
 function* stagedSources(ctx) {
   if (!ctx.repoRoot || ctx.snapshotMode === 'commit') return;
-  const git = gitReader(ctx);
-  // With no explicit base, --cached uses HEAD or the empty tree on an unborn branch.
-  const base = ctx.baseCommit ? [ctx.baseCommit] : [];
-  const diff = ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-relative', '--no-color'];
-  const entries = git(...diff, '--raw', '--no-abbrev', '--diff-filter=AMT', '-z', ...base, '--').split('\0');
-  for (let i = 0; i + 1 < entries.length; i += 2) {
-    const [, mode, , oid, status] = entries[i].split(' ');
+  const git = createGitReader(ctx.repoRoot);
+  for (const { path, mode, oid, status, patch } of readStagedDiff(git, ctx.baseCommit)) {
     if (mode !== '100644' && mode !== '100755') continue;
-    const path = entries[i + 1];
     const text = git('cat-file', 'blob', oid);
     if (text.includes('\0') || !text.includes('@review-note')) continue;
     let added = null;
     if (status === 'M') {
       added = new Set();
-      const patch = git('--literal-pathspecs', ...diff, '--diff-filter=M', '--text', '-U0', '--inter-hunk-context=0',
-        ...base, '--', path);
-      for (const [, start, count = '1'] of patch.matchAll(/(?:^|\n)@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/g)) {
-        const end = Number(start) + Number(count);
-        for (let line = Number(start); line < end; line++) added.add(line);
+      for (const hunk of patchHunks(patch(), { lfOnly: true })) {
+        for (const number of hunkLines(hunk)) added.add(number);
       }
     }
     yield { path, text, added };
@@ -624,22 +606,14 @@ function externalNotes(ctx, files) {
 // deletions and type changes against the same comparison tree as the runner.
 function previousRegularFiles(ctx, candidates) {
   if (!candidates.length || !ctx.repoRoot) return new Set(candidates);
-  const git = gitReader(ctx);
-  let base = ctx.baseCommit;
-  if (ctx.headCommit) base = git('merge-base', base, ctx.headCommit).trim();
-  if (!base) {
-    try {
-      base = git('rev-parse', '--verify', '--quiet', 'HEAD').trim();
-    } catch (error) {
-      if (error.status === 1) return new Set(); // Unborn branch.
-      throw error;
-    }
-  }
+  const { git, revision } = createBaselineReader(ctx, { verifyHead: 'HEAD' });
+  const base = revision();
+  if (base === null) return new Set();
   const regular = new Set();
   for (let i = 0; i < candidates.length; i += 128) {
     const paths = candidates.slice(i, i + 128);
-    const tree = git('--literal-pathspecs', 'ls-tree', '-z', base, '--', ...paths);
-    for (const entry of tree.split('\0')) {
+    const tree = git('ls-tree', '-z', base, '--', ...paths);
+    for (const entry of records(tree)) {
       if (/^100(?:644|755) blob /.test(entry)) regular.add(entry.slice(entry.indexOf('\t') + 1));
     }
   }

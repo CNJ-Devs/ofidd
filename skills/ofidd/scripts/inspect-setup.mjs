@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { buildSanitizedGitEnv } from './utils/git.mjs';
 import {
   CASE_FOLD,
   DEFAULT_TEMPLATES_DIR,
@@ -17,6 +18,8 @@ import {
   isPlainObject,
   readFileNoFollowVerified,
 } from './render-templates.mjs';
+
+export { buildSanitizedGitEnv };
 
 const POLICY_NAME = 'change-tiering-policy.json';
 const DEFAULT_POLICY = `.ofidd/${POLICY_NAME}`;
@@ -614,49 +617,12 @@ function stripTrailingNewline(value) {
   return process.platform === 'win32' ? str.replace(/\r?\n$/, '') : str.replace(/\n$/, '');
 }
 
-export function buildSanitizedGitEnv(baseEnv = process.env) {
-  const env = { ...process.env };
-  if (baseEnv && baseEnv !== process.env) {
-    const winFold = process.platform === 'win32';
-    for (const [key, val] of Object.entries(baseEnv)) {
-      if (winFold) {
-        const upper = key.toUpperCase();
-        for (const existingKey of Object.keys(env)) {
-          if (existingKey.toUpperCase() === upper) {
-            delete env[existingKey];
-          }
-        }
-      }
-      if (val === undefined) {
-        delete env[key];
-      } else {
-        env[key] = val;
-      }
-    }
-  }
-  for (const key of Object.keys(env)) {
-    const upper = key.toUpperCase();
-    if (
-      (upper.startsWith('GIT_') && upper !== 'GIT_EXEC_PATH') ||
-      upper === 'LANGUAGE' ||
-      upper === 'LANG' ||
-      upper.startsWith('LC_')
-    ) {
-      delete env[key];
-    }
-  }
-  env.GIT_OPTIONAL_LOCKS = '0';
-  env.LC_ALL = 'C';
-  env.LANG = 'C';
-  return env;
-}
-
 function execGitRaw(cwd, args, env = process.env) {
   const res = spawnSync('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...args], {
     encoding: 'utf8',
     maxBuffer: GIT_MAX_BUFFER,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...buildSanitizedGitEnv(env), GIT_NO_LAZY_FETCH: '1' },
+    env: buildSanitizedGitEnv(env, { noLazyFetch: true }),
   });
   if (res.error) {
     return {
@@ -2860,8 +2826,12 @@ function isSameNormalizedAsHead(gitInfo, relPath, content, env = process.env) {
 
 const OFIDD_GITIGNORE_RE = /(?:^|\/)(?:\.ofidd|ofidd\.json|ofidd\.local\.json|ofidd\.external\.json)(?:$|\/)/i;
 
-function hasOfiddGitignoreRules(rules) {
+export function hasOfiddGitignoreRules(rules) {
   return rules.some(r => !r.negated && OFIDD_GITIGNORE_RE.test(r.raw));
+}
+
+export function matchesFootprintTemplate(content, expectedDigest) {
+  return computeNormalizedSha256(content) === expectedDigest || /\bOFIDD\b|Commit-Locked Source Anchor/i.test(content);
 }
 
 export function scanFootprintLeaks(
@@ -3051,10 +3021,7 @@ export function scanFootprintLeaks(
         continue;
       }
       if (isSameNormalizedAsHead(info, relPath, content, env)) continue;
-      if (
-        computeNormalizedSha256(content) === expectedDigest ||
-        /\bOFIDD\b|Commit-Locked Source Anchor/i.test(content)
-      ) {
+      if (matchesFootprintTemplate(content, expectedDigest)) {
         leaks.push({
           kind: 'template',
           path: relPath,

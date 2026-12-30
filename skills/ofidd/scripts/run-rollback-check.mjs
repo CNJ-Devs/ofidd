@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
-import { fork, spawnSync } from 'node:child_process';
+import { fork } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -8,14 +8,15 @@ import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 import {
-  buildSanitizedGitEnv, inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema, validateProjectConfig,
+  inspectSetup, loadProjectSchemas, parseGitignoreRules, validateAgainstSchema, validateProjectConfig,
 } from './inspect-setup.mjs';
+import { createGitProcess, records } from './utils/git.mjs';
 import { sanitizeErrorMessage, validateCheckResult } from './rollback-check-worker.mjs';
 import {
   CASE_FOLD, assertSafeRelativeTarget, assertValidOutDir, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
 } from './render-templates.mjs';
 
-function normalizeFilePaths(files) {
+export function normalizeFilePaths(files) {
   if (!Array.isArray(files)) throw new Error('Expected a files array');
   return Array.from(files, file => {
     if (typeof file !== 'string') throw new Error('Expected non-empty file paths without null bytes');
@@ -31,13 +32,9 @@ function normalizeFilePaths(files) {
 }
 
 export function gitReader(root, env) {
-  const gitEnv = { ...buildSanitizedGitEnv(env), GIT_NO_LAZY_FETCH: '1' };
-  const isolatedEnv = { ...gitEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1' };
+  const runGit = createGitProcess(root, env);
   return (args, { binary = false, statuses = [0], isolated = false } = {}) => {
-    const result = spawnSync('git', ['-C', root, '--no-replace-objects', '-c', 'core.warnAmbiguousRefs=true', ...args], {
-      env: isolated ? isolatedEnv : gitEnv,
-      maxBuffer: 128 * 1024 * 1024, encoding: binary ? 'buffer' : 'utf8',
-    });
+    const result = runGit(args, { binary, isolated });
     if (result.error) throw result.error;
     if (!statuses.includes(result.status)) throw new Error(result.stderr.toString().trim() || `git ${args[0]} failed`);
     if (args[0] === 'rev-parse' && /ambiguous/i.test(result.stderr)) throw new Error(result.stderr.trim());
@@ -55,7 +52,7 @@ export function gitEntries(git, ref, ...paths) {
   const args = ref ? ['ls-tree', paths.length ? '-zt' : '-rz', '--full-tree', ref] : ['ls-files', '--stage', '-z'];
   if (paths.length) args.push('--', ...paths);
   const files = new Map();
-  for (const entry of git(['--literal-pathspecs', ...args]).split('\0').slice(0, -1)) {
+  for (const entry of records(git(['--literal-pathspecs', ...args]))) {
     const split = entry.indexOf('\t');
     const [mode, type, oid] = entry.slice(0, split).split(' ');
     if (!ref && oid !== '0') {
@@ -536,24 +533,24 @@ export function withIsolatedGitDir(objects, commit, read) {
 
 function collectChangedFiles(git, scope, files) {
   if (files !== undefined) return files;
-  const gitPaths = (...args) => git(args).split('\0').slice(0, -1);
+  const gitPaths = (...args) => records(git(args));
   if (scope) {
     const range = [scope.start, scope.to].filter(Boolean);
     const args = ['diff', '--name-only', '--no-renames', '-z', '--ignore-submodules=none', ...range, '--'];
     if (!scope.to) return gitPaths(...args);
     const objects = git(['rev-parse', '--path-format=absolute', '--git-path', 'objects']).slice(0, -1);
     return withIsolatedGitDir(objects, scope.to, gitDir =>
-      git(['--git-dir=' + gitDir, ...args], { isolated: true }).split('\0').slice(0, -1)
+      records(git(['--git-dir=' + gitDir, ...args], { isolated: true }))
         .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
   }
 
-  const records = gitPaths('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none');
+  const statusRecords = gitPaths('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none');
   const paths = [];
-  for (let i = 0; i < records.length; i += 1) {
-    const record = records[i];
+  for (let i = 0; i < statusRecords.length; i += 1) {
+    const record = statusRecords[i];
     paths.push(record.slice(3));
     // In -z format the destination comes first, followed by the unprefixed source.
-    if (/[RC]/.test(record.slice(0, 2))) paths.push(records[++i]);
+    if (/[RC]/.test(record.slice(0, 2))) paths.push(statusRecords[++i]);
   }
   return paths;
 }
