@@ -24,7 +24,12 @@ unset XDG_CONFIG_HOME
 node skills/ofidd/scripts/check-hygiene.mjs --repo . --scope repo --offline --format table
 node --test tests/change-tiering/*.test.mjs &
 tiering_pid=$!
-node --test tests/hygiene/*.test.mjs &
+{
+  sub=0
+  node --test tests/hygiene/*.test.mjs || sub=$?
+  node --test tests/verify-ci-scripts.test.mjs || sub=$?
+  exit "$sub"
+} &
 hygiene_pid=$!
 status=0
 node scripts/verify-schemas-and-scripts.mjs || status=$?
