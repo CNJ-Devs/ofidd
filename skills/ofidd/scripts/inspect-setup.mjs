@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { isIgnoredByGitignore, isPathIgnoredAcrossGitignores, parseGitignoreRules } from './utils/gitignore.mjs';
 import { buildSanitizedGitEnv } from './utils/git.mjs';
+import { validateAgainstSchema } from './utils/schema.mjs';
 import {
   CASE_FOLD,
   DEFAULT_TEMPLATES_DIR,
@@ -20,7 +21,7 @@ import {
   readFileNoFollowVerified,
 } from './render-templates.mjs';
 
-export { buildSanitizedGitEnv, isIgnoredByGitignore, parseGitignoreRules };
+export { buildSanitizedGitEnv, isIgnoredByGitignore, parseGitignoreRules, validateAgainstSchema };
 
 const POLICY_NAME = 'change-tiering-policy.json';
 const DEFAULT_POLICY = `.ofidd/${POLICY_NAME}`;
@@ -33,210 +34,6 @@ const DEFAULT_EXTERNAL_ROLLBACK_CHECK = 'scripts/rollback-check.mjs';
 const MACOS_SYSTEM_ALIAS_ROOTS = ['/tmp', '/var', '/etc'];
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const SAFE_GIT_CONFIG = Object.freeze(['-c', 'core.quotepath=false', '-c', 'color.ui=false']);
-
-const KNOWN_SCHEMA_KEYWORDS = new Set([
-  '$schema',
-  'title',
-  'description',
-  'default',
-  '$defs',
-  'type',
-  'const',
-  'enum',
-  'pattern',
-  'minLength',
-  'maxLength',
-  'minItems',
-  'maxItems',
-  'uniqueItems',
-  'minProperties',
-  'required',
-  'properties',
-  'propertyNames',
-  'additionalProperties',
-  'items',
-  'anyOf',
-  'not',
-  '$ref',
-]);
-
-function deepEqual(a, b) {
-  if (a === b || Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-  if (isPlainObject(a) && isPlainObject(b)) {
-    const keysA = Object.keys(a);
-    const keysB = Object.keys(b);
-    if (keysA.length !== keysB.length) return false;
-    return keysA.every(k => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
-}
-
-function matchesJsonType(value, typeName) {
-  switch (typeName) {
-    case 'object':
-      return isPlainObject(value);
-    case 'array':
-      return Array.isArray(value);
-    case 'string':
-      return typeof value === 'string';
-    case 'integer':
-      return typeof value === 'number' && Number.isInteger(value);
-    case 'number':
-      return typeof value === 'number' && Number.isFinite(value);
-    case 'boolean':
-      return typeof value === 'boolean';
-    case 'null':
-      return value === null;
-    default:
-      throw new Error(`Unsupported JSON Schema type "${typeName}"`);
-  }
-}
-
-function resolveLocalRef(ref, rootSchema) {
-  if (typeof ref !== 'string' || !ref.startsWith('#/$defs/')) {
-    throw new Error(`Unsupported JSON Schema $ref "${ref}"`);
-  }
-  const key = ref.slice('#/$defs/'.length);
-  if (!isPlainObject(rootSchema.$defs) || !Object.hasOwn(rootSchema.$defs, key)) {
-    throw new Error(`Unresolved JSON Schema $ref "${ref}"`);
-  }
-  return rootSchema.$defs[key];
-}
-
-function validateNode(value, schema, rootSchema, jsonPath, errors) {
-  if (!isPlainObject(schema)) {
-    throw new Error(`Schema at ${jsonPath} must be an object`);
-  }
-  for (const key of Object.keys(schema)) {
-    if (!KNOWN_SCHEMA_KEYWORDS.has(key)) {
-      throw new Error(`Unsupported JSON Schema keyword "${key}" at ${jsonPath}`);
-    }
-  }
-
-  if (Object.hasOwn(schema, '$ref')) {
-    validateNode(value, resolveLocalRef(schema.$ref, rootSchema), rootSchema, jsonPath, errors);
-  }
-
-  if (Object.hasOwn(schema, 'type')) {
-    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
-    if (!allowed.some(t => matchesJsonType(value, t))) {
-      errors.push(`${jsonPath}: expected type ${allowed.join('|')}`);
-      return;
-    }
-  }
-
-  if (Object.hasOwn(schema, 'const')) {
-    if (!deepEqual(value, schema.const)) {
-      errors.push(`${jsonPath}: must equal ${JSON.stringify(schema.const)}`);
-    }
-  }
-
-  if (Object.hasOwn(schema, 'enum')) {
-    if (!schema.enum.some(option => deepEqual(value, option))) {
-      errors.push(`${jsonPath}: must be one of ${JSON.stringify(schema.enum)}`);
-    }
-  }
-
-  if (typeof value === 'string') {
-    if (Object.hasOwn(schema, 'minLength') && [...value].length < schema.minLength) {
-      errors.push(`${jsonPath}: string length must be >= ${schema.minLength}`);
-    }
-    if (Object.hasOwn(schema, 'maxLength') && [...value].length > schema.maxLength) {
-      errors.push(`${jsonPath}: string length must be <= ${schema.maxLength}`);
-    }
-    if (Object.hasOwn(schema, 'pattern')) {
-      const re = new RegExp(schema.pattern, 'u');
-      if (!re.test(value)) {
-        errors.push(`${jsonPath}: must match pattern ${schema.pattern}`);
-      }
-    }
-  }
-
-  if (isPlainObject(value)) {
-    const keys = Object.keys(value);
-    if (Object.hasOwn(schema, 'minProperties') && keys.length < schema.minProperties) {
-      errors.push(`${jsonPath}: must have at least ${schema.minProperties} properties`);
-    }
-    if (Array.isArray(schema.required)) {
-      for (const reqKey of schema.required) {
-        if (!Object.hasOwn(value, reqKey)) {
-          errors.push(`${jsonPath}: missing required property "${reqKey}"`);
-        }
-      }
-    }
-    if (Object.hasOwn(schema, 'propertyNames')) {
-      for (const key of keys) {
-        const keyErrors = [];
-        validateNode(key, schema.propertyNames, rootSchema, `${jsonPath}<key:${JSON.stringify(key)}>`, keyErrors);
-        errors.push(...keyErrors);
-      }
-    }
-    const props = isPlainObject(schema.properties) ? schema.properties : {};
-    for (const key of keys) {
-      const childPath = `${jsonPath}.${key}`;
-      if (Object.hasOwn(props, key)) {
-        validateNode(value[key], props[key], rootSchema, childPath, errors);
-      } else if (Object.hasOwn(schema, 'additionalProperties')) {
-        if (schema.additionalProperties === false) {
-          errors.push(`${childPath}: unexpected property`);
-        } else if (isPlainObject(schema.additionalProperties)) {
-          validateNode(value[key], schema.additionalProperties, rootSchema, childPath, errors);
-        }
-      }
-    }
-  }
-
-  if (Array.isArray(value)) {
-    if (Object.hasOwn(schema, 'minItems') && value.length < schema.minItems) {
-      errors.push(`${jsonPath}: must have at least ${schema.minItems} items`);
-    }
-    if (Object.hasOwn(schema, 'maxItems') && value.length > schema.maxItems) {
-      errors.push(`${jsonPath}: must have at most ${schema.maxItems} items`);
-      return;
-    }
-    if (Object.hasOwn(schema, 'items')) {
-      const beforeItems = errors.length;
-      for (let i = 0; i < value.length; i += 1) {
-        validateNode(value[i], schema.items, rootSchema, `${jsonPath}[${i}]`, errors);
-      }
-      // Avoid recursively comparing malformed items of unbounded depth.
-      if (errors.length > beforeItems) return;
-    }
-    if (schema.uniqueItems && value.some((item, i) => value.findIndex(other => deepEqual(other, item)) !== i)) {
-      errors.push(`${jsonPath}: items must be unique`);
-    }
-  }
-
-  if (Array.isArray(schema.anyOf)) {
-    const matched = schema.anyOf.some(branch => {
-      const branchErrors = [];
-      validateNode(value, branch, rootSchema, jsonPath, branchErrors);
-      return branchErrors.length === 0;
-    });
-    if (!matched) {
-      errors.push(`${jsonPath}: must match at least one branch of anyOf`);
-    }
-  }
-
-  if (Object.hasOwn(schema, 'not')) {
-    const notErrors = [];
-    validateNode(value, schema.not, rootSchema, jsonPath, notErrors);
-    if (notErrors.length === 0) {
-      errors.push(`${jsonPath}: must not match forbidden schema`);
-    }
-  }
-}
-
-export function validateAgainstSchema(value, schema, rootSchema = schema, jsonPath = '$') {
-  const errors = [];
-  validateNode(value, schema, rootSchema, jsonPath, errors);
-  return { valid: errors.length === 0, errors };
-}
 
 export function loadProjectSchemas(templatesDir = DEFAULT_TEMPLATES_DIR) {
   const realTplRoot = assertValidOutDir(templatesDir);
@@ -2224,7 +2021,7 @@ function inspectPolicy(root, info, schema, gitOptions) {
       ids.add(id);
     }
   }
-  return errors.length ? { ...info, status: 'schema_invalid', errors } : info;
+  return !valid || errors.length > 0 ? { ...info, status: 'schema_invalid', errors } : info;
 }
 
 function addPolicyReason(reasons, info) {

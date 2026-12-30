@@ -4,15 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { validateIssueTemplateStructure } from './utils/schema.mjs';
 
 export const VALID_HOSTS = Object.freeze(['github', 'gitlab']);
 
-const TEMPLATE_KEYS = new Set(['id', 'name', 'description', 'titlePrefix', 'labels', 'fields']);
-const FIELD_KEYS = new Set(['id', 'type', 'label', 'description', 'placeholder', 'required']);
-const FIELD_TYPES = new Set(['input', 'textarea']);
-const ID_RE = /^[a-z][a-z0-9-]*$/;
-const FIELD_ID_RE = /^[a-z][a-z0-9_-]*$/;
-const LABEL_RE = /^(type|status):[a-z]+$/;
 export const CASE_FOLD = process.platform === 'darwin' || process.platform === 'win32';
 export const DEFAULT_TEMPLATES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets/templates');
 
@@ -29,25 +24,14 @@ export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function assertAllowedKeys(obj, allowed, context) {
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) {
-      throw new Error(`${context}: unexpected key "${key}"`);
-    }
-  }
-}
-
-function assertNonEmptyString(value, context, { singleLine = false, noCommentClose = false, noCommentOpen = false } = {}) {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error(`${context}: must be a non-empty string`);
-  }
+function assertSafeText(value, context, noCommentOpen = false) {
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) {
     throw new Error(`${context}: must not contain control characters`);
   }
-  if (singleLine && /[\r\n\u0085\u2028\u2029]/.test(value)) {
+  if (/[\r\n\u0085\u2028\u2029]/.test(value)) {
     throw new Error(`${context}: must be a single-line string`);
   }
-  if (noCommentClose && (value.includes('-->') || value.includes('--!>'))) {
+  if (value.includes('-->') || value.includes('--!>')) {
     throw new Error(`${context}: must not contain HTML comment terminator "-->" or "--!>"`);
   }
   if (noCommentOpen && value.includes('<!--')) {
@@ -56,92 +40,31 @@ function assertNonEmptyString(value, context, { singleLine = false, noCommentClo
 }
 
 function validateIssueTemplate(raw, fileStem, sourcePath) {
-  if (!isPlainObject(raw)) {
-    throw new Error(`${sourcePath}: root must be a JSON object`);
-  }
-  assertAllowedKeys(raw, TEMPLATE_KEYS, sourcePath);
-
-  if (typeof raw.id !== 'string' || !ID_RE.test(raw.id)) {
-    throw new Error(`${sourcePath}: invalid id ${JSON.stringify(raw.id)}`);
-  }
+  const { valid, errors } = validateIssueTemplateStructure(raw, sourcePath);
+  if (!valid) throw new Error(errors[0]);
   if (raw.id !== fileStem) {
     throw new Error(`${sourcePath}: id "${raw.id}" does not match filename stem "${fileStem}"`);
   }
 
-  assertNonEmptyString(raw.name, `${sourcePath}.name`, { singleLine: true, noCommentClose: true });
-  assertNonEmptyString(raw.description, `${sourcePath}.description`, { singleLine: true, noCommentClose: true });
-  assertNonEmptyString(raw.titlePrefix, `${sourcePath}.titlePrefix`, { singleLine: true, noCommentClose: true });
-
-  if (!Array.isArray(raw.labels) || raw.labels.length !== 2) {
-    throw new Error(`${sourcePath}.labels: must contain exactly 2 labels (one type:* and one status:*)`);
+  for (const key of ['name', 'description', 'titlePrefix']) {
+    assertSafeText(raw[key], `${sourcePath}.${key}`);
   }
-  const seenLabels = new Set();
-  let typeCount = 0;
-  let statusCount = 0;
-  for (const label of raw.labels) {
-    if (typeof label !== 'string' || !LABEL_RE.test(label)) {
-      throw new Error(`${sourcePath}.labels: invalid label ${JSON.stringify(label)}`);
-    }
-    if (seenLabels.has(label)) {
-      throw new Error(`${sourcePath}.labels: duplicate label "${label}"`);
-    }
-    seenLabels.add(label);
-    if (label.startsWith('type:')) typeCount += 1;
-    if (label.startsWith('status:')) statusCount += 1;
-  }
-  if (typeCount !== 1 || statusCount !== 1) {
+  if (!raw.labels.some(label => label.startsWith('type:')) || !raw.labels.some(label => label.startsWith('status:'))) {
     throw new Error(`${sourcePath}.labels: must declare exactly one type:* and one status:* label`);
   }
 
-  if (!Array.isArray(raw.fields) || raw.fields.length === 0) {
-    throw new Error(`${sourcePath}.fields: must be a non-empty array`);
-  }
   const seenFields = new Set();
-  const fields = raw.fields.map((field, index) => {
+  for (const [index, field] of raw.fields.entries()) {
     const ctx = `${sourcePath}.fields[${index}]`;
-    if (!isPlainObject(field)) {
-      throw new Error(`${ctx}: must be a JSON object`);
-    }
-    assertAllowedKeys(field, FIELD_KEYS, ctx);
-    if (typeof field.id !== 'string' || !FIELD_ID_RE.test(field.id)) {
-      throw new Error(`${ctx}.id: invalid field id ${JSON.stringify(field.id)}`);
-    }
     if (seenFields.has(field.id)) {
       throw new Error(`${ctx}.id: duplicate field id "${field.id}"`);
     }
     seenFields.add(field.id);
-    if (typeof field.type !== 'string' || !FIELD_TYPES.has(field.type)) {
-      throw new Error(`${ctx}.type: must be "input" or "textarea"`);
-    }
-    assertNonEmptyString(field.label, `${ctx}.label`, { singleLine: true, noCommentClose: true, noCommentOpen: true });
-    assertNonEmptyString(field.description, `${ctx}.description`, { singleLine: true, noCommentClose: true });
-    if (Object.hasOwn(field, 'placeholder')) {
-      assertNonEmptyString(field.placeholder, `${ctx}.placeholder`, { singleLine: true, noCommentClose: true });
-    }
-    if (typeof field.required !== 'boolean') {
-      throw new Error(`${ctx}.required: must be a boolean`);
-    }
-    const normalized = {
-      id: field.id,
-      type: field.type,
-      label: field.label,
-      description: field.description,
-      required: field.required,
-    };
-    if (Object.hasOwn(field, 'placeholder')) {
-      normalized.placeholder = field.placeholder;
-    }
-    return normalized;
-  });
-
-  return {
-    id: raw.id,
-    name: raw.name,
-    description: raw.description,
-    titlePrefix: raw.titlePrefix,
-    labels: [...raw.labels],
-    fields,
-  };
+    assertSafeText(field.label, `${ctx}.label`, true);
+    assertSafeText(field.description, `${ctx}.description`);
+    if (Object.hasOwn(field, 'placeholder')) assertSafeText(field.placeholder, `${ctx}.placeholder`);
+  }
+  return raw;
 }
 
 export function loadCanonicalTemplates(templatesDir = DEFAULT_TEMPLATES_DIR) {

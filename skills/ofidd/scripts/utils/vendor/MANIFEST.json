@@ -6,6 +6,13 @@
     "sha256": "bba3932afca49efb9e6757b4b6c5df8b3600b90379e79e1008047387fa18f93c",
     "version": "8.19.2"
   },
+  "ajv.mjs": {
+    "bytes": 141059,
+    "license": "MIT",
+    "package": "ajv",
+    "sha256": "7f8dff02f835dd8cc37c5b0c298d3511c48d08510a5c6ba9ad7de9557fbbe9c3",
+    "version": "8.21.0"
+  },
   "ignore.mjs": {
     "bytes": 9544,
     "license": "MIT",
