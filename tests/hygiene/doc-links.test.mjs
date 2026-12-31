@@ -267,12 +267,12 @@ test('MDX hides JSX comments only in MDX and checks fragments in both directions
   const { findings } = await check({
     'index.md': '{/* [real](missing) */}\n[ok](page.MDX#title) [broken](page.MDX#hidden)',
     'page.MDX': [
-      '# Title', '{/* [ignored](bad)', '# Hidden', '*/} [one](missing.md)',
+      '# Title', '{/* [ignored](bad)', '# Hidden', '*/}', '[one](missing.md)',
       '`{/*` [two](index.md#missing) {/* [hidden](bad) */}',
     ].join('\n'),
   });
   assert.deepEqual(findings.map(f => [f.path, f.line]), [
-    ['index.md', 1], ['index.md', 2], ['page.MDX', 4], ['page.MDX', 5],
+    ['index.md', 1], ['index.md', 2], ['page.MDX', 5], ['page.MDX', 6],
   ]);
 });
 
@@ -570,7 +570,7 @@ test('directory and gitlink type changes agree with repo scope and swaps invalid
 test('real Git attributes removed anchors, unmasked links, definitions and uses without activating stale debt', async t => {
   const { write, commit, inspect } = gitFixture(t);
   const before = [
-    '# Here', '<div id="removed">', '[stale](#never)', '[ref][x]', '[x]: valid', '[x]: missing',
+    '# Here', '<div id="removed" />', '[stale](#never)', '[ref][x]', '[x]: valid', '[x]: missing',
     'old prose', '[self](#removed)',
   ];
   write('doc.mdx', before.join('\n'));
@@ -584,12 +584,12 @@ test('real Git attributes removed anchors, unmasked links, definitions and uses 
   ].join('\n'));
   const file = process.platform === 'win32' ? '0.mdx' : ':(glob)*.mdx';
   const masked = [
-    '[stale](missing)', '~~~md', '[unmasked](missing)', '~~~', '<!--', '[html]: hidden.md', '-->',
+    '[stale](missing)', '~~~md', '[unmasked](missing)', '~~~', '{/*', '[html]: hidden.md', '*/}',
     '{ /*', '[jsx](hidden.mdx)', '*/ }', '[use]: existing', '[use]: shadowed', '[go][use]',
-    '[old]: untouched', '<!--', '[new][old]', '-->', '[stale-definition]: missing',
+    '[old]: untouched', '{/*', '[new][old]', '*/}', '[stale-definition]: missing',
     '~~~', '[another](missing)', '~~~', 'unchanged prose',
     '~~~', '[duplicate](bad)', '~~~', 'between', '[duplicate](bad)',
-    '<!--', '[replaced](bad)', '-->', 'last', '[replaced](bad)',
+    '{/*', '[replaced](bad)', '*/}', 'last', '[replaced](bad)',
   ];
   write(file, masked.join('\n') + '\n');
   write('existing', 'ok');
@@ -600,7 +600,7 @@ test('real Git attributes removed anchors, unmasked links, definitions and uses 
   assert.deepEqual(await inspect({ scope: 'diff', external: true }), []);
   write('doc.mdx', before.filter(line => !line.startsWith('<div') && line !== '[x]: valid').join('\n'));
   write('refs.md', usages.join('\n').replace('[Guide][docs]', '[new manual][DOCS]'));
-  const delimiters = new Set(['~~~md', '~~~', '<!--', '-->', '{ /*', '*/ }', '[use]: existing']);
+  const delimiters = new Set(['~~~md', '~~~', '{/*', '*/}', '{ /*', '*/ }', '[use]: existing']);
   write(file, masked.slice(0, -1).filter(line => !delimiters.has(line)).join('\n') + '\n');
   write('headings.md', '> Bar\n---\n\nChanged\nSecond\n---\n');
   const expected = [2, 3, 4, 5, 8, 10, 12, 15].map(line => [file, line]);
@@ -639,12 +639,12 @@ test('unborn HEAD accepts new documents and treats modified documents without a 
   assert.deepEqual(result.findings.map(f => f.path), ['staged.md']);
 });
 
-test('MDX comments end at the first closing delimiter even when the expression continues', async () => {
+test('MDX comments inside expressions leave JSX links visible and JS strings opaque', async () => {
   const { findings } = await check({ 'doc.mdx': [
-    '{/* comment */ [broken](missing)}', '[visible](after)',
-    '{ /* [hidden](no) */ [broken](also-missing) }', '{/* hidden */ } [visible](last)',
+    '{/* comment */ <Link href="missing" />}', '[visible](after)',
+    '{ /* [hidden](no) */ "[ignored](not-a-link)" }', '{/* hidden */ } [visible](last)',
   ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [1, 2, 3, 4]);
+  assert.deepEqual(findings.map(f => f.line), [1, 2, 4]);
 });
 
 test('Setext slugs consume the whole paragraph within one container', async () => {
@@ -693,9 +693,9 @@ test('HTML and MDX static attributes support outbound, inbound and line-bounded 
   const files = {
     'docs/page.mdx': [
       '<img src="../assets/lost.png" />', '<A href=\'guide.md#absent\'>guide</A>',
-      '<a href=guide.md#here>valid</a>', '<Image', '    src = "lost.jpg"', '    alt="src=ignore" />',
+      '<a href="guide.md#here">valid</a>', '<Image', '    src = "lost.jpg"', '    alt="src=ignore" />',
       '<Link href={route} /> <Image src={getAsset()} />', '<a data-href="ignore" title=" href=ignore ">text</a>',
-      '<a HREF="https://example.org"><IMG SRC="//host/img"></a>', '<Link href={"gone.md"} />',
+      '<a HREF="https://example.org"><IMG SRC="//host/img" /></a>', '<Link href={"gone.md"} />',
       '<img alt="[sample](ignore)" src="/ok.png" />', '<a href="../../outside">outside</a>',
       '<a href="guide.md#here" title=">">OK</a>', '<Component src={base + "/icon"} />',
     ].join('\n'),
@@ -717,10 +717,10 @@ test('HTML and MDX static attributes support outbound, inbound and line-bounded 
 });
 
 test('preformatted blocks, comments, spans and fences hide Markdown and HTML without shifting lines', async () => {
-  const { findings } = await check({ 'doc.mdx': [
+  const { findings } = await check({ 'doc.md': [
     '<pre><code>', '[example](gone.md)', '<img src="gone">', '[x]: gone', '# Hidden', '</code></pre>',
     '<PRE class="demo">[sample](bad)</PRE> [visible](missing)', '<prelude> [visible](missing)',
-    '`<pre>` <!-- <img src="gone"> --> {/* <a href="gone"> */}', '~~~', '<pre>', '~~~',
+    '`<pre>` <!-- <img src="gone"> -->', '~~~', '<pre>', '~~~',
     '<img src="visible"> [bad](#hidden)', '<pre>[x](bad)</pre><a href="bad">visible</a>',
   ].join('\n') });
   assert.deepEqual(findings.map(f => f.line), [7, 8, 13, 13, 14]);
@@ -775,14 +775,23 @@ test('image labels can contain links and shortcut references can contain escaped
 });
 
 test('HTML tags keep literal pre text and JSX expressions isolated from neighboring attributes', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    '<img alt="literal <pre>" src="gone.png">', '[real](gone.md)',
-    '<Link onClick={() => go()} href="missing.md">Guide</Link>',
-    '<pre id="sample">[ignored](bad)</pre>', '[ok](#sample)',
-    '<Link onClick={() => { show("text") }} href="missing2.md">Guide</Link>',
-    '\\<img src="ignored.png"> \\<pre>', '[visible](bad)',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [1, 2, 3, 6, 8]);
+  const { findings } = await check({
+    'doc.md': [
+      '<img alt="literal <pre>" src="gone.png">', '[real](gone.md)',
+      '<pre id="sample">[ignored](bad)</pre>', '[ok](#sample)',
+      '\\<img src="ignored.png"> \\<pre>', '[visible](bad)',
+    ].join('\n'),
+    'doc.mdx': [
+      '<img alt="literal <pre>" src="gone.png" />', '[real](gone.md)',
+      '<Link onClick={() => go()} href="missing.md">Guide</Link>',
+      '<Link onClick={() => { show("text") }} href="missing2.md">Guide</Link>',
+      '\\<img src="ignored.png" />', '[visible](bad)',
+    ].join('\n'),
+  });
+  assert.deepEqual(findings.map(f => [f.path, f.line]), [
+    ['doc.md', 1], ['doc.md', 2], ['doc.md', 6],
+    ['doc.mdx', 1], ['doc.mdx', 2], ['doc.mdx', 3], ['doc.mdx', 4], ['doc.mdx', 6],
+  ]);
 });
 
 test('angle destinations spanning lines take precedence over HTML tokenization', async () => {
@@ -836,8 +845,8 @@ test('inline spans end at their originating heading or paragraph boundary', asyn
 
 test('only Markdown unwraps angle destinations and backslash escapes', async () => {
   const { findings, inspections } = await check({ 'doc.mdx': [
-    '<a href="<url>">placeholder</a> <img src="<path>">', '<Link href={"<url>"} />',
-    '<img src="foo\\_bar.png">', '[ok](foo\\_bar.png)', '[bad](<url>)',
+    '<a href="<url>">placeholder</a> <img src="<path>" />', '<Link href={"<url>"} />',
+    '<img src="foo\\_bar.png" />', '[ok](foo\\_bar.png)', '[bad](<url>)',
   ].join('\n'), 'foo_bar.png': '' });
   assert.deepEqual(findings.map(f => f.line), [3, 5]);
   assert.ok(inspections.includes('foo\\_bar.png'));
@@ -904,19 +913,22 @@ test('lazy list code spans stay inline and multiline pre tags start a new block'
   assert.deepEqual(findings.map(f => f.line), [3, 13, 16]);
 });
 
-test('MDX module and expression strings are opaque while prose and static JSX links remain visible', async () => {
+test('MDX module, expression, template and comment boundaries keep JSX links visible and JS strings opaque', async () => {
   const { findings } = await check({ 'doc.mdx': [
-    'export const sample = "[x](file.md)"', "import data from '[x](data.md)'", '',
+    'export const sample = "[x](file.md)" // [hidden](comment)', "import data from '[x](data.md)'", '',
+    'export function Nav() {', '  // Navigation', '  return <Link href={`nav.md`}>Guide</Link>', '}', '',
     '<Code>{"[x](file.md)"}</Code> [visible](one)', '{flag ? "[x](yes)" : \'[x](no)\'}',
-    'export const samples = {', '  label: "[x](hidden)",', '}', '',
-    '"[visible](two)"', '{show && <Link href="three">Go</Link>}', '<Code>{`[x](sample)`}</Code>',
-    '<Link href="four" options={{theme: {color: "red"}}}>go</Link>',
-    '<Image options={{nested: {title: "}", data: { alt: "[x](bad)" }}}} src="five"/>',
-    '<Link {...{props: {a: {b: 1}}}} href={"six"}/>', '<Link href={dynamic({a: {b: 1}})} />',
-    '[visible](seven)', 'export const more =', '  "[sample](hidden)"', '',
-    '<Code>{/* inline */ "[sample](hidden)"}</Code> "[visible](eight)"',
+    '{show && <Link href="three">Go</Link>}', '{/* note */ <Link href="four" />}',
+    '<Link href="five" options={{theme: {color: "red"}}}>go</Link>',
+    '<Link {...{props: {a: {b: 1}}}} href={"six"} />', '<Link href={dynamic({a: {b: 1}})} />',
+    '<CodeBlock>{`\n# Hidden\n- [hidden](first)\n`}</CodeBlock>',
+    '```jsx', '<Link href="fenced-code.md" />', '```',
+    '"[visible](seven)" [bad](#hidden)',
   ].join('\n'), 'doc.md': 'export const literal = "[visible](eight)"' });
-  assert.deepEqual(findings.map(f => f.line), [4, 10, 11, 13, 14, 15, 17, 21, 1]);
+  assert.deepEqual(findings.map(f => [f.path, f.line]), [
+    ['doc.mdx', 6], ['doc.mdx', 9], ['doc.mdx', 11], ['doc.mdx', 12],
+    ['doc.mdx', 13], ['doc.mdx', 14], ['doc.mdx', 23], ['doc.mdx', 23], ['doc.md', 1],
+  ]);
 });
 
 test('balanced labels support nested brackets, inner links, headings and escaped closers', async () => {
@@ -932,10 +944,11 @@ test('multiline inline masks preserve enclosing link spans without bridging real
   const files = { 'doc.md': [
     '[Use `first', 'second', 'third`](missing.md)', '[Use <span', '  class="small"', '  id="key">tag</span>](second.md)',
     '[bad', '', 'label](ignore)', '[visible](third.md)', '[valid](#key)',
-    '[Use `first', 'second', 'third`', 'here](fourth.md)', '[Use <span', ' class="wide"', '>', 'here</span>](fifth.md)',
+    '[Use `first', 'second', 'third`', 'here](fourth.md)', '[Use <span', ' class="wide">',
+    'here</span>](fifth.md)',
     '[Use <!-- comment', 'continued', '--> text](sixth.md)',
   ].join('\n') };
-  assert.deepEqual((await check(files)).findings.map(f => f.line), [1, 4, 10, 12, 16, 20]);
+  assert.deepEqual((await check(files)).findings.map(f => f.line), [1, 4, 10, 12, 16, 19]);
   const diff = await check(files, { changes: [{ path: 'doc.md', status: 'modified', addedLines: [2, 5] }] });
   assert.deepEqual(diff.findings.map(f => f.line), [1, 4]);
 });
@@ -948,16 +961,6 @@ test('heading emphasis preserves escaped underscores without exposing escape cha
   assert.deepEqual(findings.map(f => f.line), [3]);
 });
 
-test('MDX continued exports and same-line declarations end before quoted prose', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    'export const render = () =>', '  "[hidden](arrow)"', '',
-    "export const label = 'first' +", "  '[hidden](plus)'", '',
-    "export const a = '[hidden](a)'; export const b = '[hidden](b)'", '',
-    '"[visible](one)"', 'export const done = 1;', '"[visible](two)"',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [9, 11]);
-});
-
 test('a blank line inside a quote terminates a malformed title before subsequent HTML', async () => {
   const { findings } = await check({ 'doc.md': [
     '> [x](ok "open', '>', "> <img src='gone'>", '> end")', '',
@@ -965,32 +968,6 @@ test('a blank line inside a quote terminates a malformed title before subsequent
     '> [valid](ok "open', '> <img src=ignored> end")', '> [visible](last)',
   ].join('\n'), ok: '' });
   assert.deepEqual(findings.map(f => f.line), [3, 8, 13]);
-});
-
-test('MDX templates use JavaScript delimiters across block markers, escapes and empty strings', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    '<CodeBlock>{`', '# Title', '- [hidden](first)', '> [hidden](second)', '`}</CodeBlock>',
-    '[visible](one)', 'export const first = ``', '[visible](two)', 'export const second = ``',
-    '{`text \\` [hidden](third) \\` end`}', '[visible](three)', '[bad](#title)',
-    '`[hidden](markdown)` [visible](four)',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [6, 8, 11, 12, 13]);
-});
-
-test('only comments in recognized MDX JavaScript spans hide links and raw HTML', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    'export const a = 1 // [hidden](one)', '[visible](first)',
-    'export const b = 2 /* [hidden](two)', '<img src="ignored"> [hidden](three) */',
-    '{value /* [hidden](four) */ + 1} [visible](second)', '{flag && (', '// <pre>', '<Link href="third" />', ')}',
-    'export const c = 3 // <pre>', '[visible](fourth)', '// [visible](fifth)', '/* [visible](sixth) */',
-    'export const url = "https://example.org" // [hidden](five)', '[visible](seventh)',
-    'export const d = 4 /* [hidden](six) */', '"[visible](eighth)"',
-    'export const e = 5 // +', '// [visible](ninth)',
-    'export const f = 6; // [hidden](fake.md)', '[visible](tenth)',
-    'export const g = 7; /* [hidden](fake.md) */', '[visible](eleventh)',
-    'export const h = 8; // <pre>', '[visible](twelfth)',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [2, 5, 8, 11, 12, 13, 15, 17, 19, 21, 23, 25]);
 });
 
 test('multiline raw HTML blocks leave a lazy quote and retain their opening attributes', async () => {
@@ -1036,27 +1013,6 @@ test('static JSX templates are checked while interpolated destinations are ignor
   assert.ok(inspections.every(file => !file.includes('${')));
 });
 
-test('comment-only lines in active MDX functions preserve indented JSX and templates', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    'export function Nav() {', '    // Navigation', '    return <Link href={`missing.md`}>Guide</Link>', '}', '',
-    'export function Example() {', '    /* Example */', '    const sample = `', '# Hidden',
-    '[example](ignore.md)', '`', '    return <Image src="missing.png" />', '}', '',
-    '    <Link href="indented-code.md" />', '[visible](last)', '[absent](#hidden)',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [3, 12, 16, 17]);
-});
-
-test('URL scheme slashes in JSX text preserve same-line links and the end of the JS region', async () => {
-  const { findings } = await check({ 'doc.mdx': [
-    'export const Banner = () => (<p>Visit https://example.org or <Link href="missing.md">docs</Link></p>)',
-    '', '"[visible](after-banner)"', '',
-    '{show && <p>http://example.org <Image src="missing.png" /></p>}',
-    'export const More = () => (<p>app+test.1-x://host <Link href="guide.md" /></p>) // [hidden](fake)',
-    '', '// [visible](after-export)',
-  ].join('\n') });
-  assert.deepEqual(findings.map(f => f.line), [1, 3, 5, 6, 8]);
-});
-
 test('inline raw tags preserve wrapped labels before and around the tag', async () => {
   for (const tag of ['pre', 'script', 'style']) {
     const raw = '<' + tag + '>[hidden](fake)</' + tag + '>';
@@ -1069,11 +1025,50 @@ test('inline raw tags preserve wrapped labels before and around the tag', async 
 });
 
 test('prose after multiline comment closers starts a new block for wrapped links', async () => {
-  for (const [open, close] of [['<!--', '-->'], ['{/*', '*/}']]) {
-    const { findings } = await check({ 'doc.mdx': [
-      'Previous [unclosed', open, '[hidden](ignore)', close + ' earlier](ignore) [split',
-      'link](missing.md)', '', open, 'hidden', close + ' [other', 'link](second.md)',
-    ].join('\n') });
-    assert.deepEqual(findings.map(f => f.line), [4, 9], open);
-  }
+  const md = await check({ 'doc.md': [
+    'Previous [unclosed', '<!--', '[hidden](ignore)', '--> earlier](ignore) [split',
+    'link](missing.md)', '', '<!--', 'hidden', '--> [other', 'link](second.md)',
+  ].join('\n') });
+  assert.deepEqual(md.findings.map(f => f.line), [4, 9]);
+  const mdx = await check({ 'doc.mdx': [
+    '{/*', '[hidden](ignore)', '*/}', '[split', 'link](missing.md)', '', '{/*', 'hidden', '*/} [other', 'link](second.md)',
+  ].join('\n') });
+  assert.deepEqual(mdx.findings.map(f => f.line), [4, 9]);
+});
+
+test('invalid MDX syntax blocks in-scope repo and diff files with exact line numbers', async () => {
+  const bad = {
+    'unclosed-img.mdx': '# Title\n\n<img src="missing.png">',
+    'bad-expr.mdx': "Pass {user's id}\n[ok](ok.md)",
+    'html-comment.mdx': '# Guide\n<!-- illegal in MDX -->',
+    'unclosed-tag.mdx': '<Link href="a.md"',
+  };
+  const expected = [
+    ['unclosed-img.mdx', 3], ['bad-expr.mdx', 1], ['html-comment.mdx', 2], ['unclosed-tag.mdx', 1],
+  ];
+  const repo = await check(bad);
+  assert.deepEqual(repo.findings.map(f => [f.path, f.line]), expected);
+  for (const f of repo.findings) assert.match(f.message, /^Invalid MDX syntax:/);
+
+  const changes = Object.keys(bad).map(path => ({ path, status: 'added', addedLines: null }));
+  const diff = await check(bad, { changes });
+  assert.deepEqual(diff.findings.map(f => [f.path, f.line]), expected);
+});
+
+test('untouched invalid MDX files do not crash or block diff-mode inbound scans or baselines', async t => {
+  const { findings } = await check({
+    'broken.mdx': '<!-- invalid in MDX -->\n<img src="deleted.png">',
+    'valid.md': '[gone](deleted.png)',
+  }, {
+    tracked: ['broken.mdx', 'valid.md'],
+    changes: [{ path: 'deleted.png', status: 'deleted' }],
+  });
+  assert.deepEqual(findings.map(f => [f.path, f.line]), [['valid.md', 1]]);
+
+  const { write, commit, inspect } = gitFixture(t);
+  write('page.mdx', '<!-- broken baseline -->\n<img src="a.png">');
+  write('other.md', '# Other');
+  commit('broken mdx baseline');
+  write('page.mdx', '<img src="missing.png" />');
+  assert.deepEqual(await inspect({ scope: 'diff' }), [['page.mdx', 1]]);
 });
