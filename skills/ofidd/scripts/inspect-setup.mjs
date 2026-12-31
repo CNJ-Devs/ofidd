@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { isIgnoredByGitignore, isPathIgnoredAcrossGitignores, parseGitignoreRules } from './utils/gitignore.mjs';
-import { buildSanitizedGitEnv } from './utils/git.mjs';
+import { buildSanitizedGitEnv, createBaselineReader, records } from './utils/git.mjs';
 import { validateAgainstSchema } from './utils/schema.mjs';
 import {
   CASE_FOLD,
@@ -24,6 +24,7 @@ import {
 export { buildSanitizedGitEnv, isIgnoredByGitignore, parseGitignoreRules, validateAgainstSchema };
 
 const POLICY_NAME = 'change-tiering-policy.json';
+const MAIN_CONFIG_PATH = '.ofidd/config.json';
 const DEFAULT_POLICY = `.ofidd/${POLICY_NAME}`;
 const DEFAULT_RULES_FILE = '.ofidd/rules.md';
 const DEFAULT_LOCAL_RULES_FILE = '.ofidd/rules.local.md';
@@ -75,6 +76,123 @@ export function resolveTracker(tracker) {
   };
 }
 
+export function resolveHygiene(hygiene) {
+  if (!isPlainObject(hygiene)) return null;
+  const resolved = {};
+  if (Array.isArray(hygiene.ignore)) resolved.ignore = [...hygiene.ignore];
+  if (isPlainObject(hygiene.checks)) {
+    const checks = {};
+    for (const [checkId, cfg] of Object.entries(hygiene.checks)) {
+      if (isPlainObject(cfg)) {
+        checks[checkId] = Array.isArray(cfg.exempt) ? { exempt: [...cfg.exempt] } : {};
+      }
+    }
+    resolved.checks = checks;
+  }
+  return resolved;
+}
+
+export function activeManagedTemplates(config) {
+  if (!isPlainObject(config?.templates)) return [];
+  return Object.entries(config.templates)
+    .filter(([, digest]) => typeof digest === 'string')
+    .map(([relPath]) => relPath)
+    .sort();
+}
+
+export function readSnapshotProjectConfig(ctx) {
+  if (ctx.activeMode !== 'in-repo') return null;
+  if (ctx.snapshotMode !== 'commit') {
+    const main = ctx.inspection?.config?.main;
+    return main?.status === 'valid' && isPlainObject(main.value) ? main.value : null;
+  }
+  const { kind } = ctx.inspectFile(MAIN_CONFIG_PATH);
+  if (kind === 'missing') return null;
+  if (kind !== 'file') throw new Error(`Expected a regular file at ${MAIN_CONFIG_PATH} in the commit`);
+  const text = ctx.readFile(MAIN_CONFIG_PATH);
+  let config;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    throw new Error(`Invalid JSON in ${MAIN_CONFIG_PATH}`);
+  }
+  const { mainSchema } = loadProjectSchemas();
+  const result = validateProjectConfig(config, mainSchema);
+  if (!result.valid) throw new Error(`Invalid ${MAIN_CONFIG_PATH}: ${result.errors.join(', ')}`);
+  return config;
+}
+
+function hasCommitConfigEntry(ctx) {
+  return Boolean(
+    ctx.allTrackedFiles?.includes(MAIN_CONFIG_PATH) ||
+    ctx.changes?.some(change => change.path === MAIN_CONFIG_PATH && change.status !== 'deleted'),
+  );
+}
+
+export function resolveCheckHygiene(ctx, { readCommitConfig = false } = {}) {
+  if (ctx.activeMode !== 'in-repo') return null;
+  if (Object.hasOwn(ctx, 'hygiene')) return resolveHygiene(ctx.hygiene);
+  if (ctx.snapshotMode === 'commit') {
+    return readCommitConfig || hasCommitConfigEntry(ctx) ? resolveHygiene(readSnapshotProjectConfig(ctx)?.hygiene) : null;
+  }
+  if (ctx.inspection?.effective?.hygiene !== undefined) return resolveHygiene(ctx.inspection.effective.hygiene);
+  const main = ctx.inspection?.config?.main;
+  return main?.status === 'valid' ? resolveHygiene(main.value?.hygiene) : null;
+}
+
+export function resolveManagedTemplates(ctx, { readCommitConfig = false } = {}) {
+  if (ctx.activeMode !== 'in-repo') return [];
+  if (Array.isArray(ctx.managedTemplates)) return ctx.managedTemplates;
+  if (ctx.snapshotMode === 'commit') {
+    return readCommitConfig || hasCommitConfigEntry(ctx) ? activeManagedTemplates(readSnapshotProjectConfig(ctx)) : [];
+  }
+  const main = ctx.inspection?.config?.main;
+  return main?.status === 'valid' ? activeManagedTemplates(main.value) : [];
+}
+
+export function parseBaselineProjectConfig(raw) {
+  if (raw === null) return { rules: DEFAULT_RULES_FILE, hygiene: null, templates: new Set() };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { rules: DEFAULT_RULES_FILE, hygiene: null, templates: new Set() };
+  }
+  if (!isPlainObject(parsed)) {
+    return { rules: DEFAULT_RULES_FILE, hygiene: null, templates: new Set() };
+  }
+  const rules = typeof parsed.rulesFile === 'string' ? parsed.rulesFile : DEFAULT_RULES_FILE;
+  const valid = validateProjectConfig(parsed, loadProjectSchemas().mainSchema).valid;
+  return {
+    rules,
+    hygiene: valid ? resolveHygiene(parsed.hygiene) : null,
+    templates: valid ? new Set(activeManagedTemplates(parsed)) : new Set(),
+  };
+}
+
+export function hasModifiedProjectConfig(ctx) {
+  return Boolean(
+    ctx.activeMode === 'in-repo' &&
+    ctx.scope === 'diff' &&
+    ctx.repoRoot &&
+    ctx.changes?.some(change => change.path === MAIN_CONFIG_PATH && change.status !== 'added' && change.status !== 'untracked'),
+  );
+}
+
+export function readBaselineProjectConfig(ctx, { git, baseline } = {}) {
+  if (ctx.activeMode !== 'in-repo' || !ctx.repoRoot) {
+    return { rules: DEFAULT_RULES_FILE, hygiene: null, templates: new Set() };
+  }
+  const reader = baseline ?? createBaselineReader(ctx, { git, verifyHead: 'HEAD^{commit}' });
+  const base = reader.revision();
+  if (base === null) return { rules: DEFAULT_RULES_FILE, hygiene: null, templates: new Set() };
+  let raw = null;
+  for (const entry of records(reader.git('ls-tree', '-z', base, '--', MAIN_CONFIG_PATH))) {
+    if (/^100[0-7]{3} blob /.test(entry)) raw = reader.read(MAIN_CONFIG_PATH);
+  }
+  return parseBaselineProjectConfig(raw);
+}
+
 function resolveEffectiveConfig(mainConfig, localConfig) {
   let skills = isPlainObject(mainConfig.skills) ? { ...mainConfig.skills } : {};
   if (localConfig && Object.hasOwn(localConfig, 'skills')) {
@@ -96,6 +214,7 @@ function resolveEffectiveConfig(mainConfig, localConfig) {
     ref: mainConfig.ref,
     host: mainConfig.host,
     tracker: resolveTracker(mainConfig.tracker),
+    hygiene: resolveHygiene(mainConfig.hygiene),
     skills,
   };
 }

@@ -24,6 +24,7 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
      - `RESOLVE` — `@review-note` and `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` markers resolved per [Live Code Anchors](../references/code-anchors.md) (including the Four-State Liveness Resolution Matrix).
      - `MIGRATE TO ISSUE` — Tracked future-state backlogs or unresolvable `TODO` / `FIXME` markers worth tracking; run the Pre-Issue Admission Gates first, create the Issue (using or offering the optional `ofidd-issue` skill if installed), then remove the tracked backlog item from Git tracking, or link the code marker as `TODO(<issue-ref>)` / `FIXME(<issue-ref>)` (deleting the marker only when no local peg is needed).
      - `DELETE` — Tier-1 noise, empty placeholders, or obsolete text with no surviving invariants to preserve.
+     - `EXEMPT` — Verified non-owned code, test fixtures, or runtime/prompt assets caught by content hygiene checks (in-repo only); propose minimal repository-relative exemptions in `.ofidd/config.json` per [Project Config & Sync §11](../harness/project-config.md#11-hygiene-scope--exemptions).
 
 3. **Output Triage Table & Confirm**
    - Summarize unchanged `KEEP` items briefly, and consolidate and deduplicate all actionable findings (within-batch and cross-domain) into one read-only triage table ordered `high → medium → low` using commit-locked anchors per [Evidence Trail](../references/evidence-trail.md); once emitted, remove this inspection's temporary batch summaries (including any sandbox fallback copy per [Project Config & Sync](../harness/project-config.md)). Do **not** use change-gate `block` / `warn` verdicts on read-only triage rows (reserve pre-evaluation halts strictly for invalid governance rules in step 1):
@@ -37,7 +38,7 @@ Load [Project Config & Sync](../harness/project-config.md), [Inspection Criteria
    | high / medium / low | <action> | <check> | `<sha>:path#<target>` | What drifted or violated IDD | Exact edit or Issue action |
    ```
 
-   - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested.
+   - Wait for user confirmation before executing cleanup, unless cleanup execution was explicitly requested; edits to `.ofidd/config.json` or other tracked governance enforcement inputs always require explicit per-change owner confirmation per [Project Config & Sync §§9–10](../harness/project-config.md#10-per-stage-execution-authorization--circuit-breakers) even when general cleanup execution was requested.
 
 4. **Post-Cleanup Verification**
    - After applying approved cleanups, rerun `check-hygiene.mjs` as in step 2, repeat the semantic checks from [Inspection Criteria](../references/inspection-criteria.md) (including cross-domain relative links and inbound references), and run the repository's own verification checks (e.g., typecheck, lint, test, build).

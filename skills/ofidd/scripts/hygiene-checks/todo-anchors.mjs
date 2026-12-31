@@ -1,7 +1,11 @@
 import { commentLines } from '../utils/comments.mjs';
 import { externalKeys, externalMarkers, externalSpan } from '../utils/external-keys.mjs';
 import { createBaselineReader, patchHunks } from '../utils/git.mjs';
-import { loadProjectSchemas, resolveTracker, validateProjectConfig } from '../inspect-setup.mjs';
+import { isHygieneExcluded } from '../utils/glob.mjs';
+import {
+  hasModifiedProjectConfig, loadProjectSchemas, readBaselineProjectConfig, readSnapshotProjectConfig,
+  resolveCheckHygiene, resolveTracker, validateProjectConfig,
+} from '../inspect-setup.mjs';
 
 export const id = 'todo-anchors';
 export const description = 'Issue-linked TODO and FIXME anchors';
@@ -15,22 +19,7 @@ function activeTracker(ctx) {
     return external?.status === 'valid' ? external.value?.tracker : null;
   }
   if (ctx.snapshotMode !== 'commit') return inspection?.effective?.tracker;
-
-  const path = configPath;
-  const { kind } = ctx.inspectFile(path);
-  if (kind === 'missing') return null;
-  if (kind !== 'file') throw new Error(`Expected a regular file at ${path} in the commit`);
-  const text = ctx.readFile(path);
-  let config;
-  try {
-    config = JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON in ${path}`);
-  }
-  const { mainSchema } = loadProjectSchemas();
-  const result = validateProjectConfig(config, mainSchema);
-  if (!result.valid) throw new Error(`Invalid ${path}: ${result.errors.join(', ')}`);
-  return config.tracker ?? null;
+  return readSnapshotProjectConfig(ctx)?.tracker ?? null;
 }
 
 function issueKeys(tracker) {
@@ -59,7 +48,7 @@ export function configuredIssueKeys(ctx) {
 }
 
 function baselineReader(ctx) {
-  return createBaselineReader(ctx);
+  return createBaselineReader(ctx, { verifyHead: 'HEAD^{commit}' });
 }
 
 export function previousKeys(ctx, keys, baseline = baselineReader(ctx)) {
@@ -135,24 +124,42 @@ export async function run(ctx) {
     return { status: 'pass', findings: [] };
   }
 
+  const hygiene = resolveCheckHygiene(ctx);
   const keys = configured ?? issueKeys(null);
   const example = keys.keyPattern ? '<issue-ref>' : keys.prefixes[0] + '<positive-integer>';
   const external = ctx.activeMode === 'external' ? externalKeys(keys) : null;
   const baseline = baselineReader(ctx);
   const previous = previousKeys(ctx, keys, baseline);
+  const newlyCovered = new Set();
+  if (hasModifiedProjectConfig(ctx)) {
+    const { hygiene: baseHygiene } = readBaselineProjectConfig(ctx, { baseline });
+    if (baseHygiene) {
+      for (const path of ctx.allTrackedFiles) {
+        if (/\.(?:md|markdown|mdx)$/i.test(path) || isHygieneExcluded(hygiene, id, path)) continue;
+        if (isHygieneExcluded(baseHygiene, id, path)) newlyCovered.add(path);
+      }
+    }
+  }
   const files = ctx.scope === 'repo' ? ctx.allTrackedFiles.map(path => ({ path })) : ctx.changes;
   let targets = files;
-  if (previous) {
-    const byPath = new Map(files.map(change => [change.path, change]));
+  if (previous || newlyCovered.size) {
+    const byPath = new Map(files.map(change => [
+      change.path,
+      change.status !== 'deleted' && newlyCovered.has(change.path)
+        ? { path: change.path, status: 'added', addedLines: null }
+        : change,
+    ]));
     for (const path of ctx.allTrackedFiles) {
-      if (!byPath.has(path)) byPath.set(path, { path, addedLines: [] });
+      if (byPath.has(path)) continue;
+      if (newlyCovered.has(path)) byPath.set(path, { path, status: 'added', addedLines: null });
+      else if (previous) byPath.set(path, { path, addedLines: [] });
     }
-    targets = byPath.values();
+    targets = [...byPath.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   }
   const findings = [];
   for (const { path, status, addedLines } of targets) {
     const compare = status === 'modified' && ctx.repoRoot;
-    if (status === 'deleted' || /\.(?:md|markdown|mdx)$/i.test(path)) continue;
+    if (status === 'deleted' || /\.(?:md|markdown|mdx)$/i.test(path) || isHygieneExcluded(hygiene, id, path)) continue;
     if (!compare && !previous && addedLines?.length === 0) continue;
     if (ctx.inspectFile(path).kind !== 'file') continue;
     const text = ctx.readFile(path);

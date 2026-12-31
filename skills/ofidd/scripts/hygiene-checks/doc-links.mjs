@@ -1,6 +1,8 @@
 import { decodeEntities, decodePercent, headingSlugs, linkTree, span } from '../utils/markdown.mjs';
 import { posix } from 'node:path';
 import { createBaselineReader } from '../utils/git.mjs';
+import { isHygieneExcluded } from '../utils/glob.mjs';
+import { hasModifiedProjectConfig, readBaselineProjectConfig, resolveCheckHygiene } from '../inspect-setup.mjs';
 
 export const id = 'doc-links';
 export const description = 'Local Markdown and MDX link targets and anchors';
@@ -141,6 +143,7 @@ function baselineReader(ctx) {
 }
 
 export async function run(ctx) {
+  const hygiene = resolveCheckHygiene(ctx);
   const findings = [];
   const documents = new Map();
   const kinds = new Map();
@@ -189,12 +192,26 @@ export async function run(ctx) {
       if ([...doc.headings].some(anchor => !untouched.has(anchor))) removedAnchors.set(file, null);
     }
   }
+  let newlyCovered = false;
+  if (hasModifiedProjectConfig(ctx)) {
+    const { hygiene: baseHygiene } = readBaselineProjectConfig(ctx);
+    if (baseHygiene) {
+      for (const path of ctx.allTrackedFiles) {
+        if (!format(path) || removed.has(path) || isHygieneExcluded(hygiene, id, path)) continue;
+        if (isHygieneExcluded(baseHygiene, id, path)) {
+          changed.set(path, null);
+          newlyCovered = true;
+        }
+      }
+    }
+  }
   const repo = ctx.scope === 'repo';
   const scanInbound = removed.size || typeChanges.size || (removedAnchors.size && ctx.activeMode !== 'external');
   const sources = new Set(repo || scanInbound ? ctx.allTrackedFiles : []);
   for (const file of changed.keys()) sources.add(file);
-  for (const path of sources) {
-    if (!format(path) || (removed.has(path) && !changed.has(path)) || kind(path) !== 'file') continue;
+  const orderedSources = newlyCovered ? [...sources].sort() : sources;
+  for (const path of orderedSources) {
+    if (!format(path) || isHygieneExcluded(hygiene, id, path) || (removed.has(path) && !changed.has(path)) || kind(path) !== 'file') continue;
     const doc = document(path);
     if (doc.parseError) {
       if (repo || changed.has(path)) {

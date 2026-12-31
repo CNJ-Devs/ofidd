@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { createGitReader, fileModes, hunkLines, parseHunk, records } from './utils/git.mjs';
 import {
-  hasOfiddGitignoreRules, inspectSetup, matchesFootprintTemplate, parseGitignoreRules, scanFootprintLeaks,
+  activeManagedTemplates, hasOfiddGitignoreRules, inspectSetup, matchesFootprintTemplate, parseGitignoreRules,
+  readSnapshotProjectConfig, resolveHygiene, scanFootprintLeaks,
 } from './inspect-setup.mjs';
 import { withCapturedOutput } from './utils/output-capture.mjs';
 import {
@@ -313,6 +314,16 @@ function buildContext({
     if (!files.allTrackedFiles.includes(rulesFile.path)) throw new Error(`Untracked rules file: ${rulesFile.path}`);
     if (files.inspectFile(rulesFile.path).kind !== 'file') throw new Error(`Expected regular file: ${rulesFile.path}`);
   }
+  const snapshotConfig = !local
+    ? null
+    : headCommit
+      ? readSnapshotProjectConfig({
+        activeMode: 'in-repo', snapshotMode: 'commit',
+        inspectFile: files.inspectFile, readFile: files.readFile,
+      })
+      : (inspection.config.main.status === 'valid' ? inspection.config.main.value : null);
+  const hygiene = local ? resolveHygiene(snapshotConfig?.hygiene) : null;
+  const managedTemplates = local ? activeManagedTemplates(snapshotConfig) : [];
   const extReady = activeMode === 'external' && (switchedFromExternal ? inspection.external.bindingPresent : inspection.intact);
   const extRulesPath = switchedFromExternal
     ? (inspection.external.rulesFile?.status === 'ok' ? inspection.external.rulesFile.path : null)
@@ -323,6 +334,7 @@ function buildContext({
   return freezeContext({
     repoRoot, activeMode, scope, ...files, baseCommit, headCommit, snapshotMode: headCommit ? 'commit' : 'worktree',
     entrypoint, rulesFile: local ? rulesFile.path : null, rollbackCheckScript: local ? rollbackCheckScript.path : null,
+    hygiene, managedTemplates,
     externalDir: extReady ? inspection.external.externalDir : null,
     externalRulesFile: extReady ? extRulesPath : null, externalRollbackCheckScript: extReady ? extRollbackPath : null,
     offline, inspection, footprintLeaks,

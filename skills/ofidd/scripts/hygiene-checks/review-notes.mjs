@@ -1,6 +1,8 @@
 import { posix } from 'node:path';
 import { commentLines, detectLanguage } from '../utils/comments.mjs';
 import { createBaselineReader, createGitReader, hunkLines, patchHunks, readStagedDiff, records } from '../utils/git.mjs';
+import { isHygieneExcluded } from '../utils/glob.mjs';
+import { hasModifiedProjectConfig, readBaselineProjectConfig, resolveCheckHygiene } from '../inspect-setup.mjs';
 import { configuredIssueKeys, previousKeys } from './todo-anchors.mjs';
 
 export const id = 'review-notes';
@@ -177,6 +179,7 @@ export async function run(ctx) {
   }
   if (external) return externalNotes(ctx, files);
   const issueKeys = configuredIssueKeys(ctx);
+  const hygiene = resolveCheckHygiene(ctx);
   const invalidated = previousRegularFiles(ctx, candidates);
   // Only a valid configured tracker could have exempted an unchanged citation.
   const baseline = previousKeys(ctx, issueKeys);
@@ -188,10 +191,27 @@ export async function run(ctx) {
       if (!files.has(path) && !invalidated.has(path)) files.set(path, ctx.scope === 'repo' ? null : new Set());
     }
   }
+  let newlyUnexempted = false;
+  if (hasModifiedProjectConfig(ctx)) {
+    const { hygiene: baseHygiene } = readBaselineProjectConfig(ctx);
+    if (baseHygiene) {
+      const deleted = new Set((ctx.changes ?? []).filter(c => c.status === 'deleted').map(c => c.path));
+      for (const path of ctx.allTrackedFiles) {
+        if (deleted.has(path) || /\.(?:md|markdown|mdx)$/i.test(path) || isHygieneExcluded(hygiene, id, path)) continue;
+        if (isHygieneExcluded(baseHygiene, id, path) && ctx.inspectFile(path).kind === 'file') {
+          files.set(path, null);
+          newlyUnexempted = true;
+        }
+      }
+    }
+  }
 
+  const orderedFiles = newlyUnexempted
+    ? [...files.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    : files;
   const findings = [];
-  for (const [path, added] of files) {
-    if (/\.(?:md|markdown|mdx)$/i.test(path)) continue;
+  for (const [path, added] of orderedFiles) {
+    if (/\.(?:md|markdown|mdx)$/i.test(path) || isHygieneExcluded(hygiene, id, path)) continue;
     if (!recheck && added?.size === 0) continue;
     if (ctx.inspectFile(path).kind !== 'file') continue;
     const text = ctx.readFile(path);

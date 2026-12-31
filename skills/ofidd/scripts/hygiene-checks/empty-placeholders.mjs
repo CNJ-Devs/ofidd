@@ -1,4 +1,8 @@
 import { markdownBody, nodes, span } from '../utils/markdown.mjs';
+import { isHygieneExcluded } from '../utils/glob.mjs';
+import {
+  hasModifiedProjectConfig, readBaselineProjectConfig, resolveCheckHygiene, resolveManagedTemplates,
+} from '../inspect-setup.mjs';
 
 export const id = 'empty-placeholders';
 export const description = 'Empty document placeholders';
@@ -6,10 +10,8 @@ export const description = 'Empty document placeholders';
 const DOCUMENT = /\.(md|markdown|mdx|rst|adoc)$/i;
 const EXEMPT = [
   /(?:^|\/)(?:LICENSE|COPYING|NOTICE)(?:\.[^/]+)?$/i,
-  /^(?:\.github\/|docs\/)?(?:issue_template|pull_request_template)(?:\/|\.[^/]+$)/i,
+  /^\.github\/(?:issue_template|pull_request_template)(?:\/|\.[^/]+$)/i,
   /^\.gitlab\/(?:issue|merge_request)_templates\//i,
-  /(?:^|\/)(?:templates|__templates__|fixtures|__fixtures__|testdata)\//i,
-  /\.(?:template|example)\.[^/]+$/i,
 ];
 const MARKER = /^(?:TBD|TODO|TBA|WIP|Coming soon|Placeholder|N\/A|<to be filled>|\.\.\.|…)$/i;
 const PUNCTUATION = /(?:\.\.\.|[.!:…])$/;
@@ -162,13 +164,29 @@ function placeholderLine(text, format) {
 }
 
 export async function run(ctx) {
-  const files = ctx.scope === 'repo' ? ctx.allTrackedFiles : ctx.changes
+  const hygiene = resolveCheckHygiene(ctx);
+  const templates = ctx.activeMode === 'in-repo' ? new Set(resolveManagedTemplates(ctx)) : null;
+  let files = ctx.scope === 'repo' ? ctx.allTrackedFiles : ctx.changes
     .filter(({ status }) => status !== 'deleted')
     .map(({ path }) => path);
+  if (hasModifiedProjectConfig(ctx)) {
+    const { hygiene: baseHygiene, templates: baseTemplates } = readBaselineProjectConfig(ctx);
+    if (baseHygiene || baseTemplates.size) {
+      const seen = new Set(ctx.changes.map(change => change.path));
+      const extra = [];
+      for (const path of ctx.allTrackedFiles) {
+        if (seen.has(path) || !DOCUMENT.test(path) || EXEMPT.some(pattern => pattern.test(path)) ||
+            templates?.has(path) || isHygieneExcluded(hygiene, id, path)) continue;
+        if (isHygieneExcluded(baseHygiene, id, path) || baseTemplates.has(path)) extra.push(path);
+      }
+      if (extra.length) files = [...files, ...extra].sort();
+    }
+  }
   const findings = [];
   for (const path of files) {
     const format = DOCUMENT.exec(path)?.[1].toLowerCase();
-    if (!format || EXEMPT.some(pattern => pattern.test(path)) || ctx.inspectFile(path).kind !== 'file') continue;
+    if (!format || EXEMPT.some(pattern => pattern.test(path)) || templates?.has(path) ||
+        isHygieneExcluded(hygiene, id, path) || ctx.inspectFile(path).kind !== 'file') continue;
     const result = placeholderLine(ctx.readFile(path), format);
     if (result === null) continue;
     if (typeof result === 'object' && result.parseError) {
