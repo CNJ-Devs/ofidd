@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { runRollbackCheck } from '../../skills/ofidd/scripts/run-rollback-check.mjs';
 import { answers, cli, fixture, read, suiteOptions, write } from './fixtures.mjs';
 
 const runner = path.join(path.dirname(cli), 'run-rollback-check.mjs');
@@ -162,6 +167,157 @@ describe('deterministic rollback verification', suiteOptions, () => {
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     assert.equal(JSON.parse(result.stdout).verified, true);
     assert.equal(result.stderr, 'worker finished\n');
+  });
+
+  test('worker flushes large IPC payloads under parent event-loop stalls and detached stdio', async t => {
+    const { temp } = fixture(t);
+    const payload = 'r'.repeat(1024 * 1024);
+    write(temp, script, required + `
+      export const verifyRollback = () => ({ verified: true, reasons: [${JSON.stringify(payload)}] });`);
+    const stalled = await runRollbackCheck(temp, {
+      inRepo: true,
+      onTrigger() {
+        setTimeout(() => {
+          const end = Date.now() + 300;
+          while (Date.now() < end) {}
+        }, 5).unref();
+      },
+    });
+    assert.equal(stalled.verified, true);
+    assert.equal(stalled.verification.status, 'verified');
+    assert.deepEqual(stalled.verification.reasons, [payload]);
+
+    write(temp, script, required + `
+      import { spawn } from 'node:child_process';
+      export function verifyRollback() {
+        const child = spawn(process.execPath, ['-e', \`
+          const fs = require('node:fs');
+          const timeout = setTimeout(() => process.exit(), 10000);
+          const poll = setInterval(() => {
+            if (!fs.existsSync('stable')) {
+              clearTimeout(timeout);
+              clearInterval(poll);
+            }
+          }, 50);
+        \`], { detached: true, stdio: 'inherit' });
+        child.unref();
+        console.error('worker finished');
+        return { verified: true, reasons: [${JSON.stringify(payload)}] };
+      }`);
+    const detached = spawnSync(process.execPath, [runner, '--repo', temp],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 4 * 1024 * 1024 });
+    assert.equal(detached.status, 0, detached.error?.message ?? detached.stderr);
+    const parsed = JSON.parse(detached.stdout);
+    assert.equal(parsed.verified, true);
+    assert.equal(parsed.verification.status, 'verified');
+    assert.deepEqual(parsed.verification.reasons, [payload]);
+    assert.equal(detached.stderr, 'worker finished\n');
+  });
+
+  for (const detached of [false, true]) test('delayed IPC delivery past the 250ms drain window settles cleanly, detached=' + detached, t => {
+    const { temp } = fixture(t);
+    const spawnDetached = detached ? `
+      import { spawn } from 'node:child_process';
+      function keepPipesOpen() {
+        const child = spawn(process.execPath, ['-e', \`
+          const fs = require('node:fs');
+          const timeout = setTimeout(() => process.exit(), 10000);
+          const poll = setInterval(() => {
+            if (!fs.existsSync('stable')) {
+              clearTimeout(timeout);
+              clearInterval(poll);
+            }
+          }, 50);
+        \`], { detached: true, stdio: 'inherit' });
+        child.unref();
+        console.error('worker finished');
+      }` : 'function keepPipesOpen() {}';
+    write(temp, script, required + spawnDetached + `
+      export function verifyRollback() {
+        keepPipesOpen();
+        return { verified: true, reasons: ['delayed-ipc'] };
+      }`);
+    const harness = `
+      import { ChildProcess } from 'node:child_process';
+      import { runRollbackCheck } from ${JSON.stringify(pathToFileURL(runner).href)};
+      const origEmit = ChildProcess.prototype.emit;
+      function tryFlush(child, state) {
+        if (state.timer || !state.exited || !state.message || !state.disconnect) return;
+        state.timer = setTimeout(() => {
+          state.flushed = true;
+          origEmit.call(child, 'message', ...state.message);
+          origEmit.call(child, 'disconnect', ...state.disconnect);
+          if (state.close) origEmit.call(child, 'close', ...state.close);
+        }, 350);
+      }
+      ChildProcess.prototype.emit = function (event, ...args) {
+        if (this.send) {
+          const state = this._ipcTestState ??= {
+            triggered: false, exited: false, flushed: false, timer: null, message: null, disconnect: null, close: null,
+          };
+          if (!state.flushed) {
+            if (event === 'message' && !state.triggered) {
+              state.triggered = true;
+              return origEmit.call(this, event, ...args);
+            }
+            if (state.triggered && event === 'message') {
+              state.message = args;
+              tryFlush(this, state);
+              return true;
+            }
+            if (state.triggered && event === 'disconnect') {
+              state.disconnect = args;
+              tryFlush(this, state);
+              return true;
+            }
+            if (state.triggered && event === 'close') {
+              state.close = args;
+              return true;
+            }
+            if (state.triggered && event === 'exit') {
+              state.exited = true;
+              const ret = origEmit.call(this, event, ...args);
+              tryFlush(this, state);
+              return ret;
+            }
+          }
+        }
+        return origEmit.call(this, event, ...args);
+      };
+      const result = await runRollbackCheck(${JSON.stringify(temp)}, { inRepo: true, files: ['src/ab.js'] });
+      console.log(JSON.stringify(result));
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', harness], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.verified, true);
+    assert.equal(parsed.verification.status, 'verified');
+    assert.deepEqual(parsed.verification.reasons, ['delayed-ipc']);
+    if (detached) assert.equal(result.stderr, 'worker finished\n');
+  });
+
+  test('worker exits cleanly without unsettled top-level await when parent disconnects after check', async t => {
+    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ofidd-worker-')));
+    t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+    const worker = path.join(path.dirname(cli), 'rollback-check-worker.mjs');
+    write(temp, script, required + '\nexport const verifyRollback = () => ({ verified: true });');
+    const child = fork(worker, [], { cwd: temp, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.stdout.resume();
+    const firstMessage = once(child, 'message', { signal: AbortSignal.timeout(15000) });
+    child.send({ scriptRoot: temp, scriptPath: script, input: { base: null, head: null, files: ['src/ab.js'] }, trusted: false });
+    const [first] = await firstMessage;
+    assert.equal(first.configured, true);
+    const exited = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
+    const stderrEnded = once(child.stderr, 'end', { signal: AbortSignal.timeout(15000) });
+    child.disconnect();
+    const [[code, signal]] = await Promise.all([exited, stderrEnded]);
+    assert.equal(signal, null);
+    assert.equal(code, 1, stderr);
+    assert.doesNotMatch(stderr, /unsettled top-level await/i);
   });
 
   test('interleaved partial UTF-8 sequences decode independently on both worker pipes', t => {
