@@ -13,6 +13,13 @@
     "sha256": "5ad3ea7c7fd4ece827dfc5e3b858a6a13346a6cd4fec55ec2b8a354d12fe19f8",
     "version": "8.21.0"
   },
+  "comment-lexer.mjs": {
+    "bytes": 20347,
+    "license": "MIT",
+    "package": "comment-lexer",
+    "sha256": "e940e1eebde1a9537328999433583172481547783e4bb6ab05fae0ccab6a4a74",
+    "version": "0.1.0"
+  },
   "ignore.mjs": {
     "bytes": 9544,
     "license": "MIT",
