@@ -89,7 +89,24 @@ describe('SVG and Markdown', { concurrency: 3 }, () => {
   md('malformed SVG', { 'assets/icon.svg': '<svg>' }, /ParseError/);
   md('missing SVGs', { 'assets/icon.svg': null, 'README.md': '' }, /svgs=0/);
   md('invalid UTF-8 Markdown', { 'new.md': Buffer.from([0xff]) }, /ERR_ENCODING_INVALID_ENCODED_DATA/);
-  md('external URI schemes', { 'new.md': '[site](HTTPS://example.com/docs) <tel:123>' });
+  md('external and protocol-relative URI schemes', {
+    'new.md': '[site](HTTPS://example.com/docs) <tel:123> <a href="HTTPS&#58;//example.com">x</a> [proto](//example.com/docs)',
+  });
+  md('encoded and root-relative local destinations match doc-links normalization', {
+    'new.md': '[pct](README%2Emd) <a href="README&#46;md">ent</a> [root](/README.md) [pct-root](%2FREADME.md)',
+  });
+  md('percent-encoded OS-absolute path cannot escape to host root', {}, /BROKEN:/, cwd => {
+    fs.writeFileSync(path.join(cwd, 'new.md'), `[abs](${encodeURIComponent(path.join(cwd, 'README.md'))})\n`);
+  });
+  md('decoded HTML non-breaking space is preserved instead of trimmed', {
+    'new.md': '<a href="&nbsp;README.md">x</a>',
+  }, /BROKEN:.*&nbsp;README\.md/);
+  md('trailing space or trailing slash on regular file reports broken', {
+    'new.md': '[sp](<README.md >) [dir](README.md/)',
+  }, /broken_refs=2 /);
+  md('percent-encoded null byte reports broken instead of crashing', {
+    'new.md': '[bad](README%00.md)',
+  }, /BROKEN:.*README%00\.md/);
   md('single-letter drive stays local', { 'new.md': '[x](C:/missing.md)' }, /BROKEN:.*C:/);
   md('incomplete Markdown batch', { 'scripts/lib/verify-markdown.mjs':
     'console.log(JSON.stringify({ documents: [], badHeaders: [] }));' }, /Markdown batch size mismatch/);
@@ -204,6 +221,8 @@ describe('YAML, skills and pins', { concurrency: 3 }, () => {
     'echo ${x:-<<true }\n' + pinned.replace(ref, 'main') + '\ntrue\n' + pinned, /trust-gates ref/);
   wf('reject multiline heredoc delimiter', "cat <<'A\nB'\nhi\nA\nB\n" + pinned, /Invalid heredoc delimiter/);
   wf('reject ANSI-C heredoc delimiter', "cat <<$'EOF'\nhi\n$EOF\n" + pinned + '\nEOF', /Unsupported ANSI-C/);
+  wf('reject backslash-continued ANSI-C heredoc delimiter', "cat <<$\\\n'END'\nEND\n" + pinned.replace(ref, 'main') + '\n$END\n' + pinned, /Unsupported ANSI-C/);
+  wf('reject backslash-continued locale heredoc delimiter', 'cat <<$\\\n"END"\nEND\n' + pinned.replace(ref, 'main') + '\n$END\n' + pinned, /Unsupported ANSI-C/);
   wf('reject comment as heredoc delimiter', 'cat << #EOF\n' + pinned, /Invalid heredoc delimiter/);
   wf('reject split arithmetic close', 'echo $(( 1 ) )\n' + pinned, /Unterminated arithmetic/);
   wf('unterminated arithmetic expansion', 'echo $((1 << 3 )\n' + pinned, /Unterminated arithmetic/);
@@ -212,10 +231,48 @@ describe('YAML, skills and pins', { concurrency: 3 }, () => {
   wf('unterminated hyphenated heredoc', pinned + "\ncat <<'END-OF-TEXT'\nmissing", /Unterminated heredoc/);
   wf('quoted heredoc marker is literal', 'echo "cat <<TEXT"\n' + pinned);
   wf('heredoc does not hide a mismatched pin', 'cat <<X\nok\nX\n' + pinned + '\necho ' + url.replace(ref, 'main'), /trust-gates ref/);
+  wf('unquoted heredoc command substitution is rejected',
+    'cat <<END\n$(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc backtick and parameter expansion are rejected',
+    'cat <<END\n`echo hi`\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc parameter expansion is rejected',
+    'cat <<END\n${x:-' + pinned.replace(ref, 'main') + '}\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc legacy arithmetic expansion is rejected',
+    'cat <<END\n$[a[\\$(' + pinned.replace(ref, 'main') + ')]]\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc escaped backslash before expansion is rejected',
+    'cat <<END\n\\\\$(echo hi)\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc backslash-continued expansion is rejected',
+    'cat <<END\n$\\\n(echo hi)\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('unquoted heredoc backslash-continued terminator fails closed',
+    'cat <<END\nE\\\nND\n# $(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported backslash-continued heredoc terminator/);
+  wf('tab-stripped unquoted heredoc backslash-continued terminator fails closed',
+    'cat <<-END\n\\\n\tEND\n' + pinned.replace(ref, 'main') + '\n: <<END\nEND\n' + pinned, /Unsupported backslash-continued heredoc terminator/);
+  wf('tab-prefixed <<- heredoc delimiter fails closed',
+    "cat <<-'\tEND'\n\t\tEND\n" + pinned + '\n', /Unsupported tab-prefixed <<- heredoc delimiter/);
+  wf('CRLF heredoc line does not terminate unquoted heredoc prematurely',
+    'cat <<END\nEND\r\n# $(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
+  wf('CRLF heredoc line does not terminate quoted heredoc prematurely',
+    "cat <<'END'\nEND\r\n" + pinned + '\nEND\n', /must invoke|must run/);
+  wf('reject CR after heredoc delimiter',
+    "cat <<'END'\r\nEND\n" + pinned + '\nEND\r\n', /Invalid heredoc delimiter/);
+  wf('reject CRLF backslash continuation inside or around heredoc delimiter',
+    ": <<'END'\\\r\nFOO\nEND\r\n" + pinned.replace(ref, 'main') + "; : <<'ENDFOO'\nENDFOO\n" + pinned + '\n', /Invalid heredoc delimiter/);
+  wf('reject CRLF backslash continuation before heredoc delimiter',
+    ": <<\\\r\n'END'\n\r\n" + pinned.replace(ref, 'main') + "; : <<'END'\nEND\n" + pinned + '\n', /Invalid heredoc delimiter/);
+  wf('reject CRLF backslash continuation in double-quoted heredoc delimiter',
+    'cat <<"A\\\r\nB"\nAB\n' + pinned + '\n', /Invalid heredoc delimiter/);
+  wf('CRLF backslash continuation does not merge later heredoc on next line',
+    ": <<'A' \\\r\n<<'B'\nA\n" + pinned.replace(ref, 'main') + "; : <<'B'\nB\n" + pinned + '\n', /trust-gates ref/);
+  wf('standalone CR does not start a comment before an unpinned command',
+    'echo a\r#; ' + pinned.replace(ref, 'main') + '\n' + pinned + '\n', /trust-gates ref/);
+  wf('quoted heredoc permits literal command-substitution text and backslashes',
+    "cat <<'END'\n$(" + pinned.replace(ref, 'main') + ")\nE\\\nND\nEND\n" + pinned);
+  wf('unquoted heredoc permits escaped dollar and backtick literals',
+    'cat <<END\n\\$(literal) \\`literal\\` \\${literal}\nEND\n' + pinned);
   wf('quoted, chained, continued and assigned command',
     `echo 'x;y|z' && ENV=ok npx --package="${url}" \\\n -- 'trust-gates-run' # CNJ-Devs/trust-gates`);
   wf('quoted escapes, comments, separators and short package',
-    'echo "a\\";\\$\\`\\\\b" | true || true & true\r\ntrue; npx -p "' + url + '" -- trust-\\\r\ngates-run');
+    'echo "a\\";\\$\\`\\\\b" | true || true & true\ntrue; npx -p "' + url + '" -- trust-\\\ngates-run');
   wf('prerelease tag', pinned.replace(ref, 'v1.2.3-rc.1+build'), /trust-gates ref/);
   const tag = 'refs/tags/v1.2.3-rc.1+build';
   yaml('matching SemVer tag', {

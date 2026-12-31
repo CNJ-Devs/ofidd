@@ -1,4 +1,4 @@
-import { decodeEntities, headingSlugs, linkTree, span } from '../utils/markdown.mjs';
+import { decodeEntities, decodePercent, headingSlugs, linkTree, span } from '../utils/markdown.mjs';
 import { posix } from 'node:path';
 import { createBaselineReader } from '../utils/git.mjs';
 
@@ -112,23 +112,13 @@ function linksIn(doc, addedLines, previous) {
   return links.sort((a, b) => a.line - b.line);
 }
 
-function decode(value) {
-  return value.replace(/(?:%[\da-f]{2})+/gi, encoded => {
-    try {
-      return decodeURIComponent(encoded);
-    } catch {
-      return encoded;
-    }
-  });
-}
-
 function resolveLink(source, { raw, html, url }) {
   if (raw.includes('\0') || /^(?:<(?:\.{3}|…)>|`.*`)$/.test(raw)) return;
   const target = html ? decodeEntities(raw) : url;
   if (!target || /^(?:[a-z][a-z\d+.-]*:|\/\/|\?)/i.test(target) || /<[^>]+>/.test(target)) return;
   const hash = target.indexOf('#');
-  const fragment = hash < 0 ? '' : decode(target.slice(hash + 1));
-  const path = decode(target.split(/[?#]/, 1)[0]);
+  const fragment = hash < 0 ? '' : decodePercent(target.slice(hash + 1));
+  const path = decodePercent(target.split(/[?#]/, 1)[0]);
   const directory = path.startsWith('/') ? '.' : posix.dirname(source);
   const file = path ? posix.join(directory, path).replace(/\/$/, '') : source;
   return { file, fragment, isDir: path.endsWith('/') };

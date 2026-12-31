@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
-export function buildSanitizedGitEnv(baseEnv = process.env, { inherit = true, noLazyFetch = false } = {}) {
+export function buildSanitizedGitEnv(baseEnv = process.env, { inherit = true, noLazyFetch = true } = {}) {
   const env = inherit ? { ...process.env } : { ...baseEnv };
   if (inherit && baseEnv && baseEnv !== process.env) {
     const winFold = process.platform === 'win32';
@@ -52,7 +52,7 @@ export function fileModes(entries) {
 }
 
 // Hygiene readers take a complete environment. Setup and rollback accept partial overrides.
-export function createGitReader(root, { env, literalPathspecs = true, noLazyFetch = false } = {}) {
+export function createGitReader(root, { env, literalPathspecs = true, noLazyFetch = true } = {}) {
   const gitEnv = buildSanitizedGitEnv(env ?? process.env, { inherit: false, noLazyFetch });
   const options = ['--no-optional-locks', ...(literalPathspecs ? ['--literal-pathspecs'] : []), '-C', root];
   return (...args) => execFileSync('git', [...options, ...args], {
@@ -127,10 +127,10 @@ export function* hunkLines({ start, count }) {
   for (let n = 0; n < count; n++) yield start + n;
 }
 
-export function* patchHunks(patch, { lfOnly = false } = {}) {
+export function* patchHunks(patch) {
   for (const match of patch.matchAll(new RegExp(hunkHeader, 'gm'))) {
-    // Staged patches can contain non-LF separators inside a source line.
-    if (lfOnly && match.index && patch[match.index - 1] !== '\n') continue;
+    // Git always emits LF before real hunk headers; ignore non-LF separators inside source lines.
+    if (match.index && patch[match.index - 1] !== '\n') continue;
     yield hunkRange(match);
   }
 }

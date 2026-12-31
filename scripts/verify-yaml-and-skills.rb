@@ -158,7 +158,7 @@ def scan_double_parens(input, prefix)
   depth = 0
   loop do
     assert(!input.eos?, "Unterminated arithmetic expression in workflow")
-    if input.scan(/\\\r?\n/)
+    if input.scan(/\\\n/)
       next
     elsif depth == 0 && input.scan(/\)\)/)
       return out << "))"
@@ -183,7 +183,7 @@ def scan_param_expansion(input)
   depth = 1
   while depth > 0
     assert(!input.eos?, "Unterminated parameter expansion in workflow")
-    if input.scan(/\\\r?\n/)
+    if input.scan(/\\\n/)
       next
     elsif input.scan(/'[^']*'/) || input.scan(/"(?:[^"\\]|\\.)*"/m) || input.scan(/\\./m)
       out << input.matched
@@ -202,33 +202,76 @@ def scan_param_expansion(input)
 end
 
 def scan_heredoc_delimiter(input)
-  input.scan(/(?:[ \t]|\\\r?\n)*/)
+  input.scan(/(?:[ \t]|\\\n)*/)
   assert(!input.match?(/#/), "Invalid heredoc delimiter in workflow")
   delim = +""
   matched = false
+  quoted = false
   loop do
-    if input.scan(/\\\r?\n/)
+    if input.scan(/\\\n/)
       next
-    elsif input.scan(/\$(?=['"])/)
+    elsif input.scan(/\$(?:\\\n)*(?=['"])/)
       assert(false, "Unsupported ANSI-C or locale heredoc delimiter in workflow")
     elsif input.scan(/'([^']*)'/)
       delim << input[1]
       matched = true
+      quoted = true
     elsif input.scan(/"((?:[^"\\]|\\.)*)"/m)
-      delim << input[1].gsub(/\\(?:\r?\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
+      delim << input[1].gsub(/\\(?:\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
       matched = true
+      quoted = true
     elsif input.scan(/\\(.)/m)
       delim << input[1]
       matched = true
-    elsif input.scan(/(?:[^ \t\r\n;|&<>()'"\\$]|\$(?!['"]))+/)
+      quoted = true
+    elsif input.scan(/(?:[^ \t\r\n;|&<>()'"\\$]|\$(?!(?:\\\n)*['"]))+/)
       delim << input.matched
       matched = true
     else
       break
     end
   end
-  assert(matched && !input.match?(/['"\\]/) && !delim.match?(/[\r\n]/), "Invalid heredoc delimiter in workflow")
-  delim
+  assert(matched && !input.match?(/['"\\\r]/) && !delim.match?(/[\r\n]/), "Invalid heredoc delimiter in workflow")
+  [delim, quoted]
+end
+
+def consume_heredoc(input, delim, strip_tabs, quoted)
+  assert(!(strip_tabs && delim.start_with?("\t")), "Unsupported tab-prefixed <<- heredoc delimiter in workflow")
+  if quoted
+    indent = strip_tabs ? "\t*+" : ""
+    assert(input.scan_until(/^#{indent}#{Regexp.escape(delim)}(?:\n|\z)/), "Unterminated heredoc in workflow")
+    return
+  end
+  joined = nil
+  until input.eos?
+    line = input.scan(/[^\n]*(?:\n|\z)/)
+    break if line.nil? || line.empty?
+    has_nl = line.end_with?("\n")
+    raw = has_nl ? line.delete_suffix("\n") : line
+    if has_nl && raw[/\\*\z/].length.odd?
+      joined = (joined || +"") << raw.delete_suffix("\\")
+      next
+    end
+    was_continued = !joined.nil?
+    logical = joined ? (joined << raw) : raw
+    joined = nil
+    candidate = strip_tabs ? logical.sub(/\A\t+/, "") : logical
+    if candidate == delim
+      assert(!was_continued, "Unsupported backslash-continued heredoc terminator in workflow")
+      return
+    end
+    i = 0
+    while i < logical.length
+      if logical[i] == "\\" && i + 1 < logical.length && %w[$ ` \\].include?(logical[i + 1])
+        i += 2
+      elsif logical[i] == "`" || logical[i, 2] == "$(" || logical[i, 2] == "${" || logical[i, 2] == "$["
+        assert(false, "Unsupported expansion in unquoted heredoc in workflow")
+      else
+        i += 1
+      end
+    end
+  end
+  assert(false, "Unterminated heredoc in workflow")
 end
 
 # StringScanner keeps operators and comments outside quoted or escaped words.
@@ -238,7 +281,7 @@ def split_shell_commands(script)
   heredocs = []
   word = nil
   until input.eos?
-    next if input.scan(/\\\r?\n/) || (word.nil? && input.scan(/#[^\n]*/))
+    next if input.scan(/\\\n/) || (word.nil? && input.scan(/#[^\n]*/))
 
     if input.scan(/\$\(\(/)
       (word ||= +"") << scan_double_parens(input, "$((")
@@ -249,26 +292,26 @@ def split_shell_commands(script)
     elsif input.scan(/<<(-?)(?!<)/)
       commands.last << word if word
       word = nil
-      indent = input[1] == "-" ? "\t*" : ""
-      delim = scan_heredoc_delimiter(input)
-      heredocs << /^#{indent}#{Regexp.escape(delim)}(?:\r?\n|\z)/
-    elsif input.scan(/[ \t]+|\r?\n|\r|[;|&]+/)
+      strip_tabs = input[1] == "-"
+      delim, quoted = scan_heredoc_delimiter(input)
+      heredocs << [delim, strip_tabs, quoted]
+    elsif input.scan(/[ \t]+|\n|[;|&]+/)
       commands.last << word if word
       word = nil
       commands << [] unless input.matched.match?(/\A[ \t]/) || commands.last.empty?
       # Bodies follow the entire command line, in redirection order.
       if input.matched.end_with?("\n")
-        heredocs.each { |stop| assert(input.scan_until(stop), "Unterminated heredoc in workflow") }
+        heredocs.each { |delim, strip_tabs, quoted| consume_heredoc(input, delim, strip_tabs, quoted) }
         heredocs.clear
       end
     elsif input.scan(/'([^']*)'/)
       (word ||= +"") << input[1]
     elsif input.scan(/"((?:[^"\\]|\\.)*)"/m)
-      (word ||= +"") << input[1].gsub(/\\(?:\r?\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
+      (word ||= +"") << input[1].gsub(/\\(?:\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
     elsif input.scan(/\\(.)/m)
       (word ||= +"") << input[1]
     else
-      assert(input.scan(/[^ \t\r\n;|&'"\\<$()]+|\$(?!\(\(|\{)|<<<|<|[()]/), "Unterminated quote or escape in workflow")
+      assert(input.scan(/[^ \t\n;|&'"\\<$()]+|\$(?!\(\(|\{)|<<<|<|[()]/), "Unterminated quote or escape in workflow")
       (word ||= +"") << input.matched
     end
   end

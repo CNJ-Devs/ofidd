@@ -3,7 +3,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
 import { settleChecks } from "./settle-checks.mjs";
-import { isMainThread, Worker } from "node:worker_threads";
+import { isMainThread, Worker, workerData } from "node:worker_threads";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +21,33 @@ import { runRollbackCheck } from "../skills/ofidd/scripts/run-rollback-check.mjs
 import { runHygieneChecks } from "../skills/ofidd/scripts/check-hygiene.mjs";
 import { writeTemplates } from "../skills/ofidd/scripts/render-templates.mjs";
 
+const defaultCheck = ".ofidd/scripts/rollback-check.mjs";
+const validExternalBase = { version: 1, ref: "v0.1.0", repoId: "github.com/cnj-devs/ofidd" };
+const trackerBase = { name: "Work queue", keyPrefixes: ["ENG", "INFRA"] };
+const patternTracker = { name: "Requests", keyPattern: "^REQ/2026/[0-9]+$" };
+const invalidRegex = { name: "Invalid", keyPattern: "[unclosed" };
+const trackerCases = [
+  trackerBase,
+  { ...trackerBase, keySeparator: "-" },
+  { name: "T", keyPrefixes: ["T"], keySeparator: "" },
+  { name: "项目", keyPrefixes: ["FS"], keySeparator: "#" },
+  patternTracker,
+  { ...patternTracker, keyPattern: "a".repeat(300) },
+  { ...patternTracker, keyPattern: "a\nb|\u0000|\u001f|\u007f|\u0085|\u2028|\u2029" },
+  { name: "Stories", keyPattern: "^sc-[0-9]+$", keySeparator: "-" },
+  { ...patternTracker, keyPrefixes: ["REQ"] },
+  { ...trackerBase, keyPattern: "(ENG|INFRA)#[0-9]+", keySeparator: "#" },
+  { ...patternTracker, keyPattern: ".*", keySeparator: "" },
+];
+function expectedTracker(tracker) {
+  return { keyPrefixes: null, keyPattern: null, keySeparator: tracker.keyPattern ? null : "-", ...tracker };
+}
+const legacyStages = { issue: "medium", pr: "low", merge: "none" };
+const dimension = { id: "public-api", question: "Does the public API change?", criteria: "Inspect exports.", tier: "high" };
+const floor = { id: "interfaces", paths: ["src/**/api?.*", "*.idl"], tier: "medium" };
+const policy = { version: 1, dimensions: [dimension], protectedPaths: [floor] };
+
+async function verifySchemas() {
 const { default: Ajv2020 } = fs.existsSync(new URL("../node_modules/ajv", import.meta.url))
   ? await import("ajv/dist/2020.js")
   : await import("../skills/ofidd/scripts/utils/vendor/ajv.mjs");
@@ -110,7 +137,6 @@ assertSchemaParity(
   true,
   "single-char path fixture"
 );
-const defaultCheck = ".ofidd/scripts/rollback-check.mjs";
 for (const rollbackCheckScript of [defaultCheck, "CHECK.mjs", "nested/path/check.mjs"]) {
   assertSchemaParity(validateMain, mainSchema, { ...liveConfig, rollbackCheckScript }, true, rollbackCheckScript);
 }
@@ -188,7 +214,6 @@ for (const bad of [
 }
 
 // External harness schema fixtures
-const validExternalBase = { version: 1, ref: "v0.1.0", repoId: "github.com/cnj-devs/ofidd" };
 for (const okExt of [
   validExternalBase,
   {
@@ -247,25 +272,6 @@ for (const badExt of [
 }
 
 // Issue routing belongs to the active shared config, independent of the Git host.
-const trackerBase = { name: "Work queue", keyPrefixes: ["ENG", "INFRA"] };
-const patternTracker = { name: "Requests", keyPattern: "^REQ/2026/[0-9]+$" };
-const invalidRegex = { name: "Invalid", keyPattern: "[unclosed" };
-const trackerCases = [
-  trackerBase,
-  { ...trackerBase, keySeparator: "-" },
-  { name: "T", keyPrefixes: ["T"], keySeparator: "" },
-  { name: "项目", keyPrefixes: ["FS"], keySeparator: "#" },
-  patternTracker,
-  { ...patternTracker, keyPattern: "a".repeat(300) },
-  { ...patternTracker, keyPattern: "a\nb|\u0000|\u001f|\u007f|\u0085|\u2028|\u2029" },
-  { name: "Stories", keyPattern: "^sc-[0-9]+$", keySeparator: "-" },
-  { ...patternTracker, keyPrefixes: ["REQ"] },
-  { ...trackerBase, keyPattern: "(ENG|INFRA)#[0-9]+", keySeparator: "#" },
-  { ...patternTracker, keyPattern: ".*", keySeparator: "" },
-];
-function expectedTracker(tracker) {
-  return { keyPrefixes: null, keyPattern: null, keySeparator: tracker.keyPattern ? null : "-", ...tracker };
-}
 const maxPrefixes = Array.from({ length: 32 }, (_, i) => `A_${String(i).padStart(14, "0")}`);
 const nestedPrefix = "[".repeat(10000) + "0" + "]".repeat(10000);
 const malformedPrefixes = JSON.parse(`[${nestedPrefix},${nestedPrefix}]`);
@@ -305,7 +311,6 @@ for (const tracker of [trackerBase, patternTracker, null]) {
   assertSchemaParity(validateLocal, localSchema, { tracker }, false, "local tracker override");
 }
 
-const legacyStages = { issue: "medium", pr: "low", merge: "none" };
 for (const [validate, schema, base] of [
   [validateMain, mainSchema, liveConfig],
   [validateLocal, localSchema, {}],
@@ -325,9 +330,6 @@ for (const [validate, schema, base] of [
 }
 
 const validatePolicy = ajv.compile(policySchema);
-const dimension = { id: "public-api", question: "Does the public API change?", criteria: "Inspect exports.", tier: "high" };
-const floor = { id: "interfaces", paths: ["src/**/api?.*", "*.idl"], tier: "medium" };
-const policy = { version: 1, dimensions: [dimension], protectedPaths: [floor] };
 for (const fixture of [policy, { version: 1, dimensions: [] }, { ...policy, $schema: "./policy.json" }, { ...policy, $schema: "https://example.org/policy.json" }]) {
   assertSchemaParity(validatePolicy, policySchema, fixture, true, "valid policy");
 }
@@ -346,6 +348,8 @@ for (const changeTieringPolicyFile of ["policy/tiering.json", "../x.json", ".git
   assertSchemaParity(validateMain, mainSchema, { ...liveConfig, changeTieringPolicyFile }, ok, "project policy path");
   assertSchemaParity(validateExternal, externalSchema, { ...validExternalBase, changeTieringPolicyFile }, ok, "external policy path");
   assertSchemaParity(validateLocal, localSchema, { changeTieringPolicyFile }, false, "local policy override");
+}
+return liveConfig;
 }
 
 // Deterministic setup inspection tests
@@ -1877,7 +1881,7 @@ async function verifyInRepo() {
   assert.equal(checkCLI(customEntry.dir, 0, "--entrypoint", "CLAUDE.md", "--files-json", "[]").result.configured, false);
 }
 
-async function verifyExternal() {
+async function verifyExternal(liveConfig) {
   fs.writeFileSync(secretFile, JSON.stringify(liveConfig), "utf8");
   // 37-49. External harness mode deterministic tests (symmetrical .ofidd/ mirror layout)
   const persistentParent = fs.mkdtempSync(path.join(os.homedir(), ".ofidd-verify-ext-"));
@@ -4005,12 +4009,13 @@ async function verifyExternal() {
 // before reporting success, including any failure in the external worker.
 try {
   if (isMainThread) {
-    const external = new Worker(new URL(import.meta.url));
+    const liveConfig = await verifySchemas();
+    const external = new Worker(new URL(import.meta.url), { workerData: { liveConfig } });
     const [[status]] = await settleChecks([once(external, "exit"), verifyInRepo()]);
     assert.equal(status, 0, "external setup verification failed");
     console.log("schemas=4 validator=ajv-2020 live_manifest_valid=true schema_self_tests=ok inspect_setup_tests=ok rollback_check_tests=ok");
   } else {
-    await verifyExternal();
+    await verifyExternal(workerData.liveConfig);
   }
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });

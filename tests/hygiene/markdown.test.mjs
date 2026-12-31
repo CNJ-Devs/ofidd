@@ -1098,3 +1098,38 @@ test('prose quotes leave JSX comments visible and quoted attributes can span lin
   const page = '<Link title="a\n{/*" /> [ok](ok.md "{/*") [real](real.md) {/* c */}';
   assert.deepEqual(urls(linkTree(page, true).tree), ['ok.md', 'real.md']);
 });
+
+test('recovery section rejects empty task-list and nested marker scaffolding', () => {
+  for (const empty of [
+    '## Rollback / Recovery\n- [ ]\n  - <!-- describe recovery -->\n',
+    '## Rollback / Recovery\n- [ ]\n  - [x]\n  1. \n  > \n',
+    '## Rollback / Recovery\n- [ ]\n  ### Subheading only\n',
+    '## Rollback / Recovery\n- [ ] <!-- todo -->\n  ---\n',
+  ]) {
+    assert.deepEqual(inspectRecoverySection(empty), { hasHeading: true, hasNote: false }, empty);
+  }
+  for (const real of [
+    '## Rollback / Recovery\n- [ ]\n  - Revert migration\n',
+    '## Rollback / Recovery\n- -1 exit code triggers rollback\n',
+    '## Rollback / Recovery\n\\### Restore the snapshot.\n',
+  ]) {
+    assert.deepEqual(inspectRecoverySection(real), { hasHeading: true, hasNote: true }, real);
+  }
+});
+
+test('deleted image-reference definitions are detected before any opening bracket', () => {
+  const prev = new Map([['logo', { line: 5, endLine: 5, raw: 'logo.png', url: 'logo.png' }]]);
+  for (const src of [
+    '![logo]\n\nSee [other](other.md)\n',
+    '![logo][]\n\nSee [other](other.md)\n',
+    '![logo]\n\n[other]: other.md\n',
+    '![alt][logo]\n',
+    '![alt\nmore][logo]\n',
+  ]) {
+    const [{ type, identifier, position }] = linkTree(src, false, prev).unresolved;
+    assert.equal(type, 'imageReference', src);
+    assert.equal(identifier, 'logo', src);
+    assert.equal(position.start.line, 1, src);
+    assert.equal(position.start.column, 1, src);
+  }
+});

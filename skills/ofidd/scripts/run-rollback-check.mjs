@@ -19,7 +19,7 @@ import {
   CASE_FOLD, assertSafeRelativeTarget, assertValidOutDir, inspectExistingTarget, isMainScript, readFileNoFollowVerified,
 } from './render-templates.mjs';
 
-export function normalizeFilePaths(files) {
+function normalizeFilePaths(files) {
   if (!Array.isArray(files)) throw new Error('Expected a files array');
   return Array.from(files, file => {
     if (typeof file !== 'string') throw new Error('Expected non-empty file paths without null bytes');

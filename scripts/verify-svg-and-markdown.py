@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import json
 import pathlib
-import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -59,15 +58,25 @@ if len(result["documents"]) != len(mds):
 for md, doc in zip(mds, result["documents"]):
     if doc["unbalanced"]:
         unbalanced.append(str(md.relative_to(root)))
-    for raw in doc["links"]:
-        target = raw.split("#", 1)[0].split("?", 1)[0].strip()
-        if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]+:", target):
+    for link in doc["links"]:
+        raw = link["raw"]
+        target = link["target"]
+        if not target:
             continue
-        resolved = (md.parent / target).resolve()
+        if "\0" in target:
+            broken.append((str(md.relative_to(root)), raw))
+            continue
+        is_dir = target.endswith("/")
+        rel_target = target.lstrip("/") if target.startswith("/") else target
+        base = root if target.startswith("/") else md.parent
+        if pathlib.PurePath(rel_target).is_absolute():
+            broken.append((str(md.relative_to(root)), raw))
+            continue
+        resolved = (base / rel_target).resolve()
         if md == rules_file:
-            if resolved not in tracked_files:
+            if resolved not in tracked_files or (is_dir and not resolved.is_dir()):
                 broken.append((str(md.relative_to(root)), raw))
-        elif not (resolved.is_relative_to(root) and resolved.exists()):
+        elif not (resolved.is_relative_to(root) and resolved.exists() and (not is_dir or resolved.is_dir())):
             broken.append((str(md.relative_to(root)), raw))
         elif md.is_relative_to(skills_dir):
             own_skill = skills_dir / md.relative_to(skills_dir).parts[0]

@@ -1,5 +1,5 @@
 import { externalKeys, externalMarkers, externalSpan } from '../utils/external-keys.mjs';
-import { createBaselineReader, createGitReader, patchHunks } from '../utils/git.mjs';
+import { createBaselineReader, patchHunks } from '../utils/git.mjs';
 import { loadProjectSchemas, resolveTracker, validateProjectConfig } from '../inspect-setup.mjs';
 
 export const id = 'todo-anchors';
@@ -58,7 +58,7 @@ export function configuredIssueKeys(ctx) {
 }
 
 function baselineReader(ctx) {
-  return createBaselineReader(ctx, { git: createGitReader(ctx.repoRoot, { noLazyFetch: true }) });
+  return createBaselineReader(ctx);
 }
 
 export function previousKeys(ctx, keys, baseline = baselineReader(ctx)) {

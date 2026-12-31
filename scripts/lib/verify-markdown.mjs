@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { headerLines, linkTree, nodes, yamlMapping } from '../../skills/ofidd/scripts/utils/markdown.mjs';
+import { decodeEntities, decodePercent, headerLines, linkTree, nodes, yamlMapping } from '../../skills/ofidd/scripts/utils/markdown.mjs';
 
 const { files, headers, template } = JSON.parse(readFileSync(0, 'utf8'));
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -32,6 +32,13 @@ function unclosed(node, source) {
     (node.value !== '' && node.value.split('\n').length >= end.line - start.line);
 }
 
+function normalizeTarget(raw, html) {
+  const value = html ? decodeEntities(raw) : raw;
+  const target = value.split('#', 1)[0].split('?', 1)[0];
+  if (!target || /^(?:[a-zA-Z][a-zA-Z0-9+.-]+:|\/\/)/.test(target)) return '';
+  return decodePercent(target);
+}
+
 const documents = files.map(file => {
   let source = read(file);
   let { tree, tags } = linkTree(source, false);
@@ -41,10 +48,13 @@ const documents = files.map(file => {
     source = '\n' + source;
     ({ tree, tags } = linkTree(source, false));
   }
-  const links = tags.filter(({ key }) => key === 'href' || key === 'src').map(({ raw }) => raw);
+  const links = tags.filter(({ key }) => key === 'href' || key === 'src')
+    .map(({ raw }) => ({ raw, target: normalizeTarget(raw, true) }));
   let unbalanced = false;
   for (const node of nodes(tree)) {
-    if (['link', 'image', 'definition'].includes(node.type)) links.push(node.url);
+    if (['link', 'image', 'definition'].includes(node.type)) {
+      links.push({ raw: node.url, target: normalizeTarget(node.url, false) });
+    }
     if (node.type === 'code' && unclosed(node, source)) unbalanced = true;
   }
   return { links, unbalanced };
