@@ -150,24 +150,24 @@ test('does not count fields in metadata, body prose, examples or repeated labels
   assert.deepEqual((await check(docs)).findings.map(f => f.path), Object.keys(docs));
 });
 
-test('exempts community docs, state, templates, fixtures and installed skills by purpose', async () => {
+test('exempts minimal community/legal docs, OFIDD assets, dot-directories, and active managed templates', async () => {
   const paths = [
     'README.md', 'packages/a/README.md', 'i18n/README.zh-CN.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
-    'SECURITY.md', 'CODE_OF_CONDUCT.md', 'LICENSE.md', 'NOTICE.md', 'AUTHORS.md', 'SUPPORT.md',
-    'pkg/SECURITY.md', 'pkg/HISTORY.md', 'pkg/CHANGES.markdown', 'pkg/readme.pt_BR.md',
+    'SECURITY.md', 'CODE_OF_CONDUCT.md', 'LICENSE.md', 'COPYING.md', 'NOTICE.md',
+    'pkg/SECURITY.md', 'pkg/readme.pt_BR.md',
     'AGENTS.md', '.ofidd/rules.md', '.ofidd/rules.local.md', '.ofidd/prep/draft.md', '.ofidd/runtime/proof.md',
-    '.github/ISSUE_TEMPLATE.md', '.github/PULL_REQUEST_TEMPLATE.md',
-    '.github/ISSUE_TEMPLATE/bug.md', '.gitlab/merge_request_templates/Default.md',
-    'PULL_REQUEST_TEMPLATE.md', 'docs/issue_templates/question.md', 'pkg/Templates/issue.md', 'x.example.md',
-    'tests/fixtures/a.md', 'tests/__fixtures__/b.md', 'testdata/doc.md', 'vendor/docs/guide.md', 'a/third_party/z.md',
-    'skills/deploy/assets/templates/example.md', '.agents/skills/deploy/notes.md',
-    '.other/skills/build/notes.md', 'notes.txt', 'docs/file.md.bak',
+    '.trust-gates/rules.md', '.truth-lines/prep/draft.md', '.claude/commands/run.md',
+    'plugins/opencode/.opencode/commands/legion.md', '.changeset/foo.md',
+    '.github/ISSUE_TEMPLATE.md', '.github/PULL_REQUEST_TEMPLATE.md', '.github/runbooks/deploy.md',
+    '.github/ISSUE_TEMPLATE/bug.md', '.gitlab/ops.md', '.gitlab/merge_request_templates/Default.md',
+    '.agents/skills/deploy/notes.md', '.other/skills/build/notes.md',
+    'notes.txt', 'docs/file.md.bak',
   ];
   const inspectFile = file => assert.fail('Unexpected inspection of ' + file);
   assert.deepEqual(await check({}, { allTrackedFiles: paths, inspectFile }), pass);
   assert.deepEqual(await check({}, {
-    allTrackedFiles: ['docs/agent.md', 'policy/team.md'],
-    entrypoint: 'docs/agent.md', rulesFile: 'policy/team.md', inspectFile,
+    allTrackedFiles: ['docs/agent.md', 'policy/team.md', 'docs/managed-pr.md'],
+    entrypoint: 'docs/agent.md', rulesFile: 'policy/team.md', managedTemplates: ['docs/managed-pr.md'], inspectFile,
   }), pass);
 });
 
@@ -183,16 +183,51 @@ test('detects skill trees by regular snapshot manifests, independent of director
   assert.deepEqual(result.findings.map(f => f.path), ['tools/manual/notes.md']);
 });
 
-test('keeps standalone docs in scope regardless of host or unmarked directory names', async () => {
+test('keeps standalone docs, non-dot-dir fixtures/vendor/templates, and dot-files in scope unless configured', async () => {
   const paths = [
     'skill.md', 'docs/skill.md', 'docs/ordinary.md',
     'design.md', 'docs/ops/restore.markdown', 'runbooks/rollback.MARKDOWN', 'docs/playbooks/ops.md',
     'skills/build/references/build.md', 'skills/build/harness/setup.md',
     'skills/build/assets/guide.md', 'skills/build/playbooks/start.md', 'docs/rules.md',
-    '.github/runbooks/deploy.md', '.gitlab/ops.md', 'CLAUDE.md', 'GEMINI.md', 'templates-guide.md',
+    'CLAUDE.md', 'GEMINI.md', 'templates-guide.md', '.hidden.md', 'docs/.notes.md',
+    'vendor/docs/guide.md', 'a/third_party/z.md', 'tests/fixtures/a.md', 'tests/__fixtures__/b.md',
+    'testdata/doc.md', 'pkg/Templates/issue.md', 'x.example.md', 'PULL_REQUEST_TEMPLATE.md',
+    'docs/issue_templates/question.md', 'AUTHORS.md', 'SUPPORT.md', 'pkg/HISTORY.md', 'pkg/CHANGES.markdown',
   ];
   const result = await check(Object.fromEntries(paths.map(file => [file, '# Doc\nBody'])));
   assert.deepEqual(result.findings.map(f => f.path), paths);
+});
+
+test('in-repo hygiene config exempts exact paths and globs while external mode ignores both dot-dirs and hygiene', async () => {
+  const docs = {
+    'vendor/lib/guide.md': '# Vendor\nBody',
+    'tests/testdata/sample.md': '# Fixture\nBody',
+    'plugins/foo/commands/legion.md': '# Command\nBody',
+    'strategies/edd/STRATEGY.md': '# Strategy\nBody',
+    'docs/sample.example.md': '# Example\nBody',
+    'docs/regular.md': '# Regular\nBody',
+  };
+  const hygiene = {
+    ignore: ['vendor/**', '**/testdata/**'],
+    checks: {
+      'doc-headers': { exempt: ['plugins/*/commands/*.md', 'strategies/edd/STRATEGY.md', '**/*.example.md'] },
+      'doc-links': { exempt: ['docs/regular.md'] },
+    },
+  };
+  const inRepo = await check(docs, { hygiene });
+  assert.deepEqual(inRepo.findings.map(f => f.path), ['docs/regular.md']);
+
+  const externalDocs = {
+    '.trust-gates/rules.md': header,
+    'plugins/opencode/.opencode/commands/legion.md': header,
+    '.github/runbooks/deploy.md': header,
+    '.changeset/foo.md': header,
+    'vendor/lib/guide.md': header,
+    'plugins/foo/commands/legion.md': header,
+  };
+  const changes = Object.keys(externalDocs).map(path => ({ path, status: 'added', addedLines: null }));
+  const ext = await check(externalDocs, { activeMode: 'external', scope: 'diff', changes, hygiene });
+  assert.deepEqual(ext.findings.map(f => f.path), Object.keys(externalDocs));
 });
 
 test('exempts only thin pointers to the agent entrypoint', async () => {
@@ -474,6 +509,7 @@ test('Git diff flags newly applicable documents and exposed duplicates while pre
 
 test('Git commit ranges read branch-only default and configured rules, skills and documents at head', async t => {
   const { repo, git, write, commit, verify } = fixture(t);
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null } };
   write('initial.txt', 'Initial');
   write('removed.md', header + '\n\nBody');
   write('body.md', 'Legacy\n\nMore text\n');
@@ -485,7 +521,7 @@ test('Git commit ranges read branch-only default and configured rules, skills an
   fs.symlinkSync('manual.md', path.join(repo, 'pointer.md'));
   const first = commit();
   write('.ofidd/rules.md', '# Repurposed standalone document\nRunbook');
-  write('.ofidd/config.json', JSON.stringify({ rulesFile: 'policy/team.md' }));
+  write('.ofidd/config.json', JSON.stringify({ ...project, rulesFile: 'policy/team.md' }));
   write('policy/team.md', 'Governance');
   write('manual.md', header);
   write('removed.md', 'Body');
@@ -493,15 +529,75 @@ test('Git commit ranges read branch-only default and configured rules, skills an
   const second = commit();
   fs.unlinkSync(path.join(repo, 'bundle/SKILL.md'));
   write('bundle/extra.md', '# Runbook\nNew instructions');
-  write('.ofidd/config.json', JSON.stringify({ rulesFile: 'policy/new.md' }));
+  write('.ofidd/config.json', JSON.stringify({ ...project, rulesFile: 'policy/new.md' }));
   write('policy/new.md', 'New governance');
   write('policy/team.md', '# Runbook\nInstructions');
   const third = commit();
   git('checkout', '-q', '--detach', base);
   await verify({ scope: 'diff', base, head: first }, ['manual.md']);
   git('checkout', '-q', '--detach', first);
-  await verify({ scope: 'diff', base: first, head: second }, ['.ofidd/rules.md', 'removed.md']);
+  await verify({ scope: 'diff', base: first, head: second }, ['removed.md']);
   await verify({ scope: 'diff', base: second, head: third }, ['bundle/extra.md', 'policy/team.md']);
+});
+
+test('Git hygiene config governs repo/diff exemptions and flags newly un-exempted files without reopening legacy debt', async t => {
+  const { git, write, commit, verify } = fixture(t);
+  const sha = 'sha256:' + 'a'.repeat(64);
+  const project = { version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': sha } };
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('docs/managed.md', '# Managed template\nBody\n');
+  write('legacy/old.md', '# Legacy doc\nBody\n');
+  write('vendor/pkg/guide.md', '# Vendor guide\nBody\n');
+  write('plugins/alpha/commands/run.md', '# Command prompt\nBody\n');
+  write('strategies/edd/STRATEGY.md', '# Strategy prompt\nBody\n');
+  write('.trust-gates/rules.md', '# Companion rules\nBody\n');
+  write('plugins/opencode/.opencode/commands/legion.md', '# Tool prompt\nBody\n');
+  write('.ofidd/config.json', JSON.stringify({
+    ...project,
+    hygiene: {
+      ignore: ['vendor/**'],
+      checks: { 'doc-headers': { exempt: ['plugins/*/commands/*.md', 'strategies/edd/STRATEGY.md'] } },
+    },
+  }));
+  const base = commit();
+
+  await verify({ scope: 'repo' }, ['legacy/old.md']);
+  // Dropping an exemption without touching the file flags only newly un-exempted docs.
+  write('.ofidd/config.json', JSON.stringify({
+    ...project,
+    hygiene: { ignore: ['vendor/**'] },
+  }));
+  await verify({ scope: 'diff' }, ['plugins/alpha/commands/run.md', 'strategies/edd/STRATEGY.md']);
+  const droppedOnly = commit();
+
+  // Body-only edit to a file whose exemption is dropped in the same commit is also caught.
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': null },
+  }));
+  write('vendor/pkg/guide.md', '# Vendor guide\nUpdated body\n');
+  await verify({ scope: 'diff' }, ['docs/managed.md', 'vendor/pkg/guide.md']);
+  const droppedAll = commit();
+
+  git('checkout', '-q', '--detach', base);
+  await verify({ scope: 'diff', base, head: droppedOnly }, ['plugins/alpha/commands/run.md', 'strategies/edd/STRATEGY.md']);
+  await verify({ scope: 'diff', base: droppedOnly, head: droppedAll }, ['docs/managed.md', 'vendor/pkg/guide.md']);
+
+  // Changing or removing rulesFile flags an untouched former non-dot-dir rulesFile without reopening legacy debt.
+  git('checkout', '-q', '--detach', droppedAll);
+  write('policy/team.md', '# Team rules\nNo doc header needed while rulesFile.\n');
+  write('policy/next.md', '# Next rules\nReplacement rulesFile.\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': null }, rulesFile: 'policy/team.md',
+  }));
+  const withRules = commit();
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': null }, rulesFile: 'policy/next.md',
+  }));
+  await verify({ scope: 'diff' }, ['policy/team.md']);
+  const switchedRules = commit();
+  git('checkout', '-q', '--detach', withRules);
+  await verify({ scope: 'diff', base: withRules, head: switchedRules }, ['policy/team.md']);
 });
 
 test('Git external diff checks staged leaks separately from worktree edits and ignores unchanged headers', async t => {

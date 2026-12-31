@@ -1072,3 +1072,50 @@ test('untouched invalid MDX files do not crash or block diff-mode inbound scans 
   write('page.mdx', '<img src="missing.png" />');
   assert.deepEqual(await inspect({ scope: 'diff' }), [['page.mdx', 1]]);
 });
+
+test('hygiene exclusions skip excluded doc-links sources in-repo only while preserving target checks and external mode', async t => {
+  const files = {
+    'vendor/broken.md': '# Vendor\n[dead](missing.md)',
+    'fixtures/sample.md': '[dead](missing.md)',
+    'docs/guide.md': '[ok](../vendor/broken.md#vendor) [broken](../vendor/broken.md#absent)',
+  };
+  const hygiene = {
+    ignore: ['vendor/**'],
+    checks: { 'doc-links': { exempt: ['fixtures/**'] }, 'doc-headers': { exempt: ['docs/guide.md'] } },
+  };
+  const inRepo = await run({ ...snapshot(files).ctx, hygiene });
+  assert.deepEqual(inRepo.findings.map(f => [f.path, f.line]), [['docs/guide.md', 1]]);
+  const external = await run({ ...snapshot(files, { activeMode: 'external' }).ctx, hygiene });
+  assert.deepEqual(external.findings.map(f => [f.path, f.line]), [
+    ['vendor/broken.md', 2], ['fixtures/sample.md', 1], ['docs/guide.md', 1],
+  ]);
+
+  const { git, write, commit, inspect } = gitFixture(t);
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null }, hygiene,
+  }));
+  const base = commit('config');
+  for (const [file, content] of Object.entries(files)) write(file, content);
+  assert.deepEqual(await inspect({ scope: 'diff' }), [['docs/guide.md', 1]]);
+  const head = commit('docs');
+  assert.deepEqual(await inspect({ scope: 'repo' }), [['docs/guide.md', 1]]);
+  git('checkout', '-q', '--detach', base);
+  assert.deepEqual(await inspect({ scope: 'diff', base, head }), [['docs/guide.md', 1]]);
+
+  // Dropping hygiene exemptions in diff mode catches both untouched and modified newly un-exempted files without reopening legacy debt.
+  git('checkout', '-q', '--detach', head);
+  write('docs/guide.md', '[ok](../vendor/broken.md#vendor)\n');
+  write('legacy/old.md', '[stale](missing.md)\n');
+  const seeded = commit('seed legacy broken doc');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+  }));
+  write('fixtures/sample.md', '[dead](missing.md)\nEdited second line.\n');
+  const expected = [['fixtures/sample.md', 1], ['vendor/broken.md', 2]];
+  assert.deepEqual(await inspect({ scope: 'diff' }), expected);
+  const dropped = commit('drop doc-links exemptions');
+  git('checkout', '-q', '--detach', seeded);
+  assert.deepEqual(await inspect({ scope: 'diff', base: seeded, head: dropped }), expected);
+});

@@ -279,25 +279,38 @@ test('keeps nested links and MDX expressions between thematic breaks visible', a
   }
 });
 
-test('skips structural files and explicit fixtures before inspecting paths, but checks test documentation', async () => {
+test('skips legal files, Git host templates, active managed templates, and configured hygiene paths without hardcoded fixture guesses', async () => {
   const ignored = [
     '.gitkeep', '.keep', '__init__.py', 'index.ts', 'file.md.bak', 'data.txt', 'LICENSE', 'nested/LICENSE.en.md',
-    'tests/fixtures/empty.md', 'spec/__fixtures__/heading.md', 'src/testdata/stub.md',
     'COPYING.md', 'sub/NOTICE.en.md', '.github/ISSUE_TEMPLATE/bug.md', '.github/PULL_REQUEST_TEMPLATE/new.md',
-    '.github/pull_request_template.md', '.github/pull_request_template.en.md', '.gitlab/issue_templates/bug.md',
-    '.gitlab/merge_request_templates/new.md', 'templates/guide.md', 'src/__templates__/guide.md',
-    'guide.template.rst', 'nested/file.example.mdx',
-    'ISSUE_TEMPLATE.md', 'pull_request_template/feature.md', 'docs/issue_template/bug.md',
-    'docs/PULL_REQUEST_TEMPLATE.md', '.github/issue_template.md', 'PULL_REQUEST_TEMPLATE.en.md',
+    '.github/pull_request_template.md', '.github/pull_request_template.en.md', '.github/issue_template.md',
+    '.gitlab/issue_templates/bug.md', '.gitlab/merge_request_templates/new.md',
   ];
   const docs = [
     'tests/README.md', 'docs/license-management.md', 'docs/templates.md', 'docs/notice-board.md',
     '.github/pull_request_template-guide.md', 'docs/issue_template-notes.md', 'other/issue_template.md',
+    'tests/fixtures/empty.md', 'spec/__fixtures__/heading.md', 'src/testdata/stub.md',
+    'templates/guide.md', 'src/__templates__/guide.md', 'guide.template.rst', 'nested/file.example.mdx',
+    'ISSUE_TEMPLATE.md', 'pull_request_template/feature.md', 'docs/issue_template/bug.md',
+    'docs/PULL_REQUEST_TEMPLATE.md', 'PULL_REQUEST_TEMPLATE.en.md',
   ];
   const { findings } = await run(context(Object.fromEntries(docs.map(file => [file, ''])), {
     allTrackedFiles: [...ignored, ...docs],
   }));
   assert.deepEqual(findings.map(f => f.path), docs);
+
+  // Active managed templates and hygiene exclusions apply in-repo only, never in external mode.
+  const configured = {
+    'docs/managed.md': '', 'tests/fixtures/empty.md': '', 'nested/file.example.mdx': '', 'docs/kept.md': '',
+  };
+  const hygiene = {
+    ignore: ['tests/fixtures/**'],
+    checks: { 'empty-placeholders': { exempt: ['**/*.example.mdx'] }, 'doc-headers': { exempt: ['docs/kept.md'] } },
+  };
+  const inRepo = await run(context(configured, { hygiene, managedTemplates: ['docs/managed.md'] }));
+  assert.deepEqual(inRepo.findings.map(f => f.path), ['docs/kept.md']);
+  const external = await run(context(configured, { activeMode: 'external', hygiene, managedTemplates: ['docs/managed.md'] }));
+  assert.deepEqual(external.findings.map(f => f.path), Object.keys(configured));
 });
 
 test('never reads non-regular snapshot entries', async () => {
@@ -760,4 +773,66 @@ test('MDX ESM, JSX elements, and non-comment expressions are substantive while c
     ['only-comment.mdx', 1, 'Document is empty or contains only placeholder content.'],
     ['heading-comment.mdx', 3, 'Document is empty or contains only placeholder content.'],
   ]);
+});
+
+test('Git hygiene config applies ignore and check-scoped exemptions in worktree and commit snapshots', async t => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'placeholder-hygiene-')));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const home = fs.mkdtempSync(path.join(os.homedir(), '.placeholder-hygiene-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined };
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
+  const git = (...args) => execFileSync('git', [
+    '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', ...args,
+  ], { encoding: 'utf8', stdio: 'pipe', env }).trim();
+  const write = (file, body) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), body);
+  };
+  const commit = message => { git('add', '-A'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+
+  git('init', '-q');
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('docs/managed.md', 'Initial managed template.\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': 'sha256:' + 'b'.repeat(64) },
+    hygiene: {
+      ignore: ['vendor/**'],
+      checks: { 'empty-placeholders': { exempt: ['testdata/**'] }, 'doc-headers': { exempt: ['docs/stub.md'] } },
+    },
+  }));
+  const base = commit('base');
+  write('docs/managed.md', '');
+  write('vendor/a.md', 'TBD');
+  write('testdata/b.md', 'TODO');
+  write('docs/stub.md', 'TBD');
+  const worktreeDiff = await runHygieneChecks({ repo, env, homeDir: home, checks: id, scope: 'diff' });
+  assert.equal(worktreeDiff.exitCode, 1);
+  assert.deepEqual(worktreeDiff.results[0].findings.map(f => f.path), ['docs/stub.md']);
+  const head = commit('add stubs');
+  const worktreeRepo = await runHygieneChecks({ repo, env, homeDir: home, checks: id, scope: 'repo' });
+  assert.equal(worktreeRepo.exitCode, 1);
+  assert.deepEqual(worktreeRepo.results[0].findings.map(f => f.path), ['docs/stub.md']);
+  git('checkout', '-q', '--detach', base);
+  const snapshot = await runHygieneChecks({ repo, env, homeDir: home, checks: id, scope: 'diff', base, head });
+  assert.equal(snapshot.exitCode, 1);
+  assert.deepEqual(snapshot.results[0].findings.map(f => f.path), ['docs/stub.md']);
+
+  // Dropping hygiene/template exemptions in diff mode catches untouched newly un-exempted stubs without reopening legacy stubs.
+  git('checkout', '-q', '--detach', head);
+  write('docs/stub.md', 'Now substantive.\n');
+  write('legacy/old-stub.md', 'TBD\n');
+  const seeded = commit('seed legacy stub');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'docs/managed.md': null },
+  }));
+  const droppedWorktree = await runHygieneChecks({ repo, env, homeDir: home, checks: id, scope: 'diff' });
+  assert.equal(droppedWorktree.exitCode, 1);
+  assert.deepEqual(droppedWorktree.results[0].findings.map(f => f.path), ['docs/managed.md', 'testdata/b.md', 'vendor/a.md']);
+  const droppedHead = commit('drop exemptions');
+  git('checkout', '-q', '--detach', seeded);
+  const droppedCommit = await runHygieneChecks({ repo, env, homeDir: home, checks: id, scope: 'diff', base: seeded, head: droppedHead });
+  assert.equal(droppedCommit.exitCode, 1);
+  assert.deepEqual(droppedCommit.results[0].findings.map(f => f.path), ['docs/managed.md', 'testdata/b.md', 'vendor/a.md']);
 });

@@ -166,4 +166,60 @@ describe('OFIDD project schemas', () => {
       assertValid(localSchema, { changeTieringPolicyFile }, false, `local policy ${changeTieringPolicyFile}`);
     }
   });
+
+  test('hygiene exemptions validate in main schema, block blanket/unsafe globs and protected checks, and fail in local/external schemas', () => {
+    const validGlobs = [
+      'vendor/**', '**/testdata/**', 'plugins/*/commands/*.md', 'strategies/edd/STRATEGY.md', '**/*.example.md',
+      '**/*.template.rst', 'a/b.txt', '**/fixtures/*.md',
+    ];
+    for (const hygiene of [
+      {},
+      { ignore: validGlobs },
+      { checks: {} },
+      {
+        checks: {
+          'doc-headers': { exempt: ['plugins/*/commands/*.md', 'strategies/edd/STRATEGY.md'] },
+          'doc-links': { exempt: ['vendor/**'] },
+          'empty-placeholders': { exempt: ['**/testdata/**', '**/*.example.md'] },
+          'todo-anchors': { exempt: ['vendor/**'] },
+          'review-notes': { exempt: ['vendor/**'] },
+        },
+      },
+      { ignore: ['vendor/**'], checks: { 'doc-headers': {} } },
+    ]) {
+      assertValid(mainSchema, { ...liveConfig, hygiene }, true, `valid hygiene ${JSON.stringify(hygiene)}`);
+    }
+
+    const blanketGlobs = [
+      '*', '**', '**/*', '*/**', '*/*', '*.md', '**/*.md', '*.*', '**/*.*', '**/**', '**/?.*', '**/*.markdown',
+      '**/*.*.*', '**/*.*.**', '**/*.*.mjs', '**/*.*.md', '*.*.js', '?.?.?',
+    ];
+    const unsafeGlobs = [
+      '', ' ', '/vendor/**', 'vendor/** ', ' vendor/**', '../outside/**', 'a/../b', '.', 'a/.',
+      '.git/**', '.GIT/config', 'a//b', 'vendor\\**', 'C:/vendor/**', 'a\u0000b',
+    ];
+    for (const badGlob of [...blanketGlobs, ...unsafeGlobs]) {
+      assertValid(mainSchema, { ...liveConfig, hygiene: { ignore: [badGlob] } }, false, `ignore reject ${JSON.stringify(badGlob)}`);
+      assertValid(mainSchema, { ...liveConfig, hygiene: { checks: { 'doc-headers': { exempt: [badGlob] } } } }, false, `exempt reject ${JSON.stringify(badGlob)}`);
+    }
+
+    const maxGlobs = Array.from({ length: 65 }, (_, i) => `dir${i}/**`);
+    for (const badHygiene of [
+      null, [], 'vendor/**', { extra: true }, { ignore: [] }, { ignore: ['vendor/**', 'vendor/**'] },
+      { ignore: maxGlobs }, { checks: null }, { checks: { 'doc-headers': { exempt: [] } } },
+      { checks: { 'doc-headers': { exempt: ['a.md', 'a.md'] } } }, { checks: { 'doc-headers': { exempt: maxGlobs } } },
+      { checks: { 'doc-headers': { extra: true } } },
+      { checks: { 'git-tracking-boundary': { exempt: ['.ofidd/**'] } } },
+      { checks: { 'duplicate-entrypoints': { exempt: ['CLAUDE.md'] } } },
+      { checks: { 'external-footprint': { exempt: ['ofidd.json'] } } },
+      { checks: { unknown: { exempt: ['vendor/**'] } } },
+    ]) {
+      assertValid(mainSchema, { ...liveConfig, hygiene: badHygiene }, false, `bad hygiene ${JSON.stringify(badHygiene)}`);
+    }
+
+    for (const hygiene of [{ ignore: ['vendor/**'] }, { checks: { 'doc-headers': { exempt: ['vendor/**'] } } }, {}, null]) {
+      assertValid(localSchema, { hygiene }, false, `local reject hygiene ${JSON.stringify(hygiene)}`);
+      assertValid(externalSchema, { ...VALID_EXTERNAL_BASE, hygiene }, false, `external reject hygiene ${JSON.stringify(hygiene)}`);
+    }
+  });
 });

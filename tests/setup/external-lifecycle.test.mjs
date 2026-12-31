@@ -84,6 +84,12 @@ describe('external harness lifecycle, precedence, and footprint leaks', () => {
     assertIntact(ws.inspect(extRepo, { externalDir: legacyDir }), {
       config: { external: { value: legacyCfg } }, effective: { skills: legacyCfg.skills }, footprintLeaks: [], noExecutionSettings: true,
     });
+    ws.seedExternal(legacyDir, { ...legacyCfg, hygiene: { ignore: ['vendor/**'] } });
+    assertBroken(ws.inspect(extRepo, { externalDir: legacyDir }), {
+      activeMode: 'external', reason: 'schema_invalid_external_config',
+      config: { external: { status: 'schema_invalid', valid: false } }, effective: null,
+    });
+    ws.seedExternal(legacyDir, legacyCfg);
 
     const trackerDir = path.join(ws.persistentRoot, 'tracker-binding');
     const checkTr = tracker => { ws.seedExternal(trackerDir, { ...VALID_EXTERNAL_BASE, repoId, tracker }); return ws.inspect(extRepo, { externalDir: trackerDir }); };

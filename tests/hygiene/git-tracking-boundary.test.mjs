@@ -130,3 +130,19 @@ test('Git reports a staged root TODO only in in-repo mode', async t => {
   await scan([], ['TODO.md']);
   await scan([], [], { external: true });
 });
+
+test('hygiene.ignore never exempts protected git-tracking-boundary violations', async t => {
+  const { git, write, scan } = fixture(t);
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', fs.readFileSync(new URL('../../skills/ofidd/assets/templates/ofidd.gitignore', import.meta.url)));
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+    hygiene: { ignore: ['.ofidd/**', 'TODO.md'] },
+  }));
+  git('add', 'AGENTS.md', '.ofidd/.gitignore', '.ofidd/config.json');
+  git('commit', '-qm', 'configure hygiene ignore');
+  write('.ofidd/prep/draft.md', '# Draft');
+  write('TODO.md', '# Backlog');
+  git('add', '-f', '.ofidd/prep/draft.md', 'TODO.md');
+  await scan(['.ofidd/prep/draft.md'], ['TODO.md'], { scope: 'repo' });
+});

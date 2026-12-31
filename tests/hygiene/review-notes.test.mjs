@@ -545,3 +545,49 @@ test('Git external diff blocks Markdown and MDX leaks while repo scope leaves up
   await check({ external: true, scope: 'diff' }, [['README.md', 2], ['guide.mdx', 1]]);
   await check({ external: true, scope: 'repo' }, []);
 });
+
+test('hygiene exclusions skip ignored and exempt review-notes files in-repo only, including commit snapshots', async t => {
+  const hygiene = {
+    ignore: ['vendor/**'],
+    checks: { 'review-notes': { exempt: ['fixtures/**'] }, 'todo-anchors': { exempt: ['src/app.js'] } },
+  };
+  const files = {
+    'vendor/lib.js': '// @review-note bad\n',
+    'fixtures/sample.js': '// @review-note bad\n',
+    'src/app.js': '// @review-note bad\n',
+  };
+  assertBlocks(await run(context(files, { hygiene })), [['src/app.js', 1]]);
+  assertBlocks(await run(context(files, {
+    activeMode: 'external', scope: 'diff', hygiene,
+    changes: Object.keys(files).map(path => ({ path, status: 'added', addedLines: null })),
+  })), [['vendor/lib.js', 1], ['fixtures/sample.js', 1], ['src/app.js', 1]]);
+
+  const { git, write, commit, check } = gitFixture(t);
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null }, hygiene,
+  }));
+  const base = commit('config');
+  for (const [file, content] of Object.entries(files)) write(file, content);
+  await check({ scope: 'diff' }, [['src/app.js', 1]]);
+  const head = commit('files');
+  await check({ scope: 'repo' }, [['src/app.js', 1]]);
+  git('checkout', '-q', '--detach', base);
+  await check({ scope: 'diff', base, head }, [['src/app.js', 1]]);
+
+  // Dropping hygiene exemptions in diff mode catches untouched and modified newly un-exempted files without reopening legacy debt.
+  git('checkout', '-q', '--detach', head);
+  write('src/app.js', '// clean\n');
+  write('legacy/old.js', '// @review-note pre-existing\n');
+  const seeded = commit('seed legacy debt');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+  }));
+  write('fixtures/sample.js', '// @review-note bad\nconst edited = true;\n');
+  const expected = [['fixtures/sample.js', 1], ['vendor/lib.js', 1]];
+  await check({ scope: 'diff' }, expected);
+  const dropped = commit('drop review-notes exemptions');
+  git('checkout', '-q', '--detach', seeded);
+  await check({ scope: 'diff', base: seeded, head: dropped }, expected);
+});

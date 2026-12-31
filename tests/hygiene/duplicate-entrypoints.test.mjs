@@ -304,3 +304,16 @@ test('Git distinguishes a displaced owner from a deleted alias with the same nam
   await verify({ base: 'HEAD^' }, 'GEMINI.md');
   await verify({});
 });
+
+test('hygiene.ignore never exempts duplicate-entrypoints', async t => {
+  const { write, commit, verify } = fixture(t);
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+    hygiene: { ignore: ['CLAUDE.md', 'GEMINI.md'] },
+  }));
+  write('CLAUDE.md', 'Duplicate instructions.\n');
+  commit('duplicate entrypoint alongside hygiene.ignore');
+  await verify({ scope: 'repo' }, 'CLAUDE.md');
+});
