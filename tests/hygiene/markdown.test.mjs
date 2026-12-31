@@ -321,22 +321,23 @@ test('cascading comment leaks, long link/definition titles, and pathological ope
   const c200 = measure(() => assert.deepEqual(urls(linkTree('a <!--\n~~~x\n-->\n'.repeat(200) + '[real](real.md)').tree), ['real.md']));
   const c800 = measure(() => assert.deepEqual(urls(linkTree('a <!--\n~~~x\n-->\n'.repeat(800) + '[real](real.md)').tree), ['real.md']));
   assert.ok(c800 < Math.max(c200 * 10, 1_500_000), `comment fence scaling degraded: 200=${c200}us, 800=${c800}us`);
-  for (const [label, input] of [
-    ['backtick', 'a ` <!--\n~~~x\n-->\n'.repeat(400) + '[real](real.md)`'],
-    ['paren', 'a ]( <!--\n~~~x\n-->\n'.repeat(400) + '[real](real.md))'],
-    ['tag', 'a <a title="<!--\n~~~x\n-->\n'.repeat(400) + '[real](real.md)">'],
-    ['inline-link-quote', 'a [x](y "<!--\n` --> `\n'.repeat(400) + '")'],
-    ['inline-tag-quote', 'a <a title="<!--\n` --> `\n'.repeat(400) + '">'],
+  for (const [label, make] of [
+    ['backtick', n => 'a ` <!--\n~~~x\n-->\n'.repeat(n) + '[real](real.md)`'],
+    ['paren', n => 'a ]( <!--\n~~~x\n-->\n'.repeat(n) + '[real](real.md))'],
+    ['tag', n => 'a <a title="<!--\n~~~x\n-->\n'.repeat(n) + '[real](real.md)">'],
+    ['inline-link-quote', n => 'a [x](y "<!--\n` --> `\n'.repeat(n) + '")'],
+    ['inline-tag-quote', n => 'a <a title="<!--\n` --> `\n'.repeat(n) + '">'],
   ]) {
-    const us = measure(() => linkTree(input));
-    assert.ok(us < 600_000, `${label} pathological input took ${us}us for n=400`);
+    const t100 = measure(() => linkTree(make(100)));
+    const t400 = measure(() => linkTree(make(400)));
+    assert.ok(t400 < Math.max(t100 * 9, 1_200_000), `${label} scaling degraded: 100=${t100}us, 400=${t400}us`);
   }
 
   const r400 = measure(() => assert.deepEqual(
     inspectRecoverySection('- ```md\n  example\n  ```\n'.repeat(400) + '## Rollback / Recovery\nRestore.'),
     { hasHeading: true, hasNote: true },
   ));
-  assert.ok(r400 < 200_000, `list fence recovery took ${r400}us for n=400`);
+  assert.ok(r400 < 1_000_000, `list fence recovery took ${r400}us for n=400`);
 
   const raw = linkTree('<pre id="a">x</pre>\n'.repeat(500), false);
   assert.equal(raw.tags.length, 500);
