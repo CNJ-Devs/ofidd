@@ -154,6 +154,12 @@ describe('YAML, skills and pins', { concurrency: 3 }, () => {
   yaml('additional malformed YAML', { '.github/workflows/bad.yml': 'bad: [' }, /SyntaxError/);
   yaml('skill directory', { 'skills/other/SKILL.md': skill('other') }, /invalid skill directory/);
   yaml('frontmatter name', { [core + '/SKILL.md']: skill('other') }, /!= dir/);
+  yaml('missing leading frontmatter despite body horizontal rules', {
+    [core + '/SKILL.md']: '# Heading\n\n---\nname: ofidd\ndescription: Body rule masquerading as frontmatter\n---\n',
+  }, /missing or malformed leading YAML frontmatter/);
+  yaml('empty leading frontmatter followed by body horizontal rule', {
+    [core + '/SKILL.md']: '---\n---\nname: ofidd\ndescription: Body rule!\n---',
+  }, /missing or malformed leading YAML frontmatter/);
   yaml('empty description', { [core + '/SKILL.md']: skill('ofidd', '""') }, /missing description/);
   yaml('oversize description', { [core + '/SKILL.md']: skill('ofidd', 'x'.repeat(1025)) }, /exceeds 1024/);
   for (const [key, value] of Object.entries({ name: 'kind:x', color: 'abc', description: 'x'.repeat(101) })) {
@@ -191,91 +197,77 @@ describe('YAML, skills and pins', { concurrency: 3 }, () => {
     cfg('gate ' + key, { gates: [{ ...gate, [key]: value }] }, new RegExp('gates\\[0\\]\\.' + key));
   }
   const wf = (name, script, error) => yaml(name, { [workflowFile]: workflow(script) }, error);
-  wf('unpinned package', pinned.replace(url, 'CNJ-Devs/trust-gates'), /unpinned-or-unsupported/);
-  wf('mismatched archive alongside valid command', pinned + '; echo ' + url.replace(ref, 'main'), /trust-gates ref/);
-  for (const flag of ['-c', '--call', '--call=whoami']) {
-    wf('reject ' + flag, pinned.replace(' -- ', ' ' + flag + ' -- '), /must run/);
-  }
-  wf('operator inside quoted word', 'echo "ok && ' + pinned + '"', /unpinned-or-unsupported/);
-  wf('comment marker inside word', pinned + ' #x\necho x#CNJ-Devs/trust-gates', /unpinned-or-unsupported/);
-  wf('echoed invocation', 'echo ' + pinned, /must run/);
-  wf('comment only', '# ' + pinned, /must invoke/);
-  wf('split commands', pinned.replace(' -- ', ' ; '), /must run/);
-  wf('unterminated quote', pinned + "\necho 'oops", /Unterminated quote or escape/);
-  wf('trailing escape', pinned + '\necho \\', /Unterminated quote or escape/);
-  wf('embedded newline in package', pinned.replace(url, '"' + url + '\nmore"'), /unpinned-or-unsupported/);
-  wf('quoted heredoc', "cat <<'TEXT'\nIt's ready.\nTEXT\n" + pinned);
-  wf('hyphenated and escaped heredoc delimiters',
-    "cat <<'END-OF-TEXT' <<-\\EOF <<E'O'F\nIt's ready.\nEND-OF-TEXT\n\t\"quote\n\tEOF\n'body\nEOF\n" + pinned);
-  wf('multiple POSIX tab-stripped heredocs', 'cat<<-A <<- "B"\n\t"\n\tA\n\t\'\n\tB\n' + pinned);
-  wf('heredoc text cannot supply the runner', 'cat <<TEXT\n' + pinned + '\nTEXT\n', /must invoke|must run/);
-  wf('hyphenated heredoc cannot supply the runner', "cat <<'END-OF-TEXT'\n" + pinned + "\nEND-OF-TEXT\n", /must invoke|must run/);
-  wf('escaped heredoc cannot supply the runner', 'cat <<\\EOF\n' + pinned + '\nEOF\n', /must invoke|must run/);
-  wf('non-POSIX tilde heredoc stays literal delimiter',
-    'cat <<~EOF\nhello\n~EOF\n' + pinned.replace(ref, 'main') + '\n  EOF\n' + pinned, /trust-gates ref/);
-  wf('arithmetic shift is not a heredoc', 'echo $((1 << 3 ))\n(( 1 << 3 ))\necho ${x:-<<true }\n' + pinned);
-  wf('arithmetic command does not swallow unpinned runner',
-    '(( 1 << true ))\n' + pinned.replace(ref, 'main') + '\ntrue\n' + pinned, /trust-gates ref/);
-  wf('parameter expansion does not swallow unpinned runner',
-    'echo ${x:-<<true }\n' + pinned.replace(ref, 'main') + '\ntrue\n' + pinned, /trust-gates ref/);
-  wf('reject multiline heredoc delimiter', "cat <<'A\nB'\nhi\nA\nB\n" + pinned, /Invalid heredoc delimiter/);
-  wf('reject ANSI-C heredoc delimiter', "cat <<$'EOF'\nhi\n$EOF\n" + pinned + '\nEOF', /Unsupported ANSI-C/);
-  wf('reject backslash-continued ANSI-C heredoc delimiter', "cat <<$\\\n'END'\nEND\n" + pinned.replace(ref, 'main') + '\n$END\n' + pinned, /Unsupported ANSI-C/);
-  wf('reject backslash-continued locale heredoc delimiter', 'cat <<$\\\n"END"\nEND\n' + pinned.replace(ref, 'main') + '\n$END\n' + pinned, /Unsupported ANSI-C/);
-  wf('reject comment as heredoc delimiter', 'cat << #EOF\n' + pinned, /Invalid heredoc delimiter/);
-  wf('reject split arithmetic close', 'echo $(( 1 ) )\n' + pinned, /Unterminated arithmetic/);
-  wf('unterminated arithmetic expansion', 'echo $((1 << 3 )\n' + pinned, /Unterminated arithmetic/);
-  wf('empty quoted heredoc delimiter', "cat <<''\nhi\n\n" + pinned);
-  wf('unterminated heredoc', pinned + '\ncat <<TEXT\nmissing delimiter', /Unterminated heredoc/);
-  wf('unterminated hyphenated heredoc', pinned + "\ncat <<'END-OF-TEXT'\nmissing", /Unterminated heredoc/);
-  wf('quoted heredoc marker is literal', 'echo "cat <<TEXT"\n' + pinned);
-  wf('heredoc does not hide a mismatched pin', 'cat <<X\nok\nX\n' + pinned + '\necho ' + url.replace(ref, 'main'), /trust-gates ref/);
-  wf('unquoted heredoc command substitution is rejected',
-    'cat <<END\n$(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc backtick and parameter expansion are rejected',
-    'cat <<END\n`echo hi`\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc parameter expansion is rejected',
-    'cat <<END\n${x:-' + pinned.replace(ref, 'main') + '}\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc legacy arithmetic expansion is rejected',
-    'cat <<END\n$[a[\\$(' + pinned.replace(ref, 'main') + ')]]\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc escaped backslash before expansion is rejected',
-    'cat <<END\n\\\\$(echo hi)\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc backslash-continued expansion is rejected',
-    'cat <<END\n$\\\n(echo hi)\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('unquoted heredoc backslash-continued terminator fails closed',
-    'cat <<END\nE\\\nND\n# $(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported backslash-continued heredoc terminator/);
-  wf('tab-stripped unquoted heredoc backslash-continued terminator fails closed',
-    'cat <<-END\n\\\n\tEND\n' + pinned.replace(ref, 'main') + '\n: <<END\nEND\n' + pinned, /Unsupported backslash-continued heredoc terminator/);
-  wf('tab-prefixed <<- heredoc delimiter fails closed',
-    "cat <<-'\tEND'\n\t\tEND\n" + pinned + '\n', /Unsupported tab-prefixed <<- heredoc delimiter/);
-  wf('CRLF heredoc line does not terminate unquoted heredoc prematurely',
-    'cat <<END\nEND\r\n# $(' + pinned.replace(ref, 'main') + ')\nEND\n' + pinned, /Unsupported expansion in unquoted heredoc/);
-  wf('CRLF heredoc line does not terminate quoted heredoc prematurely',
-    "cat <<'END'\nEND\r\n" + pinned + '\nEND\n', /must invoke|must run/);
-  wf('reject CR after heredoc delimiter',
-    "cat <<'END'\r\nEND\n" + pinned + '\nEND\r\n', /Invalid heredoc delimiter/);
-  wf('reject CRLF backslash continuation inside or around heredoc delimiter',
-    ": <<'END'\\\r\nFOO\nEND\r\n" + pinned.replace(ref, 'main') + "; : <<'ENDFOO'\nENDFOO\n" + pinned + '\n', /Invalid heredoc delimiter/);
-  wf('reject CRLF backslash continuation before heredoc delimiter',
-    ": <<\\\r\n'END'\n\r\n" + pinned.replace(ref, 'main') + "; : <<'END'\nEND\n" + pinned + '\n', /Invalid heredoc delimiter/);
-  wf('reject CRLF backslash continuation in double-quoted heredoc delimiter',
-    'cat <<"A\\\r\nB"\nAB\n' + pinned + '\n', /Invalid heredoc delimiter/);
-  wf('CRLF backslash continuation does not merge later heredoc on next line',
-    ": <<'A' \\\r\n<<'B'\nA\n" + pinned.replace(ref, 'main') + "; : <<'B'\nB\n" + pinned + '\n', /trust-gates ref/);
-  wf('standalone CR does not start a comment before an unpinned command',
-    'echo a\r#; ' + pinned.replace(ref, 'main') + '\n' + pinned + '\n', /trust-gates ref/);
-  wf('quoted heredoc permits literal command-substitution text and backslashes',
-    "cat <<'END'\n$(" + pinned.replace(ref, 'main') + ")\nE\\\nND\nEND\n" + pinned);
-  wf('unquoted heredoc permits escaped dollar and backtick literals',
-    'cat <<END\n\\$(literal) \\`literal\\` \\${literal}\nEND\n' + pinned);
-  wf('quoted, chained, continued and assigned command',
-    `echo 'x;y|z' && ENV=ok npx --package="${url}" \\\n -- 'trust-gates-run' # CNJ-Devs/trust-gates`);
-  wf('quoted escapes, comments, separators and short package',
-    'echo "a\\";\\$\\`\\\\b" | true || true & true\ntrue; npx -p "' + url + '" -- trust-\\\ngates-run');
-  wf('prerelease tag', pinned.replace(ref, 'v1.2.3-rc.1+build'), /trust-gates ref/);
+  const strictShellErr = /single command without newlines or shell metacharacters/;
+  yaml('valid single-line runner with quotes and unrelated multiline step', {
+    [workflowFile]: {
+      jobs: {
+        verify: {
+          steps: [
+            { run: 'npm ci' },
+            { run: `npx --yes --quiet --package="${url}" -- 'trust-gates-run' --repo .\n` },
+            {
+              run: [
+                'BODY_FILE="$(mktemp)"',
+                'trap \'rm -f "$BODY_FILE"\' EXIT',
+                'printf \'%s\' "$PR_BODY" > "$BODY_FILE"',
+                'node skills/ofidd/scripts/run-rollback-check.mjs --repo . --pr-body-file "$BODY_FILE"',
+              ].join('\n'),
+            },
+          ],
+        },
+      },
+    },
+  });
+  wf('short -p package flag with quoted URL', `npx -y -q -p '${url}' -- trust-gates-run`);
   const tag = 'refs/tags/v1.2.3-rc.1+build';
   yaml('matching SemVer tag', {
     [configFile]: { ...config, ref: tag, $schema: config.$schema.replace(ref, tag) },
     [workflowFile]: workflow(pinned.replace(ref, tag)),
   });
+  wf('missing runner step', 'npm ci', /must invoke/);
+  wf('unpinned package', pinned.replace(url, 'CNJ-Devs/trust-gates'), /unpinned-or-unsupported/);
+  wf('mismatched ref', pinned.replace(ref, 'v1.2.3-rc.1+build'), /trust-gates ref/);
+  yaml('mismatched ref in second step alongside valid runner', {
+    [workflowFile]: {
+      jobs: { verify: { steps: [{ run: pinned }, { run: `echo ${url.replace(ref, 'main')}` }] } },
+    },
+  }, /trust-gates ref/);
+  wf('reject extra unpinned package', pinned.replace(' -- ', ' --package=evil-pkg -- '), /must run/);
+  wf('reject --package swallowing -- separator', `npx --yes --package -- --package=${url} -- trust-gates-run`, /must run/);
+  wf('reject -p swallowing -- separator', `npx --yes --package=${url} -p -- trust-gates-run`, /must run/);
+  wf('reject -p swallowing flag', `npx --yes --package=${url} -p -c trust-gates-run`, /must run/);
+  wf('reject inline env prefix', `npm_config_usage=true ${pinned}`, /must run/);
+  wf('reject quoted inline env prefix', `"ENV=ok" ${pinned}`, /must run/);
+  for (const flag of [
+    '-c', '-yc', '--call', '--call=whoami',
+    '--version', '-h', '---call=whoami', '--cal=whoami', '--dry-run', '--script-shell=/bin/true',
+  ]) {
+    wf('reject disallowed npx flag ' + flag, pinned.replace(' -- ', ' ' + flag + ' -- '), /must run/);
+  }
+  wf('echoed invocation', 'echo ' + pinned, /must run/);
+  wf('commented-out invocation', '# ' + pinned, strictShellErr);
+  wf('trailing comment', pinned + ' # note', strictShellErr);
+  for (const [name, script] of Object.entries({
+    semicolon: pinned + '; true',
+    and: pinned + ' && true',
+    pipe: pinned + ' | cat',
+    newline: 'echo hi\n' + pinned,
+    crlf: pinned + '\r\n',
+    continuation: pinned.replace(' -- ', ' \\\n -- '),
+    splitHeredoc: 'cat <\\\n<EOF\n' + pinned + '\nEOF',
+    splitArithmetic: 'echo $\\\n((1)) ' + pinned,
+    nestedParamQuotes: 'echo "${x:-" # "}" ' + pinned,
+    nestedSubshellQuotes: 'echo "$(echo " # ")" ' + pinned,
+    heredoc: 'cat <<EOF\n' + pinned + '\nEOF\n',
+    subshell: 'echo $(' + pinned + ')',
+    backtick: 'echo `' + pinned + '`',
+    paramExpansion: 'echo ${X:-' + pinned + '}',
+    braceExpansion: pinned.replace('--yes', '--{yes,call}'),
+    globBracket: pinned.replace(' -- ', ' -[c] -- '),
+    globStar: pinned.replace('--yes', '--*'),
+    globQuestion: pinned.replace('--yes', '--ye?'),
+    tilde: pinned + ' ~/tmp',
+  })) wf('reject compound syntax: ' + name, script, strictShellErr);
+  wf('unterminated single quote', pinned + " 'oops", /invalid quoting/);
+  wf('unterminated double quote', pinned + ' "oops', /invalid quoting/);
 });

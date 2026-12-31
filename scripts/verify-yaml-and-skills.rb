@@ -2,7 +2,7 @@
 # frozen_string_literal: true
 
 require "json"
-require "strscan"
+require "shellwords"
 require "uri"
 require "yaml"
 
@@ -32,7 +32,10 @@ desc_lens = skill_files.map do |sf|
     dir_name == "ofidd" || dir_name.match?(/\Aofidd-[a-z0-9-]+\z/),
     "#{sf}: invalid skill directory name #{dir_name.inspect}"
   )
-  fm = YAML.safe_load(File.read(sf).split(/^---\s*$/)[1])
+  raw = File.read(sf)
+  fm_match = raw.match(/\A\uFEFF?---[ \t]*\r?\n(.*?\r?\n)??---[ \t]*(?:\r?\n|\z)/m)
+  assert(fm_match && fm_match[1], "#{sf}: missing or malformed leading YAML frontmatter")
+  fm = YAML.safe_load(fm_match[1])
   assert(fm.is_a?(Hash), "#{sf}: invalid frontmatter")
   assert(fm["name"] == dir_name, "#{sf}: name #{fm["name"].inspect} != dir #{dir_name.inspect}")
   desc = fm["description"]
@@ -153,184 +156,39 @@ if (rf = tg["rulesFile"])
   )
 end
 
-def scan_double_parens(input, prefix)
-  out = +prefix
-  depth = 0
-  loop do
-    assert(!input.eos?, "Unterminated arithmetic expression in workflow")
-    if input.scan(/\\\n/)
-      next
-    elsif depth == 0 && input.scan(/\)\)/)
-      return out << "))"
-    elsif input.scan(/'[^']*'/) || input.scan(/"(?:[^"\\]|\\.)*"/m) || input.scan(/\\./m)
-      out << input.matched
-    elsif input.scan(/\(/)
-      depth += 1
-      out << "("
-    elsif input.scan(/\)/)
-      assert(depth > 0, "Unterminated arithmetic expression in workflow")
-      depth -= 1
-      out << ")"
-    else
-      assert(input.scan(/[^()'"\\]+/), "Unterminated arithmetic expression in workflow")
-      out << input.matched
-    end
-  end
-end
+# .github/workflows/verify.yml is a trusted repository workflow whose trust-gates
+# invocation must stay a single clean `npx` command step without inline env
+# prefixes or compound shell syntax (use workflow `env:` if needed). Any shell
+# metacharacters, globs, tildes, newlines, comments, heredocs, or expansions in
+# a step referencing CNJ-Devs/trust-gates fail closed rather than being parsed
+# with regex heuristics.
+TRUST_GATES_STEP_RE = %r{CNJ-Devs/trust-gates}i
+DISALLOWED_SHELL_RE = /[\x00-\x08\x0a-\x1f\x7f;|&$`<>(){}\#\\*?\[\]~]/
 
-def scan_param_expansion(input)
-  out = +"${"
-  depth = 1
-  while depth > 0
-    assert(!input.eos?, "Unterminated parameter expansion in workflow")
-    if input.scan(/\\\n/)
-      next
-    elsif input.scan(/'[^']*'/) || input.scan(/"(?:[^"\\]|\\.)*"/m) || input.scan(/\\./m)
-      out << input.matched
-    elsif input.scan(/\{/)
-      depth += 1
-      out << "{"
-    elsif input.scan(/\}/)
-      depth -= 1
-      out << "}"
-    else
-      assert(input.scan(/[^{}'\"\\]+/), "Unterminated parameter expansion in workflow")
-      out << input.matched
-    end
-  end
-  out
-end
-
-def scan_heredoc_delimiter(input)
-  input.scan(/(?:[ \t]|\\\n)*/)
-  assert(!input.match?(/#/), "Invalid heredoc delimiter in workflow")
-  delim = +""
-  matched = false
-  quoted = false
-  loop do
-    if input.scan(/\\\n/)
-      next
-    elsif input.scan(/\$(?:\\\n)*(?=['"])/)
-      assert(false, "Unsupported ANSI-C or locale heredoc delimiter in workflow")
-    elsif input.scan(/'([^']*)'/)
-      delim << input[1]
-      matched = true
-      quoted = true
-    elsif input.scan(/"((?:[^"\\]|\\.)*)"/m)
-      delim << input[1].gsub(/\\(?:\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
-      matched = true
-      quoted = true
-    elsif input.scan(/\\(.)/m)
-      delim << input[1]
-      matched = true
-      quoted = true
-    elsif input.scan(/(?:[^ \t\r\n;|&<>()'"\\$]|\$(?!(?:\\\n)*['"]))+/)
-      delim << input.matched
-      matched = true
-    else
-      break
-    end
-  end
-  assert(matched && !input.match?(/['"\\\r]/) && !delim.match?(/[\r\n]/), "Invalid heredoc delimiter in workflow")
-  [delim, quoted]
-end
-
-def consume_heredoc(input, delim, strip_tabs, quoted)
-  assert(!(strip_tabs && delim.start_with?("\t")), "Unsupported tab-prefixed <<- heredoc delimiter in workflow")
-  if quoted
-    indent = strip_tabs ? "\t*+" : ""
-    assert(input.scan_until(/^#{indent}#{Regexp.escape(delim)}(?:\n|\z)/), "Unterminated heredoc in workflow")
-    return
-  end
-  joined = nil
-  until input.eos?
-    line = input.scan(/[^\n]*(?:\n|\z)/)
-    break if line.nil? || line.empty?
-    has_nl = line.end_with?("\n")
-    raw = has_nl ? line.delete_suffix("\n") : line
-    if has_nl && raw[/\\*\z/].length.odd?
-      joined = (joined || +"") << raw.delete_suffix("\\")
-      next
-    end
-    was_continued = !joined.nil?
-    logical = joined ? (joined << raw) : raw
-    joined = nil
-    candidate = strip_tabs ? logical.sub(/\A\t+/, "") : logical
-    if candidate == delim
-      assert(!was_continued, "Unsupported backslash-continued heredoc terminator in workflow")
-      return
-    end
-    i = 0
-    while i < logical.length
-      if logical[i] == "\\" && i + 1 < logical.length && %w[$ ` \\].include?(logical[i + 1])
-        i += 2
-      elsif logical[i] == "`" || logical[i, 2] == "$(" || logical[i, 2] == "${" || logical[i, 2] == "$["
-        assert(false, "Unsupported expansion in unquoted heredoc in workflow")
-      else
-        i += 1
-      end
-    end
-  end
-  assert(false, "Unterminated heredoc in workflow")
-end
-
-# StringScanner keeps operators and comments outside quoted or escaped words.
-def split_shell_commands(script)
-  input = StringScanner.new(script)
-  commands = [[]]
-  heredocs = []
-  word = nil
-  until input.eos?
-    next if input.scan(/\\\n/) || (word.nil? && input.scan(/#[^\n]*/))
-
-    if input.scan(/\$\(\(/)
-      (word ||= +"") << scan_double_parens(input, "$((")
-    elsif word.nil? && input.scan(/\(\(/)
-      (word ||= +"") << scan_double_parens(input, "((")
-    elsif input.scan(/\$\{/)
-      (word ||= +"") << scan_param_expansion(input)
-    elsif input.scan(/<<(-?)(?!<)/)
-      commands.last << word if word
-      word = nil
-      strip_tabs = input[1] == "-"
-      delim, quoted = scan_heredoc_delimiter(input)
-      heredocs << [delim, strip_tabs, quoted]
-    elsif input.scan(/[ \t]+|\n|[;|&]+/)
-      commands.last << word if word
-      word = nil
-      commands << [] unless input.matched.match?(/\A[ \t]/) || commands.last.empty?
-      # Bodies follow the entire command line, in redirection order.
-      if input.matched.end_with?("\n")
-        heredocs.each { |delim, strip_tabs, quoted| consume_heredoc(input, delim, strip_tabs, quoted) }
-        heredocs.clear
-      end
-    elsif input.scan(/'([^']*)'/)
-      (word ||= +"") << input[1]
-    elsif input.scan(/"((?:[^"\\]|\\.)*)"/m)
-      (word ||= +"") << input[1].gsub(/\\(?:\n|(["\\$`]))/) { Regexp.last_match(1).to_s }
-    elsif input.scan(/\\(.)/m)
-      (word ||= +"") << input[1]
-    else
-      assert(input.scan(/[^ \t\n;|&'"\\<$()]+|\$(?!\(\(|\{)|<<<|<|[()]/), "Unterminated quote or escape in workflow")
-      (word ||= +"") << input.matched
-    end
-  end
-  assert(heredocs.empty?, "Unterminated heredoc in workflow")
-  commands.last << word if word
-  commands.reject(&:empty?)
+def parse_trust_gates_step(raw_cmd)
+  cmd = raw_cmd.delete_suffix("\n")
+  assert(
+    !cmd.match?(DISALLOWED_SHELL_RE),
+    ".github/workflows/verify.yml trust-gates step must be a single command without newlines or shell metacharacters"
+  )
+  Shellwords.split(cmd)
+rescue ArgumentError => e
+  assert(false, ".github/workflows/verify.yml trust-gates step has invalid quoting (#{e.message})")
 end
 
 verify_wf = yaml.fetch(".github/workflows/verify.yml")
 assert(verify_wf.is_a?(Hash), ".github/workflows/verify.yml: expected a mapping")
 assert(verify_wf["jobs"].is_a?(Hash), ".github/workflows/verify.yml: missing jobs mapping")
-wf_commands = verify_wf["jobs"].values.flat_map do |job|
+wf_tg_steps = verify_wf["jobs"].values.flat_map do |job|
   steps = job.is_a?(Hash) && job["steps"].is_a?(Array) ? job["steps"] : []
-  steps.map { |s| s.is_a?(Hash) && s["run"].is_a?(String) ? s["run"] : nil }.compact.flat_map { |cmd| split_shell_commands(cmd) }
-end
+  steps.filter_map { |s| s.is_a?(Hash) && s["run"].is_a?(String) ? s["run"] : nil }
+end.select { |cmd| cmd.match?(TRUST_GATES_STEP_RE) }
+assert(!wf_tg_steps.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
 
+wf_tg_commands = wf_tg_steps.map { |cmd| parse_trust_gates_step(cmd) }
 expected_archive_url = "https://github.com/CNJ-Devs/trust-gates/archive/#{tg_ref}.tar.gz"
 archive_url_re = %r{\A(?i:https://github\.com/CNJ-Devs/trust-gates/)archive/([^\s'"`;|&()]+)\.tar\.gz\z}
-wf_tg_tokens = wf_commands.flatten.select { |tok| tok.match?(/CNJ-Devs\/trust-gates/i) }
+wf_tg_tokens = wf_tg_commands.flatten.select { |tok| tok.match?(TRUST_GATES_STEP_RE) }
 assert(!wf_tg_tokens.empty?, ".github/workflows/verify.yml must invoke pinned CNJ-Devs/trust-gates runner in a job step")
 wf_tg_tokens.each do |tok|
   url = tok.sub(/\A(?:-p|--package)=/, "")
@@ -343,26 +201,34 @@ wf_tg_tokens.each do |tok|
 end
 
 def pinned_runner?(tokens, archive_url_re, tg_ref)
-  argv = tokens.drop_while { |t| t.match?(/\A[A-Za-z_][A-Za-z0-9_]*=/) }
+  argv = tokens.dup
   return false unless argv.shift == "npx"
 
   packages = []
   while (arg = argv.shift)
     case arg
     when "--" then break
-    when /\A(?:-c|--call)(?:=|\z)/ then return false
-    when "--package", "-p" then packages << argv.shift
-    when /\A(?:-p|--package)=(.*)\z/m then packages << Regexp.last_match(1)
-    when /\A-/ then next
+    when "--yes", "-y", "--quiet", "-q" then next
+    when "--package", "-p"
+      val = argv.shift
+      return false if val.nil? || val.start_with?("-")
+      packages << val
+    when /\A(?:-p|--package)=(.*)\z/m
+      val = Regexp.last_match(1)
+      return false if val.empty? || val.start_with?("-")
+      packages << val
+    when /\A-/ then return false
     else
       argv.unshift(arg)
       break
     end
   end
-  argv.first == "trust-gates-run" && packages.compact.any? { |val| val[archive_url_re, 1] == tg_ref }
+  argv.first == "trust-gates-run" &&
+    packages.length == 1 &&
+    packages[0][archive_url_re, 1] == tg_ref
 end
 assert(
-  wf_commands.any? { |tokens| pinned_runner?(tokens, archive_url_re, tg_ref) },
+  wf_tg_commands.any? { |tokens| pinned_runner?(tokens, archive_url_re, tg_ref) },
   ".github/workflows/verify.yml must run `npx ... --package=#{expected_archive_url} -- trust-gates-run ...` in a single executable command"
 )
 
