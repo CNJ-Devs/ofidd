@@ -1,4 +1,4 @@
-import { markdownBody, span } from '../utils/markdown.mjs';
+import { markdownBody, nodes, span } from '../utils/markdown.mjs';
 
 export const id = 'empty-placeholders';
 export const description = 'Empty document placeholders';
@@ -81,18 +81,33 @@ function inlineCodeTitle(text, underline) {
   return span[2] + span[3];
 }
 
+function hasSubstantiveMdx(block) {
+  for (const node of nodes(block)) {
+    if (node.type === 'mdxjsEsm' || node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') return true;
+    if ((node.type === 'mdxFlowExpression' || node.type === 'mdxTextExpression') && node.data?.estree?.body?.length) return true;
+  }
+  return false;
+}
+
 function markdownPlaceholder(text, format) {
   const body = markdownBody(text, { jsx: format === 'mdx' });
   if (!body) return null;
+  if (body.parseError) return { parseError: body.parseError };
   const { tree, lines } = body;
   let heading, marker, lastBreak;
   for (const block of tree.children) {
     const { startLine, endLine } = span(block);
     if (block.type === 'yaml') continue;
+    if (block.type === 'mdxFlowExpression') {
+      if (block.data?.estree?.body?.length) return null;
+      continue;
+    }
+    if (block.type === 'mdxjsEsm' || block.type === 'mdxJsxFlowElement') return null;
     if (block.type === 'thematicBreak') {
       lastBreak = startLine;
       continue;
     }
+    if (format === 'mdx' && hasSubstantiveMdx(block)) return null;
     const first = lines[startLine - 1].trim();
     if (block.type === 'heading') {
       if (startLine !== endLine) {
@@ -154,10 +169,18 @@ export async function run(ctx) {
   for (const path of files) {
     const format = DOCUMENT.exec(path)?.[1].toLowerCase();
     if (!format || EXEMPT.some(pattern => pattern.test(path)) || ctx.inspectFile(path).kind !== 'file') continue;
-    const line = placeholderLine(ctx.readFile(path), format);
-    if (line === null) continue;
+    const result = placeholderLine(ctx.readFile(path), format);
+    if (result === null) continue;
+    if (typeof result === 'object' && result.parseError) {
+      findings.push({
+        severity: 'block', path, line: result.parseError.line,
+        message: 'Invalid MDX syntax: ' + result.parseError.message,
+        fix: 'Fix the MDX syntax error so the document parses cleanly.',
+      });
+      continue;
+    }
     findings.push({
-      severity: 'block', path, line,
+      severity: 'block', path, line: result,
       message: 'Document is empty or contains only placeholder content.',
       fix: 'Add substantive content or remove the stub.',
     });

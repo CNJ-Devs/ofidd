@@ -22,9 +22,17 @@ const markdown = `
   export { frontmatterFromMarkdown } from 'mdast-util-frontmatter';
   export { gfm } from 'micromark-extension-gfm';
   export { gfmFromMarkdown } from 'mdast-util-gfm';
+  export { mdxjs } from 'micromark-extension-mdxjs';
+  export { mdxFromMarkdown } from 'mdast-util-mdx';
   export { default as GithubSlugger } from 'github-slugger';
   export { decodeNamedCharacterReference } from 'decode-named-character-reference';
 `;
+const vendorAcorn = {
+  name: 'vendor-acorn',
+  setup(build) {
+    build.onResolve({ filter: /^acorn$/ }, () => ({ path: './acorn.mjs', external: true }));
+  },
+};
 const digest = data => createHash('sha256').update(data).digest('hex');
 
 function header(name, { version, license }) {
@@ -89,7 +97,7 @@ function notices(inputs) {
 }
 
 async function build() {
-  const { buildSync } = await import('esbuild');
+  const { build: esbuild } = await import('esbuild');
   if (values.check) checkContents();
   else fs.mkdirSync(vendor, { recursive: true });
   function emit(file, data) {
@@ -102,9 +110,9 @@ async function build() {
     const dir = path.join(root, 'node_modules', pkg);
     const { version, license, module, main } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
     const entry = entries[name] || module || main || 'index.js';
-    const { outputFiles, metafile } = buildSync({
+    const { outputFiles, metafile } = await esbuild({
       absWorkingDir: root,
-      ...(name === 'markdown' ? { stdin: { contents: markdown, resolveDir: root }, platform: 'node' }
+      ...(name === 'markdown' ? { stdin: { contents: markdown, resolveDir: root }, platform: 'node', plugins: [vendorAcorn] }
         : { entryPoints: [path.join(dir, entry)], platform: 'neutral', mainFields: ['module', 'main'] }),
       bundle: true, format: 'esm', target: 'es2022', minify: true,
       legalComments: 'inline', write: false, metafile: true,

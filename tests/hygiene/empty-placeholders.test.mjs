@@ -30,7 +30,7 @@ test('exports the registered check and reports one actionable block per empty do
   const files = {
     'empty.md': '',
     'blank.MARKDOWN': '\uFEFF \r\n\t',
-    'draft.mdx': '<!-- first -->\n<!-- second\ncomment -->',
+    'draft.mdx': '{/* first */}\n{/* second\ncomment */}',
     'nested/notes.rst': '---\n---',
     'guide.adoc': '<!-- draft -->\n',
     'metadata.md': '---\n标题: Draft\ntags:\n- guide\nsummary: |\n    intro\n---',
@@ -116,8 +116,8 @@ test('does not mistake Markdown thematic breaks around prose or code for YAML me
     'item.mdx': '---\nSteps:\n  - {renderBanner()}\n---',
     'value.mdx': '---\nSteps: {renderBanner()}\n---',
     'url.mdx': '---\n{renderBanner("https://example.org")}\n---',
-    'mixed.mdx': '---\ntitle: Demo\n{more: metadata}\n---',
-    'reverse.mdx': '---\n{title: Demo}\nother: field\n---',
+    'mixed.md': '---\ntitle: Demo\n{more: metadata}\n---',
+    'reverse.md': '---\n{title: Demo}\nother: field\n---',
     'uneven.md': '---\nReal sentence.\n----',
     'spaced.md': '- - -\nReal sentence.\n---',
   })), pass);
@@ -126,7 +126,7 @@ test('does not mistake Markdown thematic breaks around prose or code for YAML me
 test('keeps anchors, URLs and adjacent hashes distinct from YAML keys and comments', async () => {
   const files = {
     'anchor.md': '---\nPreview: {#section-id}\ntitle: Demo\n---',
-    'hash.mdx': '---\nPreview: {#secret in box}\ntitle: Demo\n---',
+    'hash.md': '---\nPreview: {#secret in box}\ntitle: Demo\n---',
     'url.md': '---\n{https://example.org}\n---',
     'bullet.md': '---\n{- Guide: Intro}\n---',
     'sequence.md': '---\nRead: [Guide]#anchor\n---',
@@ -267,15 +267,15 @@ test('preserves Markdown lists, formatted labels and images between thematic bre
 });
 
 test('keeps nested links and MDX expressions between thematic breaks visible', async () => {
-  for (const entry of [
-    '  - Preview: {renderBanner()}', '  Preview: {renderBanner()}',
-    '  - Install: [Guide](install.md)', '  Guide: [Install](install.md)',
-    '  - name: Guide\n    Preview: {renderBanner()}', '  section:\n    Link: [Guide](guide.md)',
-    '  options: {\n    Preview: {renderBanner()}\n  }', '  options: {\n    Link: [Guide](guide.md)\n  }',
-    '  description: |\n    Example\n  Preview: {renderBanner()}',
-    '  - description: >-\n      Example\n    Link: [Guide](guide.md)',
+  for (const [file, entry] of [
+    ['guide.mdx', '  - Preview: {renderBanner()}'], ['guide.mdx', '  Preview: {renderBanner()}'],
+    ['guide.mdx', '  - Install: [Guide](install.md)'], ['guide.mdx', '  Guide: [Install](guide.md)'],
+    ['guide.mdx', '  - name: Guide\n    Preview: {renderBanner()}'], ['guide.mdx', '  section:\n    Link: [Guide](guide.md)'],
+    ['guide.md', '  options: {\n    Preview: {renderBanner()}\n  }'], ['guide.md', '  options: {\n    Link: [Guide](guide.md)\n  }'],
+    ['guide.mdx', '  description: |\n    Example\n  Preview: {renderBanner()}'],
+    ['guide.mdx', '  - description: >-\n      Example\n    Link: [Guide](guide.md)'],
   ]) {
-    assert.deepEqual(await run(context({ 'guide.mdx': `---\nSteps:\n${entry}\n---` })), pass, entry);
+    assert.deepEqual(await run(context({ [file]: `---\nSteps:\n${entry}\n---` })), pass, entry);
   }
 });
 
@@ -355,13 +355,13 @@ test('removes frontmatter before comments and preserves original line numbers', 
     'inline.md': '<!-- owner -->    TODO',
     'jsx.mdx': '# Draft\n{/* comment\n     hidden */}\n_TBD_',
     'comments.mdx': '{/* first */} {/* second */}',
-    'mixed.mdx': '<!-- {/* -->\n{/* <!-- */}\nTODO',
+    'mixed.md': '<!-- {/* -->\nTODO',
     'spaced.mdx': '{ /* TODO */ }\n# Guide\nWIP',
     'multiline.mdx': '{  /* TODO\nmore */  }',
     'wrapped.mdx': '{\n  /* TODO */\n}\nWIP',
   }));
   assert.deepEqual(findings.map(f => [f.path, f.line]), [
-    ['yaml.md', 7], ['inline.md', 1], ['jsx.mdx', 4], ['comments.mdx', 1], ['mixed.mdx', 3],
+    ['yaml.md', 7], ['inline.md', 1], ['jsx.mdx', 4], ['comments.mdx', 1], ['mixed.md', 2],
     ['spaced.mdx', 3], ['multiline.mdx', 1],
     ['wrapped.mdx', 4],
   ]);
@@ -409,12 +409,16 @@ test('nested literal and folded scalars end at the indentation of their key', as
 
 test('leaves code and visible text intact when removing comments', async () => {
   for (const body of [
-    '    <!-- illustration -->', '\t<!-- illustration -->', '    {/* illustration */}',
-    '```html\n<!-- example -->\n```', '~~~\n{/* example */}\n~~~', '`<!-- -->`',
-    '{/* hidden */}Body{/* hidden */}', '<!-- hidden -->Body{/* hidden */}', '{/* unfinished',
+    '    <!-- illustration -->', '\t<!-- illustration -->', '```html\n<!-- example -->\n```',
+    '`<!-- -->`', '<!-- hidden -->Body<!-- hidden -->',
     '---\ntitle: "<!--"\n---\nVisible text\n<!-- end -->',
-    '# The `<!--` token\nReal paragraph.\n<!-- closed -->',
-    '{ /* note */ renderBanner() }', '{ /* first */ renderBanner() /* last */ }', '{value}', '`**TBD**.`',
+    '# The `<!--` token\nReal paragraph.\n<!-- closed -->', '`**TBD**.`',
+  ]) assert.deepEqual(await run(context({ 'guide.md': body })), pass, body);
+  for (const body of [
+    '```html\n<!-- example -->\n```', '~~~\n{/* example */}\n~~~', '`<!-- -->`',
+    '{/* hidden */}Body{/* hidden */}', 'export const meta = { title: "Guide" };',
+    '<InstallGuide />', '{ /* note */ renderBanner() }', '{ /* first */ renderBanner() /* last */ }',
+    '{value}', '`**TBD**.`',
   ]) assert.deepEqual(await run(context({ 'guide.mdx': body })), pass, body);
   assert.deepEqual(await run(context({ 'guide.md': '{/* visible outside MDX */}' })), pass);
   assert.deepEqual(await run(context({ 'guide.rst': '    <!-- illustration -->' })), pass);
@@ -423,8 +427,8 @@ test('leaves code and visible text intact when removing comments', async () => {
 test('only odd backslash runs escape Markdown HTML comment openers', async () => {
   for (const count of [1, 2, 3, 4]) {
     const body = `# Writing ${'\\'.repeat(count)}<!-- comments\n\nReal paragraph.\n\n<!-- footer -->`;
-    const result = await run(context({ 'guide.md': body, 'guide.mdx': body }));
-    assert.deepEqual(result.findings.map(f => f.path), count % 2 ? [] : ['guide.md', 'guide.mdx']);
+    const result = await run(context({ 'guide.md': body }));
+    assert.deepEqual(result.findings.map(f => f.path), count % 2 ? [] : ['guide.md']);
   }
 });
 
@@ -436,8 +440,8 @@ test('escaped JSX and backtick openers leave subsequent Markdown visible', async
     assert.equal(result.status, count % 2 ? 'pass' : 'fail', body);
   }
   for (const heading of ['# Escaping \\` and `<!--`', '# Escaping \\``<!--`']) {
-    const body = heading + '\n\nReal paragraph.\n\n<!-- footer -->';
-    assert.deepEqual(await run(context({ 'guide.md': body, 'guide.mdx': body })), pass, heading);
+    assert.deepEqual(await run(context({ 'guide.md': heading + '\n\nReal paragraph.\n\n<!-- footer -->' })), pass, heading);
+    assert.deepEqual(await run(context({ 'guide.mdx': heading + '\n\nReal paragraph.\n\n{/* footer */}' })), pass, heading);
   }
 });
 
@@ -446,8 +450,8 @@ test('only an equal-length backtick run closes an inline code span', async () =>
     '# Print `a ``` <!-- b`', '# Documenting ` ``` ` and `<!--`',
     '# Example ``a ` ``` <!-- b``',
   ]) {
-    const body = heading + '\n\nReal paragraph.\n\n<!-- footer -->';
-    assert.deepEqual(await run(context({ 'guide.md': body, 'guide.mdx': body })), pass, heading);
+    assert.deepEqual(await run(context({ 'guide.md': heading + '\n\nReal paragraph.\n\n<!-- footer -->' })), pass, heading);
+    assert.deepEqual(await run(context({ 'guide.mdx': heading + '\n\nReal paragraph.\n\n{/* footer */}' })), pass, heading);
   }
   const stub = '# Example `a ``` b` <!-- hidden\nMore notes -->\nTODO';
   assert.equal((await run(context({ 'stub.md': stub }))).findings[0].line, 3);
@@ -621,10 +625,10 @@ test('keeps MDX fragments before thematic breaks visible', async () => {
 test('wrapped and angle markers may have Setext underlines, unlike list items', async () => {
   for (const underline of ['===', '--']) {
     const { findings } = await run(context({
-      'wrapped.md': `[TBD]\n${underline}`, 'angle.mdx': `<to be filled>\n${underline}`,
+      'wrapped.md': `[TBD]\n${underline}`, 'angle.md': `<to be filled>\n${underline}`,
       'list.md': `- TBD\n${underline}`,
     }));
-    assert.deepEqual(findings.map(f => f.path), ['wrapped.md', 'angle.mdx']);
+    assert.deepEqual(findings.map(f => f.path), ['wrapped.md', 'angle.md']);
   }
 });
 
@@ -719,4 +723,41 @@ test('Git scopes use the selected snapshot for regular files, symlinks and both 
   fs.unlinkSync(path.join(repo, 'to-link.md'));
   write('to-link.md', 'TBD');
   await check({ scope: 'diff', base, head }, ['modified.md', 'new.md', 'staged.md', 'to-file.md']);
+});
+
+test('invalid MDX syntax reports a block finding with exact line number', async () => {
+  const files = {
+    'unclosed-img.mdx': '# Guide\n\n<img src="arch.png">',
+    'bad-expr.mdx': "Pass {user's id}",
+    'html-comment.mdx': '# Draft\n<!-- illegal in MDX -->',
+    'unclosed-tag.mdx': '<Link href="a.md"',
+  };
+  const { status, findings } = await run(context(files));
+  assert.equal(status, 'fail');
+  assert.deepEqual(findings.map(f => [f.path, f.line]), [
+    ['unclosed-img.mdx', 3], ['bad-expr.mdx', 1], ['html-comment.mdx', 2], ['unclosed-tag.mdx', 1],
+  ]);
+  for (const f of findings) {
+    assert.equal(f.severity, 'block');
+    assert.match(f.message, /^Invalid MDX syntax:/);
+    assert.match(f.fix, /MDX syntax/i);
+  }
+});
+
+test('MDX ESM, JSX elements, and non-comment expressions are substantive while comment-only stubs fail', async () => {
+  assert.deepEqual(await run(context({
+    'esm.mdx': 'export const title = "Guide";',
+    'jsx.mdx': '<Banner />',
+    'inline-jsx.mdx': 'TODO <Badge />',
+    'expr.mdx': '{renderContent()}',
+    'inline-expr.mdx': 'TODO {getStatus()}',
+  })), pass);
+  const { findings } = await run(context({
+    'only-comment.mdx': '{/* draft comment */}',
+    'heading-comment.mdx': '# Guide\n{/* notes */}\nTODO',
+  }));
+  assert.deepEqual(findings.map(f => [f.path, f.line, f.message]), [
+    ['only-comment.mdx', 1, 'Document is empty or contains only placeholder content.'],
+    ['heading-comment.mdx', 3, 'Document is empty or contains only placeholder content.'],
+  ]);
 });

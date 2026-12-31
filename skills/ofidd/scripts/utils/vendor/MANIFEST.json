@@ -28,10 +28,10 @@
     "version": "7.0.18"
   },
   "markdown.mjs": {
-    "bytes": 143841,
+    "bytes": 191620,
     "license": "MIT",
     "package": "mdast-util-from-markdown",
-    "sha256": "acff5879822d99f91b7eca510e7cab3ca6de5cc2a002c17817d91464779a3fb9",
+    "sha256": "4820cb60131f2e40c9b2c6b811b51c4f592805a8d527e9a577bcda022bc68e63",
     "version": "2.1.0"
   },
   "yaml.mjs": {
