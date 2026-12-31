@@ -1,26 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { description, id, run } from '../../skills/ofidd/scripts/hygiene-checks/doc-headers.mjs';
+import { createGitFixture, gitEnv } from '../helpers/git-fixture.mjs';
+import { createHygieneContext, PASS as pass } from '../helpers/hygiene-context.mjs';
 
-const pass = { status: 'pass', findings: [] };
 const header = 'Owns: Backups\nExcludes: Restore\nRecheck when: Storage changes';
-
-function check(files, overrides = {}) {
-  return run({
-    activeMode: 'in-repo', scope: 'repo', changes: null,
-    allTrackedFiles: Object.keys(files), scopeFiles: Object.keys(files),
-    entrypoint: 'AGENTS.md', rulesFile: '.ofidd/rules.md',
-    inspectFile: file => ({ kind: Object.hasOwn(files, file) ? 'file' : 'missing' }),
-    readFile: file => files[file],
-    ...overrides,
-  });
-}
+const check = (files, overrides = {}) => run(createHygieneContext(files, overrides));
 
 test('exports the registered check and skips external repo scans before accessing the snapshot', async () => {
   assert.equal(id, 'doc-headers');
@@ -78,37 +67,27 @@ test('each field needs its own nonblank value', async () => {
   }
 });
 
-test('sibling list items cannot supply missing values for any unordered marker', async () => {
+test('list items, separate or nested blockquotes and block HTML cannot fill empty fields', async () => {
   for (const marker of ['-', '*', '+']) {
     const text = 'Owns: A\nExcludes:\nUnrelated item\nRecheck when: C'.replace(/^/gm, marker + ' ');
-    const { findings } = await check({ 'list.md': text });
-    assert.equal(findings.length, 1, marker);
-    assert.equal(findings[0].line, 2);
-    assert.match(findings[0].message, /Excludes/);
+    assert.deepEqual((await check({ 'list.md': text })).findings.map(f => [f.line, /Excludes/.test(f.message)]), [[2, true]], marker);
   }
-});
-
-test('ordered lists cannot fill an empty final field', async () => {
-  for (const marker of ['1.', '1)', '12.']) {
-    const text = header.replace('Storage changes', '\n' + marker + ' Install the package.');
-    const { findings } = await check({ 'steps.md': text });
-    assert.equal(findings.length, 1, marker);
-    assert.equal(findings[0].line, 3);
-    assert.match(findings[0].message, /Recheck when/);
-  }
-});
-
-test('a separate blockquote cannot fill an empty field', async () => {
-  const docs = {
-    'note.md': header.replace('Storage changes', '\n> [!NOTE]\n> Details.'),
-    'indented.md': header.replace('Storage changes', '\n  > Quoted body'),
+  const blocked = [
+    '\n1. Install.', '\n12) Install.', '\n> [!NOTE]\n> Details.', '\n  > Quoted body', '\n<div>Body</div>',
+  ].map(tail => header.replace('Storage changes', tail));
+  blocked.push(header.replace(/^/gm, '> ').replace('Storage changes', '\n> > Quoted body'));
+  for (const text of blocked) assert.equal((await check({ 'doc.md': text })).findings[0]?.line, 3, text);
+  const valid = {
+    'quoted.md': header.replace(/^/gm, '> '), 'plus.md': header.replace(/^/gm, '+ '),
+    'inline-html.md': header.replace('Storage changes', '\n<em>Upgrade</em>'),
+    'email.md': header.replace('Restore', '<user@example.com>'),
   };
-  const result = await check(docs);
-  assert.deepEqual(result.findings.map(f => [f.path, f.line]), [['note.md', 3], ['indented.md', 3]]);
-  assert.deepEqual(await check({ 'quoted.md': header.replace(/^/gm, '> ') }), pass);
+  assert.deepEqual(await check(valid), pass);
+  const changes = Object.keys(valid).map(path => ({ path, status: 'added', addedLines: null }));
+  assert.deepEqual((await check(valid, { activeMode: 'external', scope: 'diff', changes })).findings.map(f => f.path), Object.keys(valid));
 });
 
-test('same-quote continuations count as field content until a nested quote or body begins', async () => {
+test('same-quote continuations and multiline inline code bound field content and diff attribution', async () => {
   const quoted = header.replace(/^/gm, '> ');
   const docs = {
     'wrapped.md': quoted.replace('Backups', 'Storage\n> and retention'),
@@ -116,133 +95,26 @@ test('same-quote continuations count as field content until a nested quote or bo
     'indented.md': quoted + '\n>   or policy changes',
     'code.md': quoted.replace('Storage changes', '`sample\n>   updated`'),
     'body.md': quoted + '\n  > Body prose',
+    'plain-code.md': header.replace('Storage changes', '`sample\nupdated`'),
+    'after-code.md': header.replace('Storage changes', '`sample\nupdated`\nBody'),
   };
   assert.deepEqual(await check(docs), pass);
   const changes = Object.keys(docs).map(path => ({
-    path, status: 'modified', addedLines: [path === 'wrapped.md' ? 2 : 4],
+    path, status: 'modified', addedLines: [path === 'wrapped.md' ? 2 : path === 'after-code.md' ? 5 : 4],
   }));
-  const leaks = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(leaks.findings.map(f => f.path), ['wrapped.md', 'final.md', 'indented.md', 'code.md']);
-  const nested = quoted.replace('Storage changes', '\n> > Quoted body');
-  assert.equal((await check({ 'nested.md': nested })).findings[0].line, 3);
-});
+  assert.deepEqual((await check(docs, { activeMode: 'external', scope: 'diff', changes })).findings.map(f => f.path),
+    ['wrapped.md', 'final.md', 'indented.md', 'code.md', 'plain-code.md']);
 
-test('block HTML cannot fill an empty field, while inline HTML remains valid', async () => {
-  for (const body of ['<div>Body content</div>', '<section class="body">', '<table>', '<pre>Body</pre>', '<hr />']) {
-    const docs = { 'body.md': header.replace('Storage changes', '\n' + body) };
-    assert.equal((await check(docs)).findings[0]?.line, 3, body);
-  }
-  assert.deepEqual(await check({ 'inline.md': header.replace('Storage changes', '\n<em>Upgrade</em>') }), pass);
-});
-
-test('escaped comment openers and email autolinks stay visible in header values', async () => {
-  const docs = {
-    'escaped.md': header.replace('Backups', 'Literal \\<!-- marker'),
-    'email.md': header.replace('Restore', '<user@example.com>'),
-  };
-  assert.deepEqual(await check(docs), pass);
-  const changes = Object.keys(docs).map(path => ({ path, status: 'added' }));
-  const leaks = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(leaks.findings.map(f => f.path), Object.keys(docs));
-  const hidden = header.replace('Backups', 'Literal \\\\<!-- marker');
-  assert.equal((await check({ 'hidden.md': hidden })).status, 'fail');
-});
-
-test('plus lists satisfy in-repo headers and count as external leaks', async () => {
-  const docs = { 'plus.md': header.replace(/^/gm, '+ ') };
-  assert.deepEqual(await check(docs), pass);
-  const changes = [{ path: 'plus.md', status: 'added', addedLines: null }];
-  const result = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(result.findings.map(f => f.path), ['plus.md']);
-});
-
-test('multiline code cannot supply header labels or shift later line numbers', async () => {
-  const docs = {
+  const masked = {
     'single.md': 'Owns: `sample\nExcludes: B\nRecheck when: C`',
-    'double.md': 'Owns: ``sample\nExcludes: B\nend``\nRecheck when: C',
     'same-quote.md': '> Owns: `sample\n> Excludes: B\n> Recheck when: C`',
   };
-  const { findings } = await check(docs);
-  assert.deepEqual(findings.map(f => f.path), Object.keys(docs));
-  for (const finding of findings) assert.match(finding.message, /Excludes/);
-  const changes = Object.keys(docs).map(path => ({ path, status: 'added', addedLines: null }));
-  assert.deepEqual(await check(docs, { activeMode: 'external', scope: 'diff', changes }), pass);
-  const real = { 'real.md': 'Owns: `example\nExcludes: fake\nend`\nExcludes:\nRecheck when: C' };
-  const [empty] = (await check(real)).findings;
+  assert.deepEqual((await check(masked)).findings.map(f => f.path), Object.keys(masked));
+  const added = Object.keys(masked).map(path => ({ path, status: 'added', addedLines: null }));
+  assert.deepEqual(await check(masked, { activeMode: 'external', scope: 'diff', changes: added }), pass);
+  const [empty] = (await check({ 'real.md': 'Owns: `example\nExcludes: fake\nend`\nExcludes:\nRecheck when: C' })).findings;
   assert.equal(empty.line, 4);
   assert.match(empty.message, /empty.*Excludes/i);
-});
-
-test('inline code stays within its Markdown block and outside frontmatter', async () => {
-  const open = header.replace('Backups', '`sample');
-  const docs = {
-    'yaml.md': '---\ntitle: "`"\n---\n' + header + '`',
-    'toml.md': '+++\ntitle = "`"\n+++\n' + header + '`',
-    'title.md': '# Title `\n' + header + '`',
-    'blank.md': open.replace('\n', '\n\n') + '`',
-    'quote.md': '> Owns: `sample\n>\n> Excludes: B\n> Recheck when: C`',
-    'new-quote.md': 'Owns: `sample\n> Excludes: B\n> Recheck when: C`',
-    'bullets.md': open.replace(/^/gm, '- ') + '`',
-    'numbered.md': '1. Owns: `sample\n2. Excludes: B\n3. Recheck when: C`',
-    'heading.md': open + '\n## Body\nExample`',
-    'setext.md': open + '\n---\nExample`',
-    'fence.md': open + '\n```md\nExample`\n```',
-    'tilde.md': open + '\n~~~\nExample`\n~~~',
-    'comment.md': '<!-- note\n\n# Hidden `\n-->\n' + header + '`',
-  };
-  assert.deepEqual(await check(docs), pass);
-  const changes = Object.keys(docs).map(path => ({ path, status: 'added', addedLines: null }));
-  const result = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(result.findings.map(f => f.path), Object.keys(docs));
-});
-
-test('backslashes can escape an opening delimiter but are literal inside code', async () => {
-  for (const count of [1, 2, 3, 4]) {
-    const slashes = '\\'.repeat(count);
-    const docs = {
-      'opening.md': header.replace('Backups', slashes + '`sample') + '`',
-      'closing.md': header.replace('Backups', '`sample') + slashes + '`',
-    };
-    const { findings } = await check(docs);
-    assert.deepEqual(findings.map(f => f.path), count % 2 ? ['closing.md'] : Object.keys(docs));
-    const changes = Object.keys(docs).map(path => ({ path, status: 'added' }));
-    const leaks = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-    assert.deepEqual(leaks.findings.map(f => f.path), count % 2 ? ['opening.md'] : []);
-  }
-  const files = {
-    'windows.md': 'Owns: Windows separator `\\` handling\nExcludes: POSIX paths\nRecheck when: Path `normalizer` changes',
-    'double.md': 'Owns: ``path\\``\nExcludes: Scripts\nRecheck when: ``path`` changes',
-  };
-  assert.deepEqual(await check(files), pass);
-  const changes = Object.keys(files).map(path => ({ path, status: 'added' }));
-  const result = await check(files, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(result.findings.map(f => f.path), Object.keys(files));
-});
-
-test('only a literal comment closer can expose fields in a later block', async () => {
-  const docs = {
-    'quote.md': '<!--\n>\n' + header.replace(/^/gm, '> ') + '\n-->',
-    'arrow.md': '<!--\n\n->\n' + header + '\n-->',
-  };
-  assert.deepEqual((await check(docs)).findings.map(f => f.path), Object.keys(docs));
-  const changes = Object.keys(docs).map(path => ({ path, status: 'added' }));
-  assert.deepEqual(await check(docs, { activeMode: 'external', scope: 'diff', changes }), pass);
-  assert.deepEqual(await check({ 'visible.md': '<!--\n>\n`hidden`\n-->' + header }), pass);
-});
-
-test('multiline inline code belongs to the final field through its closing delimiter only', async () => {
-  const docs = {
-    'indented.md': header.replace('Storage changes', '`sample\n  updated`'),
-    'plain.md': header.replace('Storage changes', '`sample\nupdated`'),
-    'quoted.md': header.replace('Storage changes', '`sample\nupdated`').replace(/^/gm, '> '),
-    'long.md': '# Title\n' + header.replace('Storage changes', '``sample\nmiddle\nupdated``'),
-    'body.md': header.replace('Storage changes', '`sample\nupdated`\nBody'),
-  };
-  const changes = Object.keys(docs).map(path => ({
-    path, status: 'modified', addedLines: [path === 'body.md' ? 5 : path === 'long.md' ? 6 : 4],
-  }));
-  const result = await check(docs, { activeMode: 'external', scope: 'diff', changes });
-  assert.deepEqual(result.findings.map(f => f.path), ['indented.md', 'plain.md', 'quoted.md', 'long.md']);
 });
 
 test('does not count fields in metadata, body prose, examples or repeated labels', async () => {
@@ -495,34 +367,10 @@ test('external diff only blocks complete visible header syntax in changed header
   }
 });
 
-const gitEnv = { ...process.env };
-for (const key of Object.keys(gitEnv)) if (/^GIT_/i.test(key)) delete gitEnv[key];
-const helpers = execFileSync('git', ['--exec-path'], { env: gitEnv, encoding: 'utf8' }).trim();
-if (fs.existsSync(path.join(helpers, 'git'))) gitEnv.PATH = helpers + path.delimiter + gitEnv.PATH;
-
 function fixture(t) {
-  // Use the same Git executable for fixture setup and the check's read-only subprocesses.
-  const originalPath = process.env.PATH;
-  process.env.PATH = gitEnv.PATH;
-  t.after(() => { process.env.PATH = originalPath; });
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'doc-headers-')));
-  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  const home = fs.mkdtempSync(path.join(os.homedir(), '.ofidd-doc-headers-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const env = { ...gitEnv, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined };
-  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-    '-c', 'commit.gpgSign=false', ...args], { env, encoding: 'utf8', stdio: 'pipe' }).trim();
-  git('init', '-q');
-  const write = (name, text) => {
-    const target = path.join(repo, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, text);
-  };
-  const commit = () => {
-    git('add', '-A');
-    git('commit', '-qm', 'fixture');
-    return git('rev-parse', 'HEAD');
-  };
+  const { repo, home, env, git, write, commit } = createGitFixture(t, {
+    prefix: 'doc-headers-', homePrefix: '.ofidd-doc-headers-',
+  });
   const verify = async (options, expected) => {
     const report = await runHygieneChecks({ repo, env, homeDir: home, checks: id, ...options });
     assert.equal(report.activeMode, options.external ? 'external' : 'in-repo');

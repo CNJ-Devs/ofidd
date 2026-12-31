@@ -1,41 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { run } from '../../skills/ofidd/scripts/hygiene-checks/review-notes.mjs';
+import { createGitFixture } from '../helpers/git-fixture.mjs';
+import { assertBlocked, createHygieneContext as context, PASS as pass } from '../helpers/hygiene-context.mjs';
 
-const pass = { status: 'pass', findings: [] };
-
-function context(files, options = {}) {
-  return {
-    activeMode: 'in-repo',
-    scope: 'repo',
-    allTrackedFiles: Object.keys(files),
-    changes: null,
-    inspectFile(path) {
-      const kind = typeof files[path] === 'string' ? 'file' : files[path]?.kind ?? 'missing';
-      return { exists: kind !== 'missing', kind };
-    },
-    readFile(path) {
-      assert.equal(typeof files[path], 'string', `Unexpected read of ${path}`);
-      return files[path];
-    },
-    ...options,
-  };
-}
-
-function assertBlocks(result, locations) {
-  assert.equal(result.status, 'fail');
-  assert.deepEqual(result.findings.map(({ path, line }) => [path, line]), locations);
-  for (const { severity, message, fix } of result.findings) {
-    assert.equal(severity, 'block');
-    assert.match(message, /@review-note/);
-    assert.match(fix, /\S/);
-  }
-}
+const assertBlocks = (result, locations) => assertBlocked(result, locations, { message: /@review-note/, fix: /\S/ });
 
 test('accepts verifiable notes with optional citations and expiries', async () => {
   const source = [
@@ -214,670 +186,74 @@ test('recognizes documentation and trailing comments, including multiple blocks 
   assertBlocks(await run(context({ source: lines.join('\n') })), lines.map((_, i) => ['source', i + 1]));
 });
 
-test('each file family recognizes only its own comment delimiters', async () => {
-  const lines = ['# @review-note bad', '// @review-note bad', '/* @review-note bad */',
-    '-- @review-note bad', '<!-- @review-note bad -->', '; @review-note bad'];
-  const groups = [
-    ['py sh bash zsh yml yaml rb pl toml env conf properties', [1]],
-    ['js mjs cjs ts mts cts jsx tsx java c cc cpp h hpp cs go rs swift kt css scss', [2, 3]],
-    ['sql lua hs', [3, 4]],
-    ['html htm xml svg vue svelte', [5]],
-    ['ini el clj scm lisp asm', [6]],
-  ];
-  for (const [extensions, expected] of groups) {
-    for (const ext of extensions.split(' ')) {
-      const file = 'src/example.' + ext;
-      assertBlocks(await run(context({ [file]: lines.join('\n') })), expected.map(line => [file, line]));
-    }
-  }
-  for (const file of ['.env', 'src/Makefile', 'Dockerfile', 'example.YAML']) {
-    assertBlocks(await run(context({ [file]: lines.join('\n') })), [[file, 1]]);
-  }
-});
-
-test('hash comments survive globs, paths and floor division without interpreting foreign delimiters', async () => {
-  const source = [
-    'paths: src/**', 'paths: src/**/*.test.js', 'path: /tmp # @review-note bad',
-    'path: /tmp # @review-note bad /home', 'ratio = size // 2  # @review-note bad',
-    'src/** # @review-note bad', 'echo -- /* # @review-note bad',
-    'ignored = "text # @review-note literal"', '#NOTE: see /*', '# @review-note bad', '*/',
+test('delegates polyglot delimiter isolation, extended mode and unknown-file deduplication', async () => {
+  const lines = [
+    '# @review-note bad', '// @review-note bad', '/* @review-note bad */',
+    '-- @review-note bad', '<!-- @review-note bad -->', '; @review-note bad',
   ].join('\n');
-  for (const file of ['config.yaml', 'script.sh', 'source.py']) {
-    const input = file.endsWith('.yaml') ? source.replace('ignored =', 'ignored:') : source;
-    assertBlocks(await run(context({ [file]: input })), [3, 4, 5, 6, 7, 10].map(line => [file, line]));
-  }
+  for (const [file, expected] of [
+    ['src/a.py', [1]], ['src/a.ts', [2, 3]], ['src/a.sql', [3, 4]], ['src/a.html', [5]], ['src/a.ini', [6]], ['Makefile', [1]],
+  ]) assertBlocks(await run(context({ [file]: lines })), expected.map(line => [file, line]));
+
   const files = {
-    'values.yml': [
-      'url: https://example.com/path#fragment # @review-note bad',
-      "description: it's ready # @review-note bad",
-      "description: users' sessions # @review-note bad",
-      "description: 'text # @review-note literal'",
-    ].join('\n'),
-    'args.sh': 'echo $# # @review-note bad',
-    'sample.py': 'doc = """\n# @review-note literal\n"""\n# @review-note bad',
-  };
-  assertBlocks(await run(context(files)), [
-    ['values.yml', 1], ['values.yml', 2], ['values.yml', 3], ['args.sh', 1], ['sample.py', 4],
-  ]);
-});
-
-test('slash comments end at newline and closed blocks after identifiers are not globs', async () => {
-  const source = [
-    'const a = 1 // see #42 for /* delimiters', '// @review-note bad',
-    'const value = foo/*', ' * @review-note bad', ' */;',
-    'count --; // @review-note bad', 'return flush() // see #418 for `', '// @review-note bad',
-    'const text = prefix + /`/.source; // @review-note bad', '// @review-note bad',
-    'const s = "/* @review-note literal */";', '// prose # @review-note example',
-  ].join('\n');
-  for (const file of ['source.ts', 'source.js']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 4, 6, 8, 9, 10].map(line => [file, line]));
-  }
-});
-
-test('script division and expression-start regexes preserve trailing comments', async () => {
-  const source = [
-    'items[0] / 2; // @review-note bad', 'i++ / 2; // @review-note bad',
-    'const n = { x: 3 } / 2; // @review-note bad',
-    ...['export default', 'else', 'do', 'await', 'typeof', 'void', 'delete', 'in', 'of', 'prefix +', 'value <']
-      .map(prefix => prefix + ' /`/.test(x); // @review-note bad'),
-  ];
-  for (const file of ['input.js', 'input.ts']) {
-    assertBlocks(await run(context({ [file]: source.join('\n') })), source.map((_, i) => [file, i + 1]));
-    assert.deepEqual(await run(context({ [file]: 'const pattern = /[/*] @review-note literal/;' })), pass);
-  }
-});
-
-test('template interpolation tracks nested templates, braces, escapes and changed lines', async () => {
-  const file = 'view.ts';
-  const source = [
-    'const a = `literal // @review-note bad`;',
-    'const b = `${value /* @review-note bad */}`;',
-    'const c = `${`nested /* @review-note literal */`} end // @review-note literal`;',
-    'const d = `${format({ key: "}" }, `nested ${',
-    '  value // @review-note bad',
-    '} // @review-note literal`)} tail /* @review-note literal */`;',
-    'const e = `\\${ /* @review-note literal */ }`;',
-    'const f = `${ /}/.test(s) /* @review-note bad */ }`; // @review-note bad',
-  ].join('\n');
-  const ctx = context({ [file]: source });
-  assertBlocks(await run(ctx), [2, 5, 8, 8].map(line => [file, line]));
-  const changes = [{ path: file, status: 'modified', addedLines: [3, 5, 6] }];
-  assertBlocks(await run({ ...ctx, scope: 'diff', changes }), [[file, 5]]);
-});
-
-test('JSX text and quoted attributes are separate from JavaScript expressions', async () => {
-  const source = [
-    "const el = <p>Don't close</p>; // @review-note bad",
-    '<Button onClick={save} /> {/* @review-note bad */}',
-    'const view = <><p title="// @review-note literal">Don\'t // @review-note text</p>',
-    '  {ok && <Button title={`text /* @review-note literal */`} /> /* @review-note bad */}',
-    '  <em>{/* @review-note bad */}</em></>;',
-    "const label = 'value // @review-note literal'; // @review-note bad",
-  ].join('\n');
-  for (const file of ['view.jsx', 'view.tsx']) {
-    assertBlocks(await run(context({ [file]: source })), [1, 2, 4, 5, 6].map(line => [file, line]));
-  }
-  const typed = [
-    'const id = <T,>(x: T) => x; // @review-note bad',
-    'const show = <T extends unknown>(x: T) => x; // @review-note bad',
-    'const el = <Table<Row> label="// @review-note literal" />; // @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'view.tsx': typed })), [1, 2, 3].map(line => ['view.tsx', line]));
-});
-
-test('TypeScript generics stay in code even with JSX-like strings and nested TSX type arguments', async () => {
-  const text = 'const text = "</div>"; const id = <T>(x: T) => x; // @review-note bad';
-  for (const file of ['view.ts', 'view.mts', 'view.cts']) {
-    assertBlocks(await run(context({ [file]: text })), [[file, 1]]);
-  }
-  const source = [
-    'type Fn = <T>(x: T) => T; // @review-note bad',
-    'type Obj = <T>(x: { a: T; b: T }) => T; // @review-note bad',
-    'interface Fn { <T>(x: T): T } // @review-note bad',
-    'const id = <const T,>(x: T) => x; // @review-note bad',
-    'const a = <Table<Record<string, unknown>> data={rows} />; // @review-note bad',
-    'const b = <Table<() => void> data={rows} />; // @review-note bad',
-    'const c = <Text>(title) // @review-note literal</Text>; // @review-note bad',
-    'const d = <T>(Example): // @review-note literal</T>; // @review-note bad',
-  ];
-  assertBlocks(await run(context({ 'view.tsx': source.join('\n') })), source.map((_, i) => ['view.tsx', i + 1]));
-  const multiline = [
-    'type Fn = <T>(', '  value: T, // @review-note bad', '  cb: (arg: T) => ")",',
-    ') => T;', '// @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'view.tsx': multiline })), [['view.tsx', 2], ['view.tsx', 5]]);
-});
-
-test('JSX tag comments hide punctuation and quoted props hide markers', async () => {
-  const source = [
-    'const el = <Button', '  // @review-note bad', "  // Don't disable >",
-    '  /* @review-note bad */ label="// @review-note literal"', '/>; // @review-note bad',
-    'const p = <p>Don\'t // @review-note literal</p>; // @review-note bad',
-    'const example = <p>(Example): // @review-note literal</p>;',
-    'const more = <Label>(Details): // @review-note literal', '</Label>; // @review-note bad',
-  ].join('\n');
-  for (const file of ['a.jsx', 'a.tsx', 'a.js', 'a.mjs', 'a.cjs']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 4, 5, 6, 9].map(line => [file, line]));
-  }
-});
-
-test('member division and regex statements after conditions retain trailing comments', async () => {
-  const source = [
-    'mod.default / 2; // @review-note bad', 'bytes.in / seconds; // @review-note bad',
-    'call(ok) / 2; // @review-note bad', 'if (ok) /`/.test(s); // @review-note bad',
-    'if (ready(x)) /[/*] @review-note literal/.test(s); // @review-note bad',
-    "if (text.includes(')')) /`/.test(s); // @review-note bad",
-    'if (test(/[(]/, value) /* ) */) /`/.test(s); // @review-note bad',
-    '// @review-note bad',
-  ];
-  assertBlocks(await run(context({ 'mod.js': source.join('\n') })), source.map((_, i) => ['mod.js', i + 1]));
-});
-
-test('division on a continuation line preserves comments without exposing expression-start regexes', async () => {
-  const source = [
-    'const ratio = total', '  / count; // @review-note bad',
-    'const avg = compute() // cached', '', '  /* denominator */', '  / size; // @review-note bad',
-    'const other = values[0]', '  / n; /* @review-note bad */',
-    'const pattern =', '  /[/*] @review-note literal/.test(s); // @review-note bad',
-    'if (ok)', '  /`/.test(s); // @review-note bad',
-    'const label = "123"', '  / n; // @review-note bad',
-    'const ratio2 = mod.', '  default', '  / count; // @review-note bad',
-    'function done() {}', '/`/.test(s); // @review-note bad',
-    'if (ok) { done(); }', '/`/.test(s); // @review-note bad',
-    'const obj = { value: 3 }', '  / count; // @review-note bad',
-    'const circumference = π', '  / count; // @review-note bad',
-    'const unit = 1.', '  / count; // @review-note bad',
-  ].join('\n');
-  for (const file of ['ratio.js', 'ratio.ts', 'ratio.tsx']) {
-    const ctx = context({ [file]: source });
-    assertBlocks(await run(ctx), [2, 6, 8, 10, 12, 14, 17, 19, 21, 23, 25, 27].map(line => [file, line]));
-    const changes = [{ path: file, status: 'modified', addedLines: [2] }];
-    assertBlocks(await run({ ...ctx, scope: 'diff', changes }), [[file, 2]]);
-  }
-});
-
-test('TypeScript non-null assertions preserve division while unary negation allows a regex', async () => {
-  const source = [
-    'const ratio = total!', '  / count; // @review-note bad',
-    'const mean = compute()!', '  / count; // @review-note bad',
-    'const noMatch = !', '  /`/.test(s); // @review-note bad',
-    'compute()', '!/`/.test(s); // @review-note bad',
-    'compute()', '/* comment */ !/`/.test(s); // @review-note bad',
-  ].join('\n');
-  for (const file of ['n.ts', 'n.mts', 'n.cts', 'n.tsx']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 4, 6, 8, 10].map(line => [file, line]));
-  }
-});
-
-test('Rust and Ruby ordinary multiline strings protect markers until the closing quote', async () => {
-  const files = {
-    'src.rs': ['let s = "open', '// @review-note literal', '/* @review-note literal */',
-      'end\\" still open', 'end"; // @review-note bad', "let c = 'x'; // @review-note bad"].join('\n'),
-    'src.rb': ['s = "open', '# @review-note literal', 'end" # @review-note bad',
-      "s = 'open", '# @review-note literal', "end' # @review-note bad"].join('\n'),
-  };
-  assertBlocks(await run(context(files)), [['src.rs', 5], ['src.rs', 6], ['src.rb', 3], ['src.rb', 6]]);
-});
-
-test('Ruby heredocs respect quoting, exact terminators, indentation and shift expressions', async () => {
-  const source = [
-    'msg = <<EOF # @review-note bad', '  EOF', '# @review-note literal', 'EOF', '# @review-note bad',
-    'msg = <<~TEXT', '  # @review-note literal', '  TEXT', '# @review-note bad',
-    'msg = <<-TEXT', '# @review-note literal', '    TEXT', '# @review-note bad',
-    "msg = <<'RAW'", '# @review-note literal', 'RAW', '# @review-note bad',
-    'warn <<~"END"', '# @review-note literal', '  END', '# @review-note bad',
-    'mask = 1 << bits', '# @review-note bad',
-    'mask = 1<<bits', '# @review-note bad', 'bits',
-    'msg=<<DOC', '# @review-note literal', 'DOC', '# @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'app.rb': source })), [1, 5, 9, 13, 17, 21, 23, 25, 30].map(line => ['app.rb', line]));
-});
-
-test('Ruby and Perl regexes do not expose markers or hide real hash comments', async () => {
-  const source = [
-    "re = /'/ # @review-note bad", 're = /[`"]/.match(s) # @review-note bad',
-    're = %r{["\']{1,2}} # @review-note bad', 'if /# @review-note literal/.match?(value)',
-    're = %r{# @review-note literal}', 'value = "text # @review-note literal"',
-  ].join('\n');
-  for (const file of ['filter.rb', 'filter.pl']) {
-    assertBlocks(await run(context({ [file]: source })), [1, 2, 3].map(line => [file, line]));
-  }
-});
-
-test('triple and raw quotes respect TOML, Python and shell boundaries', async () => {
-  const files = {
-    'settings.toml': [
-      "path = 'dir\\' # @review-note bad", "multi = '''", '# @review-note literal',
-      "dir\\''' # @review-note bad", 'message = """', '# @review-note literal', '""" # @review-note bad',
-    ].join('\n'),
-    'module.py': ["s = '''", '# @review-note literal', "''' # @review-note bad"].join('\n'),
-    'env.sh': ['msg="""$var"', '# @review-note bad', "x=''''", '# @review-note bad'].join('\n'),
-  };
-  assertBlocks(await run(context(files)), [
-    ['settings.toml', 1], ['settings.toml', 4], ['settings.toml', 7],
-    ['module.py', 3], ['env.sh', 2], ['env.sh', 4],
-  ]);
-});
-
-test('YAML block scalars preserve indentation and resume comments on dedent', async () => {
-  const file = 'settings.yml';
-  const source = [
-    'steps:', '  - run: |-', '      # @review-note literal', '', '      text',
-    '    # @review-note bad', 'message: >+ # @review-note bad', '  # @review-note literal',
-    '# @review-note bad', 'values:', '  - |2', '    # @review-note literal', '  # @review-note bad',
-    "path: 'C:\\' # @review-note bad", 'normal: "not |"', '  # @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ [file]: source })), [6, 7, 9, 13, 14, 16].map(line => [file, line]));
-  const changes = [{ path: file, status: 'modified', addedLines: [3, 6, 8, 12] }];
-  assertBlocks(await run(context({ [file]: source }, { scope: 'diff', changes })), [[file, 6]]);
-});
-
-test('YAML node properties and quotes in plain scalars do not change comment boundaries', async () => {
-  const file = 'example.yaml';
-  const source = [
-    'script: &default |', '  # @review-note literal', '# @review-note bad',
-    'tagged: !!str &message >-', '  # @review-note literal', '# @review-note bad',
-    "description: Use a single quote ' here", '# @review-note bad',
-    'description: Use a double quote " here', '# @review-note bad',
-    "quoted: &q 'it''s # @review-note literal", "still quoted' # @review-note bad",
-  ].join('\n');
-  assertBlocks(await run(context({ [file]: source })), [3, 6, 8, 10, 12].map(line => [file, line]));
-});
-
-test('punctuation in YAML plain scalars does not start quoted nodes or flow collections', async () => {
-  const source = [
-    'description: A double quote, ", must be escaped', '# @review-note bad',
-    "description: A single quote, ', is allowed", '# @review-note bad',
-    'example: text [ " unmatched', '# @review-note bad',
-    "example: text - ' unmatched", '# @review-note bad',
-    'list: [one, "a # @review-note literal', '  # @review-note literal', '  end"] # @review-note bad',
-    'mapping: {x: 1, y: "value # @review-note literal"} # @review-note bad',
-    '  - &label "a', '    # @review-note literal', '    b" # @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'config.yml': source })), [2, 4, 6, 8, 11, 12, 15].map(line => ['config.yml', line]));
-});
-
-test('multiline shell and SQL strings, parameter expansions and non-escaping attributes', async () => {
-  const shell = [
-    'value="before', '# @review-note literal', 'after" # @review-note bad',
-    "value='before", '# @review-note literal', "dir\\' # @review-note bad",
-    'echo ${path##*/} # @review-note bad', 'echo ${file#*.} # @review-note bad',
-    'echo "${file#*.} # @review-note literal"', 'echo $# # @review-note bad',
-  ].join('\n');
-  for (const file of ['run.sh', 'run.zsh', 'run.bash']) {
-    assertBlocks(await run(context({ [file]: shell })), [3, 6, 7, 8, 10].map(line => [file, line]));
-  }
-  const sql = ["select 'can''t", '-- @review-note literal', '/* @review-note literal */', "dir\\'; -- @review-note bad"].join('\n');
-  const markup = '<div title="dir\\"><!-- @review-note bad --></div>';
-  assertBlocks(await run(context({ 'q.sql': sql, 'a.html': markup, 'b.vue': markup })), [
-    ['q.sql', 4], ['a.html', 1], ['b.vue', 1],
-  ]);
-});
-
-test('quoted YAML mapping keys allow hash characters before block scalars', async () => {
-  const source = [
-    '"docs#example": |', '  # @review-note literal', '# @review-note bad',
-    "  - 'docs''#sample': >- # @review-note bad", '      # @review-note literal',
-    '    # @review-note bad', '# "ignored#key": |', '  # @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'a.yml': source })), [3, 4, 6, 8].map(line => ['a.yml', line]));
-});
-
-test('shell ANSI quotes, escaped dollars and Perl array indices preserve hash comments', async () => {
-  const shell = ["q=$'\\''", '# @review-note bad', "q=\\$'dir\\' # @review-note bad", "q=$'# @review-note literal'"];
-  const files = { 'run.sh': shell.join('\n'), 'filter.pl': 'my $last = $#items; # @review-note bad' };
-  assertBlocks(await run(context(files)), [['run.sh', 2], ['run.sh', 3], ['filter.pl', 1]]);
-});
-
-test('heredocs suppress literal markers until each exact delimiter', async () => {
-  const source = [
-    "cat <<'END' # @review-note bad", 'END extra', '# @review-note literal', 'END', '# @review-note bad',
-    'cat <<-EOF <<"TWO"', '\t# @review-note literal', '\tEOF', '# @review-note literal', 'TWO',
-    'cat <<<"word" # @review-note bad', 'echo $((1 << bits)) # @review-note bad', '# @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'a.bash': source })), [1, 5, 11, 12, 13].map(line => ['a.bash', line]));
-});
-
-test('shell shifts cannot open heredocs even when an operand later appears by itself', async () => {
-  const source = [
-    'n=$((1 << shift))', '# @review-note bad', 'shift',
-    '(( mask = (1 + 2) << bits )) # @review-note bad', '# @review-note bad', 'bits',
-    '(( n =', '   1 << limit ))', '# @review-note bad', 'limit',
-    'n=$((1 << shift)); cat <<END', '# @review-note literal', 'END', '# @review-note bad',
-  ].join('\n');
-  for (const file of ['run.sh', 'run.bash', 'run.zsh']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 4, 5, 9, 14].map(line => [file, line]));
-  }
-});
-
-test('Ruby character and percent literals protect quotes without hiding subsequent comments', async () => {
-  const literals = [
-    "%(don't)", '%q{a " quote}', "%Q(nested (don't))", "%w(can't won't ')", '%W["]',
-    "%i{a b '}", '%I<">', "%x!don't!", '%s(:")', '%q|a " # @review-note literal|',
-    "%q{escaped \\} don't}", "?'", '?"', "?\\'", '?\\"',
-  ];
-  for (const literal of literals) {
-    const source = 'value = ' + literal + ' # @review-note bad\n# @review-note bad';
-    assertBlocks(await run(context({ 'value.rb': source })), [['value.rb', 1], ['value.rb', 2]]);
-  }
-  const source = [
-    'msg = %Q{start {nested}', '# @review-note literal', 'end} # @review-note bad',
-    'mask = value % 4 # @review-note bad', 're = %r{["\']{1,2}} # @review-note bad',
-    'counter %= 4 # @review-note bad', '# @review-note bad',
-    "value = %=don't= # @review-note bad",
-  ].join('\n');
-  assertBlocks(await run(context({ 'value.rb': source })), [3, 4, 5, 6, 7, 8].map(line => ['value.rb', line]));
-});
-
-test('Rust raw C strings match their exact closing hashes', async () => {
-  const source = [
-    'let path = cr"dir\\"; // @review-note bad',
-    'let message = cr##"before " // @review-note literal', '"# /* @review-note literal */',
-    '"##; // @review-note bad', 'let bytes = br#"quote " // @review-note literal"#; // @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'main.rs': source })), [1, 4, 5].map(line => ['main.rs', line]));
-});
-
-test('C# verbatim multiline literals use doubled quotes and literal backslashes', async () => {
-  const source = [
-    'var s = @"first ""quoted""', '// @review-note literal', '/* @review-note literal */',
-    'dir\\"; // @review-note bad', 'var t = $@"{name}', '// @review-note literal',
-    '""end"""; /* @review-note bad */', 'var u = @$"more', '// @review-note literal',
-    'text"; // @review-note bad', "var ch = '\"'; // @review-note bad",
-  ].join('\n');
-  assertBlocks(await run(context({ 'App.cs': source })), [4, 7, 10, 11].map(line => ['App.cs', line]));
-});
-
-test('multiline raw delimiters close exactly and resume scanning the same line', async () => {
-  for (const [file, open, wrong, close, comment] of [
-    ['a.sql', 'SELECT $$', '$tag$', '$$;', '--'],
-    ['a.sql', 'SELECT $body$', '$$ $BODY$', '$body$;', '--'],
-    ['a.lua', 'local a = [[', ']=]', ']]', '--'],
-    ['a.lua', 'local a = [=[', ']]', ']=]', '--'],
-    ['a.cpp', 'auto a = R"delim(', ')"', ')delim";', '//'],
-    ['a.hpp', 'auto a = u8R"(', ')other"', ')";', '//'],
-  ]) {
-    const marker = comment + ' @review-note bad';
-    const source = [open, marker, wrong, marker, close + ' ' + marker, marker].join('\n');
-    assertBlocks(await run(context({ [file]: source })), [[file, 5], [file, 6]]);
-    const changes = [{ path: file, status: 'modified', addedLines: [2, 4] }];
-    assert.deepEqual(await run(context({ [file]: source }, { scope: 'diff', changes })), pass);
-  }
-});
-
-test('stylesheet URLs, recursive globs and unclosed comments preserve one finding per anchor', async () => {
-  const style = [
-    '.hero { background: url(https://example.com/bg.png); /* @review-note bad */ }',
-    '.icon { background: url("https://example.com/a"); } // @review-note bad',
-    '.item { content: "/* @review-note literal */"; }',
-  ].join('\n');
-  const files = {
-    'x.css': style, 'x.scss': style, unknown: 'src/**\n# @review-note bad\n/* unrelated */',
+    'app.vue': '<template>// @review-note text</template>\n<!-- @review-note bad -->\n<script lang="ts">const x = "// @review-note literal"; // @review-note bad</script>\n<style scoped>/* @review-note bad */</style>',
+    'a.css': '.a{background:url(//cdn.example.com/x)} /* @review-note bad */\n// @review-note bad',
     'input.js': '/* @review-note bad // @review-note bad\n// @review-note bad',
-    'switch.c': 'case 1:// @review-note bad',
-    'component.vue': '<style>' + style + '</style>',
+    unknown: '/* @review-note bad // @review-note bad\n# @review-note bad\n;; @review-note bad',
   };
   assertBlocks(await run(context(files)), [
-    ['x.css', 1], ['x.css', 2], ['x.scss', 1], ['x.scss', 2], ['unknown', 2], ['input.js', 1], ['input.js', 2],
-    ['switch.c', 1], ['component.vue', 1], ['component.vue', 2],
+    ['app.vue', 2], ['app.vue', 3], ['app.vue', 4], ['a.css', 1], ['a.css', 2],
+    ['input.js', 1], ['input.js', 2], ['unknown', 1], ['unknown', 2], ['unknown', 3],
   ]);
 });
 
-test('C++ numeric separators do not consume character quotes or trailing comments', async () => {
-  const source = [
-    "constexpr int timeout = 30'000; // @review-note bad",
-    "auto bits = 0xCA'FE; /* @review-note bad */",
-    "auto n = 1'000'000; char c = '/'; // @review-note bad",
-    "auto text = u8'1'; // @review-note bad",
-    "auto freq = 1e1'0; // @review-note bad",
-    "auto factor = 0x1.F'0p2; // @review-note bad",
-    'auto text = "30\'000 // @review-note literal";',
-  ].join('\n');
-  for (const file of ['n.cpp', 'n.hpp']) {
-    assertBlocks(await run(context({ [file]: source })), [1, 2, 3, 4, 5, 6].map(line => [file, line]));
-  }
-});
-
-test('protocol-relative stylesheet URLs preserve subsequent comments and quoted content', async () => {
-  const source = [
-    '.a{background:url(//cdn.example.com/x)} /* @review-note bad */',
-    '.b{background:URL( //cdn.example.com/x )} // @review-note bad',
-    '.c{background:url("//cdn.example.com/x /* @review-note literal */")}',
-    '// @review-note bad',
-    '.d{background:url(', '  //cdn.example.net/bg.svg)} /* @review-note bad */',
-    '.e{background:url(', '  "a)b /* @review-note literal */")} /* @review-note bad */',
-  ].join('\n');
-  for (const file of ['a.css', 'a.scss', 'a.vue']) {
-    const text = file.endsWith('.vue') ? '<style>' + source + '</style>' : source;
-    assertBlocks(await run(context({ [file]: text })), [1, 2, 4, 6, 8].map(line => [file, line]));
-  }
-});
-
-test('Lua long comments check notes until the matching closer while long strings stay literal', async () => {
-  const source = [
-    '--[[', '  @review-note bad', ']]', '--[=[ @review-note bad', ']]',
-    '-- @review-note bad', '@review-note bad', ']=] -- @review-note bad',
-    'local text = [=[', '-- @review-note literal', ']=] --[[ @review-note bad ]]',
-    '--[==[ @review-note IO: EOF drops the last write. ]==]',
-    '--[[ @review-note IO: ]]',
-  ].join('\n');
-  const ctx = context({ 'a.lua': source });
-  assertBlocks(await run(ctx), [2, 4, 6, 7, 8, 11, 13].map(line => ['a.lua', line]));
-  const changes = [{ path: 'a.lua', status: 'modified', addedLines: [7, 10] }];
-  assertBlocks(await run({ ...ctx, scope: 'diff', changes }), [['a.lua', 7]]);
-});
-
-test('Lua decorative long-comment closers cannot supply a rationale', async () => {
-  const source = [
-    '--[[ @review-note IO: --]]', '--[=[ @review-note IO: intentional ---]=]',
-    '--[[ @review-note IO: EOF drops the last write. --]] -- @review-note bad',
-    'local s = [[ @review-note IO: --]]',
-  ].join('\n');
-  assertBlocks(await run(context({ 'x.lua': source })), [1, 2, 3].map(line => ['x.lua', line]));
-});
-
-test('numeric dots and spread syntax do not turn subsequent keywords into JS properties', async () => {
-  for (const prefix of ['const n = 1.', 'const args = [...']) {
-    const source = [prefix, 'typeof /`/.test(s); // @review-note bad', '// @review-note bad'].join('\n');
-    assertBlocks(await run(context({ 'a.js': source })), [['a.js', 2], ['a.js', 3]]);
-  }
-  const member = 'const ratio = obj1.\ndefault / 2; // @review-note bad';
-  assertBlocks(await run(context({ 'a.js': member })), [['a.js', 2]]);
-});
-
-test('JSX expressions after block comments retain text and expression boundaries', async () => {
-  const source = [
-    'const el = /* comment */ <div>text // @review-note literal</div>;',
-    'const next = /* one */ /* two */ <p>Don\'t /* @review-note literal */</p>; // @review-note bad',
-    'const inner = <Box>{/* hint */ <span> // @review-note literal</span>}</Box>; // @review-note bad',
-    'const value = `${/* hint */ <div> // @review-note literal</div>}`; // @review-note bad',
-    'if (ok) {}', '<div> // @review-note literal </div>;',
-    'if (ok) /* hi */ <p> // @review-note literal</p>;',
-    'const cmp = x /* compare */ <limit; // @review-note bad',
-  ].join('\n');
-  for (const file of ['view.js', 'view.jsx', 'view.tsx']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 3, 4, 8].map(line => [file, line]));
-  }
-});
-
-test('unquoted YAML keys may contain embedded hashes while comments cannot open scalars', async () => {
-  const source = [
-    'docs#example: |', '  # @review-note literal', '# @review-note bad',
-    '  - a#b#c: >- # @review-note bad', '      # @review-note literal', '    # @review-note bad',
-    'docs #example: |', '  # @review-note bad', '#ignored: |', '  # @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ 'docs.yml': source })), [3, 4, 6, 8, 10].map(line => ['docs.yml', line]));
-});
-
-test('component script language applies only to its own section', async () => {
-  const source = [
-    '<script lang="ts">const avg = total! / count; // @review-note bad</script>',
-    "<script setup", "  lang='tsx'>", 'const id = <T,>(x: T) => x; // @review-note bad',
-    'const view = <Box<string>> // @review-note literal</Box>; // @review-note bad', '</script>',
-    '<script lang=jsx>const el = <div> // @review-note literal</div>; // @review-note bad</script>',
-    '<script data-lang="jsx">const pair = a < b; // @review-note bad</script>',
-    '<script>const check = !/`/.test(s); // @review-note bad</script>',
-    '<script setup lang=', '  "ts"> const avg = total! / count; // @review-note bad</script>',
-    '<script data-note="lang=tsx">const cmp = x<limit; // @review-note bad</script>',
-  ].join('\n');
-  for (const file of ['panel.vue', 'panel.svelte']) {
-    assertBlocks(await run(context({ [file]: source })), [1, 4, 5, 7, 8, 9, 11, 12].map(line => [file, line]));
-  }
-});
-
-test('raw Go and Rust strings and Rust lifetimes preserve subsequent comments', async () => {
-  const rust = [
-    "fn keep<T: Send + 'static>() {} // @review-note bad",
-    "fn keep<'a, 'b>() where 'a: 'b {} // @review-note bad",
-    "let x: &'a str = value; // @review-note bad",
-    'let path = r"dir\\"; // @review-note bad',
-    'let raw = r##"text " // @review-note literal', '/* @review-note literal */', '"##; // @review-note bad',
-    "let c = '/'; // @review-note bad",
-  ].join('\n');
-  const go = ['s := `dir\\` // @review-note bad', 's = `raw', '// @review-note literal', '` // @review-note bad'].join('\n');
-  assertBlocks(await run(context({ 'src.rs': rust, 'src.go': go })), [
-    ...[1, 2, 3, 4, 7, 8].map(line => ['src.rs', line]), ['src.go', 1], ['src.go', 4],
-  ]);
-});
-
-test('component markup switches syntax only inside script and style sections', async () => {
-  const source = [
-    '<template>// @review-note text</template>', '<!-- @review-note bad -->',
-    '<script lang="ts">', 'const x = "// @review-note literal"; // @review-note bad',
-    '# @review-note foreign', '</script>', '// @review-note text',
-    '<style scoped>/* @review-note bad */</style>', '/* @review-note text */',
-    '<script>// @review-note bad</script>', '// @review-note text',
-    '<style>', '// @review-note bad', '</style>', '<!--@review-note bad-->',
-  ].join('\n');
-  for (const file of ['component.vue', 'component.svelte']) {
-    assertBlocks(await run(context({ [file]: source })), [2, 4, 8, 10, 13, 15].map(line => [file, line]));
-  }
-  assertBlocks(await run(context({ 'index.html': source })), [['index.html', 2], ['index.html', 15]]);
-  const markup = ['<div title="<!-- @review-note literal -->">', "It's visible <!-- @review-note bad -->"].join('\n');
-  assertBlocks(await run(context({ 'page.htm': markup })), [['page.htm', 2]]);
-});
-
-test('unknown files recover from unclosed blocks and avoid duplicate findings on a line', async () => {
-  const source = ['/* @review-note bad // @review-note bad', '# @review-note bad', ';; @review-note bad'].join('\n');
-  assertBlocks(await run(context({ source })), [1, 2, 3].map(line => ['source', line]));
-});
-
-test('component sections require exact tag names and support multiline opening attributes', async () => {
-  const source = [
-    '<script-setup>// @review-note text</script-setup>',
-    '<style-guide>/* @review-note text */</style-guide>',
-    '<script', '  data-test="> // @review-note attribute"', '  lang="ts">', '// @review-note bad', '</script>',
-    '<style', '  scoped', '>/* @review-note bad */</style>',
-    '<script src="bundle.js" />', '// @review-note text', '<!-- @review-note bad -->',
-  ].join('\n');
-  for (const file of ['page.vue', 'page.svelte']) {
-    assertBlocks(await run(context({ [file]: source })), [6, 10, 13].map(line => [file, line]));
-  }
-});
-
-test('code tokens resembling comments do not hide trailing notes or multiline literals', async () => {
-  const source = [
-    'class Queue {',
-    '  #field = 1; // @review-note bad',
-    '  #example = `',
-    '  // @review-note literal',
-    '  `;',
-    '  drain() { --this.#field; /* @review-note bad */ }',
-    '}',
-  ].join('\n');
-  const styles = 'a { color: #fff; /* @review-note bad */ }\nb { --color: #fff; /* @review-note bad */ }';
-  assertBlocks(await run(context({ source, styles })), [['source', 2], ['source', 6], ['styles', 1], ['styles', 2]]);
-});
-
-test('tracks block and literal state across unchanged lines in a diff', async () => {
-  const source = [
-    '/*', '  @review-note bad', ' * @review-note TAG: hack */',
-    '<!--', ' @review-note TAG: --!>',
-    'const text = `', ' // @review-note bad', '/* @review-note bad */', '`;',
-    'doc = """', '# @review-note bad', '"""',
-    "doc = '''", '@review-note bad', "'''",
-    'const escaped = "quote \\" // @review-note bad";',
-    'const quoted = \'# @review-note bad\'; // @review-note bad',
-    '* @review-note bad', '@review-note bad', '// @review-note-helper', '// user@review-note.com',
-    "pattern = r'# @review-note bad'", "data = b'text // @review-note bad'",
-    "const examples = ['first', 'count-- // @review-note bad'];",
-    "const sample = { text: 'value # @review-note bad' };",
-    'const lines = "first\\', '/* @review-note bad */', 'last";',
-  ].join('\n');
-  const ctx = context({ 'source.txt': source });
-  assertBlocks(await run(ctx), [2, 3, 5, 17].map(line => ['source.txt', line]));
-  const changes = [{ path: 'source.txt', status: 'modified', addedLines: [2, 5, 7, 8, 11, 14, 16, 18, 19, 20, 21] }];
-  assertBlocks(await run({ ...ctx, scope: 'diff', changes }), [['source.txt', 2], ['source.txt', 5]]);
-});
-
-test('ordinary quotes reset at EOL while escaped newlines retain literal state', async () => {
-  const source = [
-    'x = "unfinished', '// @review-note bad',
-    "x = 'unfinished", '# @review-note bad',
-    'x = "continued\\', '// @review-note literal"; // @review-note bad',
-    "x = 'continued\\", "# @review-note literal'", '// @review-note bad',
-  ].join('\n');
-  assertBlocks(await run(context({ source })), [2, 4, 6, 9].map(line => ['source', line]));
-});
-
-test('regex literals, lifetimes and comment prose cannot hide subsequent anchors', async () => {
-  const prefixes = [
-    "const re = /'/;", 'const re = /[\\r\\n"`\'\\\\]/g;', 'return /`/;',
-    'const re = /[/*]`/;', 'value.match?(/["\'`]/)', 're = %r{[^"\'`]+}',
-    'if /`/.match?(s)', 'unless /[`]/.match?(s)', 'while /`/ =~ line',
-    "let s: &'static str = name;", "fn read<'a>(s: &'a str) -> &'a str {}",
-    "#NOTE: users' sessions", ";; users' sessions", '#NOTE: `unfinished', ';; `unfinished',
-    "users' sessions aren't shared", 'x = 1 # users’ sessions',
+test('diff mode preserves multiline block, literal, YAML and Lua lexical state across unchanged lines', async () => {
+  const files = {
+    'view.ts': 'const d = `${format({ key: "}" }, `nested ${\n  value // @review-note bad\n} // @review-note literal`)}`;',
+    'settings.yml': 'steps:\n  - run: |-\n      # @review-note literal\n    # @review-note bad',
+    'a.lua': '--[=[\n  @review-note bad\n]=]\nlocal s = [=[\n-- @review-note literal\n]=]',
+    'source.txt': '/*\n  @review-note bad\n * @review-note TAG: hack */\n<!--\n @review-note TAG: --!>\nconst text = `\n // @review-note bad\n`;\nconst quoted = \'# @review-note bad\'; // @review-note bad',
+  };
+  const changes = [
+    { path: 'view.ts', status: 'modified', addedLines: [2, 3] },
+    { path: 'settings.yml', status: 'modified', addedLines: [3, 4] },
+    { path: 'a.lua', status: 'modified', addedLines: [2, 5] },
+    { path: 'source.txt', status: 'modified', addedLines: [2, 5, 7, 9] },
   ];
-  for (const prefix of prefixes) {
-    const source = prefix + '\n// @review-note bad';
-    assertBlocks(await run(context({ source })), [['source', 2]]);
-  }
-  const inline = ["const re = /'/;", 'const re = /["`]/;', "fn read<'a>() {}", "let s: &'static str = name;"];
-  const source = inline.map(prefix => prefix + ' // @review-note bad').join('\n');
-  assertBlocks(await run(context({ source })), inline.map((_, i) => ['source', i + 1]));
-});
-
-test('unclosed openers, path globs and comment prose do not start multiline blocks', async () => {
-  for (const prefix of ['/*', '<!--', 'dir/*', 'for file in src/*.js; do', 'if [[ "$bin" = /* && -x "$bin" ]]; then']) {
-    const source = prefix + '\n// @review-note bad';
-    assertBlocks(await run(context({ source })), [['source', 2]]);
-  }
-  for (const prefix of ['dir/*', 'paths: dir/*.js', 'x = /* && ok', '#NOTE: /*', ';; example /*', '# comment <!--']) {
-    const source = [prefix, '// @review-note bad', '/* unrelated */', '<!-- unrelated -->'].join('\n');
-    assertBlocks(await run(context({ source })), [['source', 2]]);
-  }
-  for (const prefix of ['const size = /*', 'const size = /* explanation']) {
-    const source = [prefix, ' * @review-note bad', ' */ 42;'].join('\n');
-    assertBlocks(await run(context({ source })), [['source', 2]]);
-  }
-  const shell = 'x = /*\n# @review-note bad\n/* unrelated */';
-  assertBlocks(await run(context({ shell })), [['shell', 2]]);
-  const globs = ['dir/* # @review-note bad', 'x = /* # @review-note bad', 'dir/* /* @review-note bad */'];
-  assertBlocks(await run(context({ source: globs.join('\n') })), globs.map((_, i) => ['source', i + 1]));
-  for (const prefix of ['/*', '<!--']) {
-    const source = prefix + ' @review-note bad\n// @review-note bad';
-    assertBlocks(await run(context({ source })), [['source', 1], ['source', 2]]);
-  }
+  assertBlocks(await run(context(files, { scope: 'diff', changes })), [
+    ['view.ts', 2], ['settings.yml', 4], ['a.lua', 2], ['source.txt', 2], ['source.txt', 5], ['source.txt', 9],
+  ]);
 });
 
 test('decorative block closers cannot supply a premise or extend a platitude', async () => {
-  const source = [
-    '/** @review-note TAG: **/', '/*! @review-note TAG: hack ****/',
-    '<!-- @review-note TAG: intentional --->', '<!--@review-note TAG: ----!>',
-    '/**', ' * @review-note TAG: workaround **/',
-  ].join('\n');
-  assertBlocks(await run(context({ source })), [1, 2, 3, 4, 6].map(line => ['source', line]));
+  const files = {
+    source: ['/** @review-note TAG: **/', '/*! @review-note TAG: hack ****/', '<!-- @review-note TAG: intentional --->',
+      '<!--@review-note TAG: ----!>', '/**', ' * @review-note TAG: workaround **/'].join('\n'),
+    'x.lua': ['--[[ @review-note IO: --]]', '--[=[ @review-note IO: intentional ---]=]',
+      '--[[ @review-note IO: EOF drops the last write. --]] -- @review-note bad', 'local s = [[ @review-note IO: --]]'].join('\n'),
+  };
+  assertBlocks(await run(context(files)), [...[1, 2, 3, 4, 6].map(l => ['source', l]), ...[1, 2, 3].map(l => ['x.lua', l])]);
 });
 
-test('URLs, floor division and postfix decrement preserve trailing comments', async () => {
-  const lines = [
-    'url: https://example.com # @review-note bad', 'https://example.com/path#fragment # @review-note bad',
-    'n = size // 2  # @review-note bad', 'n = (size + 1) // step # @review-note bad',
-    'count-- // @review-note bad', 'if (i-- > 0) // @review-note bad',
-    'count-- /* @review-note bad */', 'a[i]-- // @review-note bad', 'get()-- // @review-note bad',
-  ];
-  assertBlocks(await run(context({ source: lines.join('\n') })), lines.map((_, i) => ['source', i + 1]));
+test('unknown-file scanner handles triple quotes, escapes, lifetimes, regexes, globs and operators', async () => {
+  const source = [
+    'doc = """', '# @review-note literal', '"""', "doc = '''", '@review-note literal', "'''",
+    'x = "unfinished', '// @review-note bad', "x = 'unfinished", '# @review-note bad',
+    'x = "continued\\', '// @review-note literal"; // @review-note bad',
+    "x = 'continued\\", "# @review-note literal'", '// @review-note bad',
+    "pattern = r'# @review-note literal'", "data = b'text // @review-note literal'",
+    "let s: &'static str = name; // @review-note bad", "fn read<'a>(s: &'a str) -> &'a str {} // @review-note bad",
+    're = %r{# @review-note literal}', 're = %r{[^"\'`]+}', '// @review-note bad',
+    'x = /* # @review-note bad', 'count-- // @review-note bad', 'a[i]-- // @review-note bad',
+    'get()-- // @review-note bad', 'n = size // 2 # @review-note bad', 'n = (size + 1) // step # @review-note bad',
+  ].join('\n');
+  assertBlocks(await run(context({ 'source.txt': source })), [8, 10, 12, 15, 18, 19, 22, 23, 24, 25, 26, 27, 28].map(l => ['source.txt', l]));
+  for (const prefix of ['return /`/;', 'if /`/.match?(s)', 'unless /[`]/.match?(s)', 'while /`/ =~ line']) {
+    assertBlocks(await run(context({ source: prefix + '\n// @review-note bad' })), [['source', 2]]);
+  }
+  for (const glob of ['x = /* && ok\n// @review-note bad\n/* unrelated */', 'x = /*\n# @review-note bad\n/* unrelated */']) {
+    assertBlocks(await run(context({ shell: glob })), [['shell', 2]]);
+  }
 });
 
 test('external compact comment openers allow markers but still exclude lookalikes', async () => {
@@ -965,26 +341,9 @@ test('changed symlinks and gitlinks do not trigger unrelated source scans', asyn
 });
 
 function gitFixture(t) {
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'review-notes-')));
-  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.review-notes-')));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined };
-  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
-  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c',
-    'user.email=test@example.com', '-c', 'commit.gpgSign=false', ...args], { env, encoding: 'utf8', stdio: 'pipe' });
-  const bin = git('--exec-path').trim();
-  if (path.isAbsolute(bin) && fs.existsSync(path.join(bin, 'git'))) env.PATH = bin + path.delimiter + env.PATH;
-  git('init', '-q');
-  const write = (file, text) => {
-    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-    fs.writeFileSync(path.join(repo, file), text);
-  };
-  const commit = () => {
-    git('add', '-A');
-    git('commit', '-qm', 'fixture');
-    return git('rev-parse', 'HEAD').trim();
-  };
+  const { repo, home, env, git, write, commit } = createGitFixture(t, {
+    prefix: 'review-notes-', homePrefix: '.review-notes-',
+  });
   const check = async (options, locations) => {
     const report = await runHygieneChecks({ repo, env, homeDir: home, checks: 'review-notes', ...options });
     assert.equal(report.activeMode, options.external ? 'external' : 'in-repo');

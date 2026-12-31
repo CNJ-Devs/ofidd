@@ -1,47 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { description, id, run } from '../../skills/ofidd/scripts/hygiene-checks/duplicate-entrypoints.mjs';
+import { createGitFixture } from '../helpers/git-fixture.mjs';
+import { assertBlocked, createHygieneContext, PASS as pass } from '../helpers/hygiene-context.mjs';
 
-const pass = { status: 'pass', findings: [] };
 const rules = 'Always run tests.';
 const link = symlinkTarget => ({ kind: 'symlink', symlinkTarget });
-
-function check(files, { entrypoint, external = false, diff, inspect, read, snapshotMode = 'worktree' } = {}) {
-  const changes = diff && Object.entries(diff).map(([path, status]) => ({
-    path, status, addedLines: status === 'modified' ? [1] : status === 'deleted' ? [] : null,
-  }));
-  const allTrackedFiles = Object.keys(files).filter(path => diff?.[path] !== 'untracked');
-  return run({
-    activeMode: external ? 'external' : 'in-repo', entrypoint, snapshotMode,
-    scope: diff ? 'diff' : 'repo', changes: changes ?? null,
-    scopeFiles: diff ? Object.keys(diff) : allTrackedFiles, allTrackedFiles,
-    inspectFile(path) {
-      inspect?.(path);
-      const value = files[path];
-      if (value == null) return { exists: false, kind: 'missing' };
-      return typeof value === 'string' ? { exists: true, kind: 'file' } : { exists: true, ...value };
-    },
-    readFile(path) {
-      read?.(path);
-      assert.equal(typeof files[path], 'string', path);
-      return files[path];
-    },
-  });
-}
-
-function blocks(result, canonical, ...paths) {
-  assert.equal(result.status, 'fail');
-  assert.deepEqual(result.findings.map(f => f.path), paths);
-  for (const finding of result.findings) {
-    assert.equal(finding.severity, 'block');
-    assert.ok(finding.message.includes(canonical), finding.message);
-  }
-}
+const check = (files, options = {}) => run(createHygieneContext(files, options));
+const blocks = (result, canonical, ...paths) => assertBlocked(result, paths, { message: canonical });
 
 test('registers the check and accepts absent or single owners', async () => {
   assert.equal(id, 'duplicate-entrypoints');
@@ -247,31 +216,10 @@ test('bounds findings to changed aliases unless ownership changes or references 
     { diff: { 'GEMINI.md': 'deleted' } }), 'CLAUDE.md', 'AGENTS.md');
 });
 
-const gitBin = execFileSync('git', ['--exec-path'], { encoding: 'utf8', env: { ...process.env, GIT_EXEC_PATH: undefined } }).trim();
-
 function fixture(t) {
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'entrypoints-')));
-  const home = fs.mkdtempSync(path.join(os.homedir(), '.entrypoints-home-'));
-  t.after(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(home, { recursive: true, force: true });
+  const { repo, home, env, git, write, commit } = createGitFixture(t, {
+    prefix: 'entrypoints-', homePrefix: '.entrypoints-home-', defaultContent: rules,
   });
-  const env = { ...process.env, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined };
-  if (process.platform === 'win32') env.USERPROFILE = home;
-  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
-  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test',
-    '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', ...args], { env, encoding: 'utf8' }).trim();
-  if (path.isAbsolute(gitBin) && fs.existsSync(path.join(gitBin, 'git'))) env.PATH = gitBin + path.delimiter + env.PATH;
-  git('init', '-q');
-  const write = (file, value = rules) => {
-    const dest = path.join(repo, file);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, value);
-  };
-  const commit = message => {
-    git('add', '-A');
-    git('commit', '-qm', message);
-  };
   const verify = async (options, ...paths) => {
     const report = await runHygieneChecks({ repo, env, homeDir: home, checks: id, ...options });
     assert.equal(report.activeMode, options.external ? 'external' : 'in-repo');
@@ -279,9 +227,8 @@ function fixture(t) {
     assert.equal(report.results.length, 1);
     const [result] = report.results;
     assert.equal(result.id, id);
-    assert.equal(result.status, paths.length ? 'fail' : 'pass');
-    assert.deepEqual(result.findings.map(f => f.path), paths);
-    assert.ok(result.findings.every(f => f.severity === 'block'));
+    if (paths.length) assertBlocked(result, paths);
+    else assert.deepEqual(result, { id, ...pass });
   };
   return { repo, git, write, commit, verify };
 }

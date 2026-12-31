@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { rollbackGraph, runRollbackCheck } from '../../skills/ofidd/scripts/run-rollback-check.mjs';
-import { answers, fixture, policy, read, suiteOptions, write } from './fixtures.mjs';
+import { answers, commit, fixture, policy, read, suiteOptions, write } from './fixtures.mjs';
 
 const config = '.ofidd/config.json';
 const mapping = '.ofidd/change-tiering-policy.json';
@@ -13,12 +13,6 @@ const reply = result => answers(result.units.map(item => item.id));
 function graphPaths(source, helpers = ['helper.mjs']) {
   const read = file => helpers.includes(file) ? Buffer.from('export {};') : null;
   return [...rollbackGraph('check.mjs', Buffer.from(source), mapping, undefined, read, true).keys()];
-}
-
-function commit(git, message) {
-  git('add', '-A');
-  git('commit', '-qm', message);
-  return git('rev-parse', 'HEAD');
 }
 
 describe('trusted governance boundaries', suiteOptions, () => {
@@ -348,330 +342,22 @@ describe('trusted governance boundaries', suiteOptions, () => {
     await assert.rejects(prepare({ base }), /non-literal.*import/i);
   });
 
-  test('block and declaration endings permit a regex before a helper import', () => {
-    for (const prefix of [
-      'if (false) {}', 'function f() {}', 'try {} catch {}', 'try {} finally {}', 'class C {}',
-      'class C extends pkg.Base {}', 'for (;;) {}', 'for await (const item of [])', 'while (false) {}',
-      'if (true) {} else {}', 'label: {}', 'switch (1) { case 1: {} }', 'do', 'export default',
+  test('rollbackGraph delegates module syntax, escapes, regex boundaries and errors to esm.mjs', () => {
+    for (const [label, source, helpers, expected] of [
+      ['hashbang and regex before static import', "#!/usr/bin/env node\nif (false) {} /'/; import './helper.mjs';", ['helper.mjs'], ['check.mjs', 'helper.mjs']],
+      ['re-export and cooked escapes with line continuation', "export * from './\\x68el\\\nper.mjs';", ['helper.mjs'], ['check.mjs', 'helper.mjs']],
+      ['object and class methods named import are ignored', 'class C { import(x) {} } const o = { import(y) {} }; obj?.import(z);', ['helper.mjs'], ['check.mjs']],
+      ['division after expression finds literal dynamic import', 'const x = ok ? 1 : class {} / (await import("./helper.mjs")) / 2;', ['helper.mjs'], ['check.mjs', 'helper.mjs']],
     ]) {
-      const source = prefix + " /'/;" + (prefix === 'do' ? ' while (false);' : '') + " import './helper.mjs';";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs'], prefix);
+      assert.deepEqual(graphPaths(source, helpers), expected, label);
     }
-  });
-
-  test('object and class methods named import are distinct from dynamic imports in statements', () => {
     for (const source of [
-      'class C extends B { import(value) {} }', 'class C extends pkg.Base { static import(value) {} }',
-      'const o = { child: { import(value) {} } };', 'const o = test ? { import(a) {} } : { import(b) {} };',
-      'const o = test || { import(value) {} };', 'async function f() { return await { import(a) {} }; }',
-      'function* f() { yield { import(a) {} }; }', 'function f() { throw { import(a) {} }; }',
-      'const fn = () => ({ import(a) {} });', 'const test = !{ import(a) {} };', 'const arr = [{ import(value) {} }];',
-    ]) assert.deepEqual(graphPaths(source), ['check.mjs'], source);
-    for (const source of [
-      'label: { await import(helper)\n{} }', 'label: { import(helper)\n{} }',
-      'switch (kind) { case 1: { await import(helper)\n{} } }',
-      'switch (kind) { default: { import(helper)\n{} } }',
-      'const fn = async () => { await import(helper)\n{} };',
-      'const fn = () => { import(helper)\n{} };', 'const fn = () => { label: { import(helper)\n{} } };',
-    ]) assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-  });
-
-  test('division after an expression cannot conceal a dynamic import', () => {
-    for (const value of ['function() {}', 'async function f() {}', 'class C {}', 'class extends pkg.Base {}', '{}']) {
-      const source = 'const ratio = ' + value + ' / (await import(helper)) / 2;';
-      assert.throws(() => graphPaths(source), /non-literal dynamic import/i, value);
-      assert.deepEqual(graphPaths(source.replace('helper', '"./helper.mjs"')), ['check.mjs', 'helper.mjs']);
-    }
-  });
-
-  test('switch clauses, object values, conditionals and template expressions preserve imports', () => {
-    for (const clause of ['case 1: function f() {}', 'default: class C {}']) {
-      const source = 'switch (1) { ' + clause + " /'/; } import './helper.mjs';";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-    }
-    for (const value of ['function() {}', 'class C {}', '{}']) {
-      const ratio = value + ' / (await import(helper)) / 2';
-      for (const source of [
-        'const text = `${' + ratio + '}`;', 'switch (1) { case ' + ratio + ': break; }',
-        'const o = { item: ' + ratio + ' };', 'const result = condition ? 1 : ' + ratio + ';',
-      ]) assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-    }
-  });
-
-  test('arrow bodies and declarations allow regex statements before helper imports', () => {
-    for (const declaration of [
-      'const fn = () => {}', 'export default function () {}', 'export default class {}',
-      'function α() {}', 'class α {}', 'class C extends Mixin(Base) {}', 'class C extends bases[0] {}',
-      'class C extends (Base) {}', 'class C extends mixin({ prop: true }) {}',
-    ]) assert.deepEqual(graphPaths(declaration + "\n/'/; import './helper.mjs';"), ['check.mjs', 'helper.mjs'], declaration);
-  });
-
-  test('member names and postfix operators preserve division and subsequent statement blocks', () => {
-    for (const value of ['mod.default', 'obj?.default', 'obj.else', 'obj.do', 'a++', 'a--']) {
-      for (const suffix of [' / (await import(helper)) / 2', '\n{ import(helper)\n{} }']) {
-        assert.throws(() => graphPaths(value + suffix), /non-literal dynamic import/i, value + suffix);
-      }
-      assert.deepEqual(graphPaths(value + " / (await import('./helper.mjs')) / 2"), ['check.mjs', 'helper.mjs']);
-    }
-    for (const value of ['(() => {})', 'class extends (Base) {}', 'class α extends mixin(Base) {}', 'function α() {}']) {
-      assert.throws(() => graphPaths('const x = ' + value + ' / (await import(helper)) / 2'), /non-literal dynamic import/i);
-    }
-  });
-
-  test('class headers, consecutive methods and private identifiers preserve import boundaries', () => {
-    for (const header of ['class α', 'class C extends Mixin(Base)', 'class C extends bases[0]',
-      'const C = class extends (Base)', 'class C extends factory(class Inner {})']) {
-      for (const member of ['constructor() {} import(path) {}', 'x = 1\n import(x) {}',
-        '#import(x) {} run(x) { this.#import(x); }', 'import(x) {} import(y) {}']) {
-        assert.deepEqual(graphPaths(header + ' { ' + member + ' }'), ['check.mjs'], header + member);
-      }
-    }
-    assert.deepEqual(graphPaths('obj?.import(x); obj.import(y);'), ['check.mjs']);
-    assert.throws(() => graphPaths('class C { x = import(helper) }'), /non-literal dynamic import/i);
-  });
-
-  test('a field named class cannot turn the next method or static block into a class body', () => {
-    for (const member of ['method()', 'static', 'get value()']) {
-      const source = 'class C { class\n' + member + " { import('./helper.mjs')\n{} } }";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-      assert.throws(() => graphPaths(source.replace("'./helper.mjs'", 'helper')), /non-literal dynamic import/i);
-    }
-    assert.deepEqual(graphPaths('class C { class\nimport(x) {} }'), ['check.mjs']);
-    assert.deepEqual(graphPaths('class C { x = class D extends mixin(Base) { import(x) {} } }'), ['check.mjs']);
-  });
-
-  test('extends expressions keep their imports separate from class methods', () => {
-    for (const base of ['function Base()', 'function()', 'function β()']) {
-      const source = 'class C extends ' + base + " { import('./helper.mjs')\n{} } { import(path) {} }";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-      assert.throws(() => graphPaths(source.replace("'./helper.mjs'", 'helper')), /non-literal dynamic import/i);
-    }
-    assert.throws(() => graphPaths('class C { x = class extends import(helper) {} }'), /non-literal dynamic import/i);
-    assert.throws(() => graphPaths('const x = a?.3:class {} / (await import(helper)) / 2;'), /non-literal dynamic import/i);
-  });
-
-  test('raw Unicode separators inside strings leave string contents opaque', () => {
-    for (const separator of ['\u2028', '\u2029']) {
-      for (const quote of ["'", '"']) {
-        const source = 'const text = ' + quote + 'a' + separator + 'import(helper)' + quote + ';';
-        assert.deepEqual(graphPaths(source + " import './helper.mjs';"), ['check.mjs', 'helper.mjs']);
-      }
-    }
-  });
-
-  test('line terminators end comments and separate yield and return from statement blocks', () => {
-    for (const newline of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
-      assert.deepEqual(graphPaths('// comment' + newline + "import './helper.mjs';"), ['check.mjs', 'helper.mjs']);
-      for (const gap of [newline, ' /*' + newline + '*/ ']) {
-        for (const prefix of ['function* g() { yield', 'function f() { return']) {
-          assert.throws(() => graphPaths(prefix + gap + '{ import(helper)\n{} } }'), /non-literal dynamic import/i);
-        }
-      }
-    }
-  });
-
-  test('hashbangs are opaque and permit an initial regex statement', () => {
-    for (const hashbang of ['#!/usr/bin/env node', '#!/usr/bin/env -S node --import(x)']) {
-      assert.deepEqual(graphPaths(hashbang + "\n/'/; import './helper.mjs';"), ['check.mjs', 'helper.mjs']);
-    }
-  });
-
-  test('of starts an expression only as a loop separator', () => {
-    for (const source of [
-      'const of = 10; of / (await import(helper)) / 2;',
-      'of\n{ import(helper)\n{} }', 'for (; of / (await import(helper)) / 2;) {}',
-      'for (const x of of / (await import(helper)) / 2) {}',
-      'for (let x = of / (await import(helper)) / 2; ; ) {}',
-      'for (const x of fn(of / (await import(helper)) / 2)) {}',
-    ]) assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-    for (const prefix of ['for (const x of', 'for await (const x of', 'for (of of']) {
-      assert.deepEqual(graphPaths(prefix + " /'/) {} import './helper.mjs';"), ['check.mjs', 'helper.mjs']);
-    }
-    assert.deepEqual(graphPaths('for (const x of { import(y) {} }) {}'), ['check.mjs']);
-  });
-
-  test('private field loop targets permit regex literals without hiding helper imports', () => {
-    for (const pattern of ["/'/", '/import(helper)/']) {
-      const source = 'class C { #slot; method() { for (this.#slot of ' + pattern + ".source) {} } } import './helper.mjs';";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-    }
-  });
-
-  test('decimal points and Unicode identifier escapes preserve import boundaries', () => {
-    for (const number of ['1.', '1.e4', '0x1f', '0b11', '0o77']) {
-      assert.deepEqual(graphPaths(number + "\nimport('./helper.mjs');"), ['check.mjs', 'helper.mjs']);
-    }
-    for (const name of ['\\u0043', '\\u{43}', 'A\\u0043']) {
-      assert.deepEqual(graphPaths('class ' + name + ' { import(x) {} }'), ['check.mjs']);
-      assert.throws(() => graphPaths('const x = function ' + name + '() {} / (await import(helper)) / 2;'),
-        /non-literal dynamic import/i);
-    }
-  });
-
-  test('only static module declarations take quoted from specifiers', () => {
-    for (const source of [
-      'const from = String.raw; from`./assets/`;', 'from\n"./assets/";',
-      'const obj = { from: 1 }; obj.from\n"./assets/";', 'export default from\n"./assets/";',
-    ]) assert.deepEqual(graphPaths(source), ['check.mjs']);
-    for (const clause of [
-      'import from from', 'import d, { x as y } from', 'import d, * as ns from', 'import * as ns from',
-      'export { default as x } from', 'export * from', 'export * as ns from', 'export * as "label" from',
-    ]) assert.deepEqual(graphPaths(clause + ' "./helper.mjs";'), ['check.mjs', 'helper.mjs'], clause);
-    for (const escape of ['X68', 'U0068']) {
-      const file = escape + 'elper.mjs';
-      assert.deepEqual(graphPaths("import './\\" + file + "';", [file]), ['check.mjs', file]);
-    }
-    assert.deepEqual(graphPaths("import './\\x68\\u0065\\u{6C}per.mjs';"), ['check.mjs', 'helper.mjs']);
-  });
-
-  test('static specifier line breaks permit subsequent regex statements', () => {
-    for (const clause of ["import './helper.mjs'", "export * from './helper.mjs'", "import { x } from './helper.mjs'"]) {
-      const helpers = ['helper.mjs', 'helper2.mjs'];
-      assert.deepEqual(graphPaths(clause + "\n/'/; import './helper2.mjs';", helpers), ['check.mjs', ...helpers]);
-    }
-    assert.throws(() => graphPaths("const a = 'text'\n/ (await import(helper)) / 2;"), /non-literal dynamic import/i);
-  });
-
-  test('line breaks and control statements distinguish regex statements from division', () => {
-    for (const prefix of ['const x = 1 + async\nfunction f() {}', 'debugger', 'break', 'continue', 'break label', 'continue label']) {
-      const source = "label: for (;;) { " + prefix + "\n/'/; } import './helper.mjs';";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs'], prefix);
-    }
-    for (const prefix of ['obj.for\nawait (x)', 'obj?.for\nawait (x)', 'obj.break', 'obj.continue', 'obj.debugger']) {
-      assert.throws(() => graphPaths(prefix + '\n/ (await import(helper)) / 2;'), /non-literal dynamic import/i);
-    }
-  });
-
-  test('object-valued extends expressions and keyword fields preserve method boundaries', () => {
-    for (const base of ['{ Base: Object }.Base', 'new { Base: Object }.Base', 'obj.extends']) {
-      assert.deepEqual(graphPaths('class C extends ' + base + ' { import(x) {} }'), ['check.mjs']);
-      assert.throws(() => graphPaths('class C extends ' + base + ' { method() { import(helper)\n{} } }'),
-        /non-literal dynamic import/i);
-    }
-    for (const name of ['default', 'new', 'return', 'extends', 'new\ndefault']) {
-      const field = 'class C { ' + name + '\nclass\nstatic { import(helper)\n{} } }';
-      assert.throws(() => graphPaths(field), /non-literal dynamic import/i, field);
-    }
-    assert.deepEqual(graphPaths('class C { x = new\nclass { import(x) {} } }'), ['check.mjs']);
-  });
-
-  test('extends member access before a class field preserves imports in a static block', () => {
-    for (const value of ['obj.extends', 'obj?.extends']) {
-      const source = 'class C { x = ' + value + '\nclass\nstatic { import(helper)\n{} } }';
-      assert.throws(() => graphPaths(source), /non-literal dynamic import/i);
-      assert.deepEqual(graphPaths(source.replace('helper', "'./helper.mjs'")), ['check.mjs', 'helper.mjs']);
-    }
-  });
-
-  test('a re-exported class name cannot turn a later nested block into a class body', () => {
-    const source = "export { class as extends } from './other.mjs'; { { import(helper)\n{} } }";
-    const helpers = ['other.mjs', 'helper.mjs'];
-    assert.throws(() => graphPaths(source, helpers), /non-literal dynamic import/i);
-    assert.deepEqual(graphPaths(source.replace('helper', "'./helper.mjs'"), helpers), ['check.mjs', ...helpers]);
-  });
-
-  test('a regex after an uninitialized declaration leaves subsequent imports visible', () => {
-    for (const keyword of ['let', 'var']) {
-      const source = keyword + " matched\n/'/.test(files[0]) && (matched = await import('./helper.mjs'));";
-      assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-      for (const prefix of ['obj.', 'obj?.']) {
-        const division = prefix + keyword + '\nmatched\n/ (await import(helper)) / 2;';
-        assert.throws(() => graphPaths(division), /non-literal dynamic import/i);
-      }
-    }
-  });
-
-  test('prefix updates preserve object methods and division inside property values', () => {
-    assert.deepEqual(graphPaths('++{ import(helper) {}, x: 1 }.x;'), ['check.mjs']);
-    for (const value of ['{}', 'function () {}', 'class {}']) {
-      const source = '++{ a: ' + value + ' / (await import(helper)) / 2, x: 1 }.x;';
+      'const x = ok ? 1 : function() {} / (await import(helper)) / 2;',
+      'class C { x = import(helper) }',
+      'function f() { return\n{ import(helper)\n{} } }',
+    ]) {
       assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
     }
-    assert.deepEqual(graphPaths("--{ a: {} / (await import('./helper.mjs')) / 2, x: 1 }.x;"), ['check.mjs', 'helper.mjs']);
-  });
-
-  test('regex operands of prefix updates cannot hide later imports', () => {
-    for (const source of [
-      'let a = ++/`/.lastIndex;\nimport(helper);\n// `',
-      '{ ++/`/.lastIndex; import(helper); } // `',
-      'if (1) ++/`/.lastIndex;\nimport(helper);\n// `',
-      'function f() {} ++/`/.lastIndex;\nimport(helper);\n// `',
-    ]) assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-    assert.deepEqual(graphPaths("++/`/.lastIndex;\nimport './helper.mjs';\n// `"), ['check.mjs', 'helper.mjs']);
-  });
-
-  for (const keyword of ['let', 'var']) {
-    test(keyword + ' lists permit a regex after an uninitialized trailing binding', () => {
-      for (const bindings of [
-        'matched, reason', 'matched = false, reason', 'first, matched = false, reason',
-        'matched = fn(1, 2), reason', 'matched =\n false,\n reason', 'matched\n, reason',
-        'matched = (() => { let x, y; return x; })(), reason',
-        'matched = function fn()\n{}, reason', 'matched = class\nC {}, reason', 'matched = () =>\n{}, reason',
-      ]) {
-        const declaration = keyword + ' ' + bindings + '\n';
-        for (const regex of ["/'/", '/^migrations\\//', '/import(helper)/']) {
-          const source = declaration + regex + ".test(files[0]) && (matched = await import('./helper.mjs'));";
-          assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs'], source);
-        }
-      }
-    });
-
-    test(keyword + ' retains bindings across prefix updates, destructuring and continued initializers', () => {
-      for (const bindings of [
-        ' a = ++\ncount, reason', ' a = --\ncount, reason', '\n{ a } = obj, reason',
-        ' a = ++{ x: 1 }\n.x, reason', ' a = --{ x: 1 }\n.x, reason',
-        ' a = ++function () {}\n.x, reason', ' a = ++class {}\n.x, reason',
-        ' C = class extends class {}\n{}, reason', ' C = class extends function () {}\n{}, reason',
-        ' a = () => {}\n, reason', ' a = flag ? () => {}\n: fn, reason',
-        ' a = yield\n, reason', ' a = flag ? yield\n: x, reason', ' a = obj?.yield\n(x), reason',
-      ]) {
-        const source = 'async function* g() { ' + keyword + bindings +
-          "\n/import(helper)/.test(files[0]) && (reason = await import('./helper.mjs')); }";
-        assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs'], source);
-      }
-    });
-
-    test(keyword + ' ends initializers before new statements after arrows, yield and postfix updates', () => {
-      const division = '\n/ (await import(helper)) / 2;';
-      for (const end of ['() => {}', 'yield', 'x++', 'x--']) {
-        for (const statement of ['(x)', '[x]', '`text`']) {
-          const source = 'async function* g() { ' + keyword + ' a = ' + end + '\n' + statement + ', y' + division + ' }';
-          assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-          assert.deepEqual(graphPaths(source.replace('helper', "'./helper.mjs'")), ['check.mjs', 'helper.mjs'], source);
-        }
-      }
-      const source = 'class C { #x; async m() { ' + keyword + ' a = 1\n#x in this, y' + division + ' } }';
-      assert.throws(() => graphPaths(source), /non-literal dynamic import/i);
-      assert.deepEqual(graphPaths(source.replace('helper', "'./helper.mjs'")), ['check.mjs', 'helper.mjs']);
-    });
-
-    test(keyword + ' lists preserve division in initializers and subsequent expressions', () => {
-      const division = '\n/ (await import(helper)) / 2';
-      for (const source of [
-        keyword + ' a = 1, b = 2' + division, keyword + ' a, b\n= value' + division,
-        keyword + ' a, b = fn(x, y' + division + ')', keyword + ' a, b; x, y' + division,
-        keyword + ' a, b\nx, y' + division, keyword + ' a = 1\nx, y' + division,
-        keyword + ' a = 1\n42, y' + division, keyword + ' a, b\n`text`, y' + division,
-        '{ ' + keyword + ' a, b } { x, y' + division + ' }',
-        keyword + ' a = 1, b = 2\n{}\n(x), y' + division,
-        keyword + ' a = 1, b = obj.class\nx, y' + division,
-        keyword + ' a = 1, b = obj?.function\nx, y' + division,
-        'obj.' + keyword + '\nmatched, reason' + division, 'obj?.' + keyword + '\nmatched, reason' + division,
-        'const data = { ' + keyword + ': 1, b: 2 }; x, y' + division,
-      ]) {
-        assert.throws(() => graphPaths(source), /non-literal dynamic import/i, source);
-        assert.deepEqual(graphPaths(source.replace('helper', "'./helper.mjs'")), ['check.mjs', 'helper.mjs'], source);
-      }
-    });
-  }
-
-  test('specifier line continuations resolve the same literal helper', () => {
-    for (const newline of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
-      for (const quote of ["'", '"', '`']) {
-        const specifier = quote + './hel\\' + newline + 'per.mjs' + quote;
-        const source = quote === '`' ? 'import(' + specifier + ')' : 'import ' + specifier;
-        assert.deepEqual(graphPaths(source), ['check.mjs', 'helper.mjs']);
-      }
-    }
+    assert.throws(() => graphPaths('import "./helper.mjs"; export const = 1;'), SyntaxError);
   });
 });

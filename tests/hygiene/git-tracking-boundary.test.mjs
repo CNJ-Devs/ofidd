@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { run } from '../../skills/ofidd/scripts/hygiene-checks/git-tracking-boundary.mjs';
+import { createGitFixture } from '../helpers/git-fixture.mjs';
 
 const localFiles = [
   '.ofidd/config.local.json', '.ofidd/rules.local.md', '.ofidd/settings.local.json', '.ofidd/notes.local.md',
@@ -76,22 +75,9 @@ test('diff ignores untracked and removed paths but detects worktree deletions st
 });
 
 function fixture(t) {
-  const home = fs.mkdtempSync(path.join(os.homedir(), '.ofidd-boundary-test-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const repo = path.join(home, 'repo');
-  fs.mkdirSync(repo);
-  const env = { ...process.env, HOME: home, OFIDD_HOME: path.join(home, 'state') };
-  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
-  if (process.platform === 'win32') env.USERPROFILE = home;
-  const gitDir = execFileSync('git', ['--exec-path'], { env, encoding: 'utf8' }).trim();
-  if (path.isAbsolute(gitDir) && fs.existsSync(path.join(gitDir, 'git'))) env.PATH = [gitDir, env.PATH].join(path.delimiter);
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-    '-c', 'commit.gpgSign=false', ...args], { cwd: repo, env, encoding: 'utf8', stdio: 'pipe' });
-  git('init', '-q');
-  const write = (file, text = '{}') => {
-    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-    fs.writeFileSync(path.join(repo, file), text);
-  };
+  const { repo, home, env, git, write } = createGitFixture(t, {
+    prefix: 'boundary-', homePrefix: '.ofidd-boundary-test-', defaultContent: '{}',
+  });
   const scan = async (blocks, warnings = [], options = {}) => {
     const report = await runHygieneChecks({ repo, checks: 'git-tracking-boundary', env, homeDir: home, ...options });
     assert.equal(report.activeMode, options.external ? 'external' : 'in-repo');

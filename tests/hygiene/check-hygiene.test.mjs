@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict';
-import childProcess, { execFile, execFileSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { formatTable, HYGIENE_CHECKS, runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { buildManifest, CASE_FOLD, renderTemplates } from '../../skills/ofidd/scripts/render-templates.mjs';
 import { createGitReader, fileModes, hunkLines, patchHunks } from '../../skills/ofidd/scripts/utils/git.mjs';
 import { externalKeys, externalMarkers, externalSpan } from '../../skills/ofidd/scripts/utils/external-keys.mjs';
+import { createGitFixture } from '../helpers/git-fixture.mjs';
 
-const exec = promisify(execFile);
 const script = new URL('../../skills/ofidd/scripts/check-hygiene.mjs', import.meta.url);
 const ids = [
   'doc-headers', 'doc-links', 'empty-placeholders', 'duplicate-entrypoints',
@@ -23,46 +21,11 @@ const warn = { severity: 'warn', path: 'a.txt', line: null, message: 'warning', 
 const block = { severity: 'block', path: 'b.txt', line: 1, message: 'blocking' };
 const check = (id, status, ...findings) => ({ id, run: async () => ({ status, findings }) });
 
-// Avoid the platform launcher only when Git itself supplies an executable.
-function gitSearchPath() {
-  const env = { ...process.env, GIT_EXEC_PATH: undefined };
-  const dir = execFileSync('git', ['--exec-path'], { env, encoding: 'utf8' }).trim();
-  const binary = path.join(dir, 'git');
-  try {
-    if (!path.isAbsolute(dir) || !fs.statSync(binary).isFile()) return env.PATH;
-    fs.accessSync(binary, fs.constants.X_OK);
-    return [dir, env.PATH].filter(Boolean).join(path.delimiter);
-  } catch {
-    return env.PATH;
-  }
-}
-
-const gitPath = gitSearchPath();
-
 function fixture(t) {
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hygiene-')));
-  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  const home = fs.mkdtempSync(path.join(os.homedir(), '.ofidd-hygiene-test-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: home, OFIDD_HOME: home, XDG_CONFIG_HOME: undefined, PATH: gitPath };
-  if (process.platform === 'win32') env.USERPROFILE = home;
-  for (const key of Object.keys(env)) {
-    if (/^GIT_/i.test(key)) env[key] = undefined;
-  }
-  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-    '-c', 'commit.gpgSign=false', ...args], { env, encoding: 'utf8', stdio: 'pipe' });
-  const write = (file, text = file) => {
-    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-    fs.writeFileSync(path.join(repo, file), text);
-  };
-  git('init', '-q');
-  const commit = message => {
-    git('add', '-A');
-    git('commit', '-qm', message);
-    return git('rev-parse', 'HEAD').trim();
-  };
-  const node = (...args) => exec(process.execPath, args, { cwd: repo, env });
-  const cli = (...args) => node(fileURLToPath(script), ...args);
+  const { repo, home, env, git, write, commit, runNode: node, runCli } = createGitFixture(t, {
+    prefix: 'hygiene-', homePrefix: '.ofidd-hygiene-test-',
+  });
+  const cli = (...args) => runCli(script, ...args);
   const run = options => runHygieneChecks({ repo, env, homeDir: home, ...options });
   const context = async (options = {}) => {
     let captured;
