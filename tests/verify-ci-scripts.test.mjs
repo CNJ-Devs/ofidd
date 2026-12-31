@@ -6,11 +6,12 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gitEnv, removeFixture, writeFile } from './helpers/git-fixture.mjs';
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ofidd-ci-'));
-after(() => fs.rmSync(temp, { recursive: true, force: true }));
+after(() => removeFixture(temp));
 const seed = path.join(temp, 'seed');
 const core = 'skills/ofidd';
 const templates = core + '/assets/templates';
@@ -40,10 +41,8 @@ const workflow = run => ({ jobs: { verify: { steps: [{ run }] } } });
 
 function write(dir, files) {
   for (const [name, value] of Object.entries(files)) {
-    const file = path.join(dir, name);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (value === null) fs.rmSync(file, { recursive: true });
-    else fs.writeFileSync(file, typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value));
+    if (value === null) fs.rmSync(path.join(dir, name), { recursive: true });
+    else writeFile(dir, name, value);
   }
 }
 
@@ -58,8 +57,8 @@ write(seed, {
   '.trust-gates/.gitignore': '# managed\n*.local.*\nruntime/\n', [configFile]: config,
   [workflowFile]: workflow(pinned),
 });
-execFileSync('git', ['init', '-q'], { cwd: seed });
-execFileSync('git', ['add', '-f', '.'], { cwd: seed });
+execFileSync('git', ['init', '-q'], { cwd: seed, env: gitEnv });
+execFileSync('git', ['add', '-f', '.'], { cwd: seed, env: gitEnv });
 for (const name of ['scripts/verify-svg-and-markdown.py', 'scripts/verify-yaml-and-skills.rb', 'scripts/lib']) {
   fs.cpSync(path.join(root, name), path.join(seed, name), { recursive: true });
 }
@@ -72,7 +71,7 @@ function check(command, script, summary) {
     fs.cpSync(seed, cwd, { recursive: true });
     write(cwd, changes);
     setup?.(cwd);
-    const result = run(command, [script], { cwd });
+    const result = run(command, [script], { cwd, env: gitEnv });
     if (!failure) assert.match((await result).stdout, summary);
     else await assert.rejects(result, error => {
       assert.equal(error.code, 1, error.message);
@@ -120,7 +119,7 @@ describe('SVG and Markdown', { concurrency: 3 }, () => {
   md('existing path outside repository', { 'new.md': '[x](../)' }, /BROKEN:/);
   md('rules target exists but is untracked', { [rules]: '[new](../new.md)', 'new.md': '' }, /BROKEN:.*new.md/);
   md('untracked rules entrypoint', {}, /safe tracked Markdown/, cwd =>
-    execFileSync('git', ['rm', '--cached', rules], { cwd }));
+    execFileSync('git', ['rm', '--cached', rules], { cwd, env: gitEnv }));
   md('symlink rules entrypoint', { [rules]: null }, /unsafe repository rules/, cwd =>
     fs.symlinkSync('../README.md', path.join(cwd, rules)));
   md('leaving a blockquote ends its example', { 'new.md': '> ~~~\n> [bad](no)\nprose' });

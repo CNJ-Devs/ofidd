@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareChangeTiering, scoreChangeTiering } from '../../skills/ofidd/scripts/evaluate-change-tiering.mjs';
+import { commit, createGitFixture, readFile as read, removeFixture, writeFile as write } from '../helpers/git-fixture.mjs';
 
 // Separate test files let Node run synchronous Git operations in parallel processes.
 export const suiteOptions = { concurrency: Math.min(4, os.availableParallelism?.() ?? 4) };
@@ -16,33 +16,14 @@ export const policy = {
   ],
 };
 export const floor = { id: 'contracts', tier: 'medium', paths: ['src/**/a?.js'] };
-export const write = (root, file, data) => {
-  const target = path.join(root, file);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data));
-};
-export const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
-
-function removeFixture(root) {
-  function unlock(dir) {
-    fs.chmodSync(dir, 0o700);
-    for (const child of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (child.isDirectory()) unlock(path.join(dir, child.name));
-    }
-  }
-  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) unlock(root);
-  fs.rmSync(root, { force: true, recursive: true });
-}
+export { commit, read, write };
 
 export function fixture(t, { external = false, config = policy, custom = false, rollback = false } = {}) {
-  const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tier-repo-')));
-  t.after(() => removeFixture(temp));
-  const git = (...args) => execFileSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-    '-c', 'commit.gpgSign=false', ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q');
   // External setup rejects volatile directories. Standalone runs use the test checkout's ignored runtime.
   const home = process.env.OFIDD_HOME || fileURLToPath(new URL('../../.ofidd/runtime/', import.meta.url));
-  const env = external ? { ...process.env, OFIDD_HOME: home } : process.env;
+  const { repo: temp, git, env } = createGitFixture(t, {
+    prefix: 'tier-repo-', home: false, ofiddHome: external ? home : undefined, email: 'test@example.org',
+  });
   if (external) fs.mkdirSync(home, { recursive: true });
   const state = external ? fs.mkdtempSync(path.join(home, 'tier-ext-')) : path.join(temp, '.ofidd');
   if (external) t.after(() => removeFixture(state));

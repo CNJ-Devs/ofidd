@@ -7,7 +7,7 @@ import { runHygieneChecks } from '../../skills/ofidd/scripts/check-hygiene.mjs';
 import { prepareChangeTiering, scoreChangeTiering } from '../../skills/ofidd/scripts/evaluate-change-tiering.mjs';
 import { inspectSetup, resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { runRollbackCheck } from '../../skills/ofidd/scripts/run-rollback-check.mjs';
-import { answers, cli, fixture, policy, read, suiteOptions, write } from './fixtures.mjs';
+import { answers, cli, commit, fixture, policy, read, suiteOptions, write } from './fixtures.mjs';
 
 const config = '.ofidd/config.json';
 const mapping = '.ofidd/change-tiering-policy.json';
@@ -18,11 +18,6 @@ function checkGovernance(result, source, files = []) {
   assert.equal(result.governanceSource, source);
   assert.equal(result.governanceModified, files.length > 0);
   assert.deepEqual(result.governanceModifiedFiles, files);
-}
-
-function commit(git, message) {
-  git('add', '-A');
-  git('commit', '-qm', message);
 }
 
 describe('trusted base governance', suiteOptions, () => {

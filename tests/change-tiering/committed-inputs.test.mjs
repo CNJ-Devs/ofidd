@@ -5,15 +5,9 @@ import { describe, test } from 'node:test';
 import { prepareChangeTiering, scoreChangeTiering } from '../../skills/ofidd/scripts/evaluate-change-tiering.mjs';
 import { resolveExternalPaths } from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import { runRollbackCheck } from '../../skills/ofidd/scripts/run-rollback-check.mjs';
-import { answers, fixture, floor, policy, read, write, suiteOptions } from './fixtures.mjs';
+import { answers, commit, fixture, floor, policy, read, write, suiteOptions } from './fixtures.mjs';
 
 const reply = result => answers(result.units.map(item => item.id));
-
-function commit(git, message) {
-  git('add', '-A');
-  git('commit', '-qm', message);
-  return git('rev-parse', 'HEAD');
-}
 
 describe('committed inputs and policy tracking', suiteOptions, () => {
   test('committed range mirrors the selected head and masks custom policy edits in the patch', async t => {
@@ -21,8 +15,7 @@ describe('committed inputs and policy tracking', suiteOptions, () => {
     write(state, name, { ...policy, protectedPaths: [floor] });
     write(temp, 'data.bin', Buffer.from([0, 1, 2]));
     fs.unlinkSync(path.join(temp, 'stable'));
-    git('add', '-A');
-    git('commit', '-qm', 'candidate');
+    commit(git, 'candidate');
     write(temp, 'src/ab.js', 'unrelated edit');
     const { runDir, units } = await prepare({ base: 'HEAD^', head: 'HEAD' });
     assert.equal(read(runDir, 'repo/src/ab.js'), 'two\nthree\n');
@@ -54,8 +47,7 @@ describe('committed inputs and policy tracking', suiteOptions, () => {
     await score(runDir, reply);
     const previous = git('rev-parse', 'HEAD');
     write(state, name, { ...policy, protectedPaths: [floor] });
-    git('add', '-A');
-    git('commit', '-qm', 'different checkout');
+    commit(git, 'different checkout');
     assert.deepEqual((await prepare({ base: previous, head: previous })).governanceModifiedFiles, []);
   });
 
@@ -63,8 +55,7 @@ describe('committed inputs and policy tracking', suiteOptions, () => {
     const { state, name, git, prepare, score } = fixture(t, { rollback: true });
     const files = ['config.json', name, 'scripts/rollback-check.mjs'];
     for (const file of files) write(state, file, read(state, file) + '\n');
-    git('add', '-A');
-    git('commit', '-qm', 'governance files with LF');
+    commit(git, 'governance files with LF');
     git('config', 'core.autocrlf', 'true');
     for (const file of files) fs.unlinkSync(path.join(state, file));
     git('checkout', 'HEAD', '--', '.ofidd');
