@@ -32,7 +32,7 @@ tiering_pid=$!
 } &
 hygiene_pid=$!
 status=0
-node scripts/verify-schemas-and-scripts.mjs || status=$?
+node --test tests/setup/*.test.mjs || status=$?
 wait "$tiering_pid" || status=$?
 wait "$hygiene_pid" || status=$?
 exit "$status"
