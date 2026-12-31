@@ -92,6 +92,7 @@ describe('trusted base governance', suiteOptions, () => {
       const scored = await score(runDir, answers(units.map(item => item.id)));
       checkGovernance(scored, 'trusted_base', expected);
       assert.equal(scored.tier, 'high');
+      assert.equal(scored.reasons.includes('governance_modified'), expected.length > 0);
     }
   });
 
@@ -209,7 +210,8 @@ describe('trusted base governance', suiteOptions, () => {
       assert.equal(result.rollback.required, true);
       if (external) assert.deepEqual(paths(), before);
       const scored = await score(result.runDir, answers(result.units.map(item => item.id)));
-      assert.equal(scored.tier, 'medium');
+      assert.equal(scored.tier, external ? 'medium' : 'high');
+      assert.deepEqual(scored.reasons, external ? ['rollback_verified'] : ['rollback_verified', 'governance_modified']);
       assert.equal(scored.rollback.verified, true);
       assert.deepEqual(scored.rollback.verification, { configured: true, status: 'verified', reasons: ['checked'] });
       assert.deepEqual(scored.rollback, result.rollback);

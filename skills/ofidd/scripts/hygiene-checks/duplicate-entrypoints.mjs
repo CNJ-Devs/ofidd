@@ -4,6 +4,7 @@ import { createBaselineReader, records } from '../utils/git.mjs';
 export const id = 'duplicate-entrypoints';
 export const description = 'Duplicate agent entrypoints';
 
+// Recognized solely to enforce Single-Owner entrypoint uniqueness.
 const rootNames = [
   'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md',
   '.cursorrules', '.windsurfrules',

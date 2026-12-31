@@ -704,10 +704,10 @@ test('Git commit ranges use the selected head tracker and reject corrupt snapsho
   const checks = failures.map(([revision, problem]) =>
     assert.rejects(scanCli('--base', base, '--head', revision), error => {
       assert.equal(error.code, 2);
-      const failed = JSON.parse(error.stdout);
-      assert.equal(failed.exitCode, 2);
-      assert.equal(failed.results[0].status, 'error');
-      assert.match(failed.results[0].error, problem);
+      assert.equal(error.stdout, '');
+      const failed = JSON.parse(error.stderr);
+      assert.equal(failed.status, 'error');
+      assert.match(failed.error, problem);
       return true;
     }));
   const report = await scan({ base, head });
@@ -743,4 +743,53 @@ test('Git external diffs retain the bound tracker across an in-repo setup leak',
   assert.equal(switched.activeMode, 'external');
   assert.equal(switched.results[0].id, 'external-footprint');
   assert.deepEqual(switched.results[1], expected);
+});
+
+test('hygiene exclusions skip ignored and exempt todo-anchors files in-repo only, including commit snapshots', async t => {
+  const hygiene = {
+    ignore: ['vendor/**'],
+    checks: { 'todo-anchors': { exempt: ['fixtures/**'] }, 'doc-headers': { exempt: ['src/app.js'] } },
+  };
+  const files = {
+    'vendor/lib.js': '// TODO: vendored\n',
+    'fixtures/sample.js': '// FIXME: fixture\n',
+    'src/app.js': '// TODO: real\n',
+  };
+  assertBlocked(await check(files, { hygiene }), [['src/app.js', 1]]);
+  assertBlocked(await check(files, {
+    activeMode: 'external', scope: 'diff', tracker, hygiene,
+    changes: Object.keys(files).map(path => ({ path, status: 'added', addedLines: null })),
+  }), [['vendor/lib.js', 1], ['fixtures/sample.js', 1], ['src/app.js', 1]]);
+
+  const { git, write, commit, scan } = gitFixture(t);
+  write('AGENTS.md', 'Follow OFIDD\n');
+  write('.ofidd/.gitignore', '*.local.*\nprep/\nruntime/\n');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null }, hygiene,
+  }));
+  const base = commit('config');
+  for (const [file, content] of Object.entries(files)) write(file, content);
+  const worktreeDiff = await scan({ scope: 'diff' });
+  assertBlocked(worktreeDiff.results[0], [['src/app.js', 1]]);
+  const head = commit('files');
+  const worktreeRepo = await scan({ scope: 'repo' });
+  assertBlocked(worktreeRepo.results[0], [['src/app.js', 1]]);
+  git('checkout', '-q', '--detach', base);
+  const snapshot = await scan({ scope: 'diff', base, head });
+  assertBlocked(snapshot.results[0], [['src/app.js', 1]]);
+
+  // Dropping hygiene exemptions in diff mode catches untouched and modified newly un-exempted files without reopening legacy debt.
+  git('checkout', '-q', '--detach', head);
+  write('src/app.js', '// clean\n');
+  write('legacy/old.js', '// TODO: pre-existing debt\n');
+  const seeded = commit('seed legacy debt');
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v1', host: 'github', templates: { 'template.md': null },
+  }));
+  write('fixtures/sample.js', '// FIXME: fixture\nconst edited = true;\n');
+  const expected = [['fixtures/sample.js', 1], ['vendor/lib.js', 1]];
+  assertBlocked((await scan({ scope: 'diff' })).results[0], expected);
+  const dropped = commit('drop todo-anchors exemptions');
+  git('checkout', '-q', '--detach', seeded);
+  assertBlocked((await scan({ scope: 'diff', base: seeded, head: dropped })).results[0], expected);
 });

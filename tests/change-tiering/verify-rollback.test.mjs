@@ -433,7 +433,7 @@ describe('deterministic rollback verification', suiteOptions, () => {
       assert.match(verification.reasons[0], /\S/);
       if (reason) assert.equal(verification.reasons[0], reason);
       assert.equal(scored.tier, 'high');
-      assert.deepEqual(scored.reasons, ['rollback_unverified']);
+      assert.deepEqual(scored.reasons, ['rollback_unverified', 'governance_modified']);
     });
   });
 
@@ -515,6 +515,8 @@ describe('deterministic rollback verification', suiteOptions, () => {
     assert.deepEqual(scored.rollback, prepared.rollback);
     assert.equal(scored.rollback.verification.status, trusted);
     assert.equal(scored.rollback.verified, trusted === 'verified');
-    assert.equal(scored.tier, trusted === 'verified' ? 'medium' : 'high');
+    assert.equal(scored.governanceModified, true);
+    assert.equal(scored.tier, 'high');
+    assert.deepEqual(scored.reasons, [trusted === 'verified' ? 'rollback_verified' : 'rollback_unverified', 'governance_modified']);
   });
 });

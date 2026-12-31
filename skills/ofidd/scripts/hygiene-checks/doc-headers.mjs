@@ -1,24 +1,20 @@
 import { headerLines } from '../utils/markdown.mjs';
 import { posix } from 'node:path';
 import { createBaselineReader, createGitReader, readStagedDiff, records } from '../utils/git.mjs';
+import { isHygieneExcluded } from '../utils/glob.mjs';
+import {
+  activeManagedTemplates, hasModifiedProjectConfig, readBaselineProjectConfig, readSnapshotProjectConfig,
+  resolveCheckHygiene, resolveHygiene, resolveManagedTemplates,
+} from '../inspect-setup.mjs';
 import { DEFAULT_TEMPLATES_DIR, assertValidOutDir, readFileNoFollowVerified } from '../render-templates.mjs';
 import { pointerTarget } from './duplicate-entrypoints.mjs';
 
 export const id = 'doc-headers';
 export const description = 'Document headers';
 
-const COMMUNITY = /(?:^|\/)(?:README(?:\.[A-Za-z0-9_-]+)?|CONTRIBUTING|CHANGELOG|CHANGES|HISTORY|SECURITY|CODE_OF_CONDUCT|LICENSE|NOTICE|AUTHORS|SUPPORT)\.(?:md|markdown)$/i;
-const EXAMPLES = /^\.github\/issue_template\.(?:md|markdown)$|(?:^|\/)(?:pull_request_template(?:\/|\.(?:md|markdown)$)|(?:issue_templates?|merge_request_templates|templates|fixtures|__fixtures__|testdata|vendor|third_party)\/)|\.example\.(?:md|markdown)$/i;
+const COMMUNITY = /(?:^|\/)(?:README(?:\.[A-Za-z0-9_-]+)?|CONTRIBUTING|CHANGELOG|SECURITY|CODE_OF_CONDUCT|LICENSE|COPYING|NOTICE)\.(?:md|markdown)$/i;
+const DOT_DIR = /(?:^|\/)\.[^/]+\//;
 const SKILL = /(?:^|\/)SKILL\.(?:[Mm][Dd]|[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn])$/;
-const CONFIG = '.ofidd/config.json';
-
-function configuredRules(raw) {
-  const settings = raw === null ? {} : JSON.parse(raw);
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
-    throw new Error(CONFIG + ' must contain a JSON object');
-  }
-  return settings.rulesFile ?? '.ofidd/rules.md';
-}
 
 function inBundle(path, roots) {
   for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) {
@@ -28,10 +24,17 @@ function inBundle(path, roots) {
 }
 
 function exemptions(ctx) {
+  const commitConfig = ctx.snapshotMode === 'commit' ? readSnapshotProjectConfig(ctx) : null;
   const rules = new Set([ctx.entrypoint, '.ofidd/rules.local.md']);
-  if (ctx.snapshotMode === 'commit') {
-    rules.add(configuredRules(ctx.inspectFile(CONFIG).kind === 'file' ? ctx.readFile(CONFIG) : null));
-  } else rules.add(ctx.rulesFile);
+  rules.add(ctx.snapshotMode === 'commit' ? (commitConfig?.rulesFile ?? '.ofidd/rules.md') : ctx.rulesFile);
+  const templates = new Set(
+    Array.isArray(ctx.managedTemplates)
+      ? ctx.managedTemplates
+      : (commitConfig ? activeManagedTemplates(commitConfig) : resolveManagedTemplates(ctx)),
+  );
+  const hygiene = Object.hasOwn(ctx, 'hygiene')
+    ? resolveHygiene(ctx.hygiene)
+    : (commitConfig ? resolveHygiene(commitConfig.hygiene) : resolveCheckHygiene(ctx));
 
   const roots = new Set();
   function addManifest(path) {
@@ -43,8 +46,8 @@ function exemptions(ctx) {
   }
 
   return path => {
-    if (rules.has(path) || COMMUNITY.test(path) || EXAMPLES.test(path) || SKILL.test(path) ||
-        /^\.ofidd\/(?:prep|runtime)\//.test(path) || /^\.[^/]+\/skills\//.test(path)) return true;
+    if (rules.has(path) || templates.has(path) || DOT_DIR.test(path) || COMMUNITY.test(path) ||
+        SKILL.test(path) || isHygieneExcluded(hygiene, id, path)) return true;
     return inBundle(path, roots);
   };
 }
@@ -184,13 +187,34 @@ function normalizeText(text) {
   return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 }
 
-function baselineReader(ctx, git) {
-  const baseline = createBaselineReader(ctx, { git });
-  let rules;
-  const roots = new Set();
-  return function previousHeader(path, fields) {
+function baselineState(ctx, git) {
+  const baseline = createBaselineReader(ctx, { git, verifyHead: 'HEAD^{commit}' });
+  let configState;
+  let roots;
+  function loadConfig() {
+    if (configState !== undefined) return configState;
+    configState = readBaselineProjectConfig(ctx, { baseline });
+    return configState;
+  }
+  function loadRoots() {
+    if (roots !== undefined) return roots;
+    roots = new Set();
+    const base = baseline.revision();
+    // Unchanged manifests still exempt their subtrees in the current snapshot.
+    const manifests = (ctx.changes ?? []).map(change => change.path).filter(path => SKILL.test(path));
+    if (base !== null && manifests.length) {
+      for (const entry of records(git('ls-tree', '-z', base, '--', ...manifests))) {
+        if (!/^100[0-7]{3} blob /.test(entry)) continue;
+        const file = entry.slice(entry.indexOf('\t') + 1);
+        if (SKILL.test(file)) roots.add(posix.dirname(file));
+      }
+    }
+    return roots;
+  }
+  function previousHeader(path, fields) {
     if (!ctx.repoRoot) return null;
     const base = baseline.revision();
+    if (base === null) return null;
     let previous;
     try {
       previous = baseline.read(path);
@@ -199,21 +223,15 @@ function baselineReader(ctx, git) {
       throw error;
     }
     const text = normalizeText(previous);
-    if (ctx.activeMode !== 'external' && rules === undefined) {
-      // Unchanged manifests still exempt their subtrees in the current snapshot.
-      const manifests = ctx.changes.map(change => change.path).filter(path => SKILL.test(path));
-      let config = null;
-      for (const entry of records(git('ls-tree', '-z', base, '--', CONFIG, ...manifests))) {
-        if (!/^100[0-7]{3} blob /.test(entry)) continue;
-        const file = entry.slice(entry.indexOf('\t') + 1);
-        if (file === CONFIG) config = baseline.read(CONFIG);
-        else if (SKILL.test(file)) roots.add(posix.dirname(file));
-      }
-      rules = configuredRules(config);
+    let exempt = !text.trim();
+    if (!exempt && ctx.activeMode !== 'external') {
+      const { rules, hygiene, templates } = loadConfig();
+      exempt = path === rules || templates.has(path) || isHygieneExcluded(hygiene, id, path) ||
+        inBundle(path, loadRoots()) || isPointer(path, text, ctx.entrypoint);
     }
-    const exempt = path === rules || inBundle(path, roots) || !text.trim() || isPointer(path, text, ctx.entrypoint);
     return { ...parseHeader(text, fields), exempt };
-  };
+  }
+  return { loadConfig, previousHeader };
 }
 
 function stagedDocuments(ctx, git) {
@@ -281,9 +299,24 @@ export async function run(ctx) {
   if (external && ctx.scope === 'repo') return { status: 'pass', findings: [] };
   const exempt = external ? null : exemptions(ctx);
   const git = createGitReader(ctx.repoRoot);
-  const previousHeader = baselineReader(ctx, git);
+  const baseState = baselineState(ctx, git);
+  const { previousHeader } = baseState;
   const staged = external ? stagedDocuments(ctx, git) : new Map();
-  const files = ctx.scope === 'repo' ? ctx.allTrackedFiles.map(path => ({ path })) : ctx.changes;
+  let files = ctx.scope === 'repo' ? ctx.allTrackedFiles.map(path => ({ path })) : ctx.changes;
+  if (!external && hasModifiedProjectConfig(ctx)) {
+    const { rules: baseRules, hygiene: baseHygiene, templates: baseTemplates } = baseState.loadConfig();
+    const seen = new Set(ctx.changes.map(change => change.path));
+    const extra = [];
+    for (const path of ctx.allTrackedFiles) {
+      if (seen.has(path) || !/\.(?:md|markdown)$/i.test(path) || exempt(path)) continue;
+      if (path === baseRules || isHygieneExcluded(baseHygiene, id, path) || baseTemplates.has(path)) {
+        extra.push({ path, status: 'added', addedLines: null });
+      }
+    }
+    if (extra.length) {
+      files = [...ctx.changes, ...extra].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    }
+  }
   const findings = [];
   let fields;
   for (const { path, status, addedLines } of files) {

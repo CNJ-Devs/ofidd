@@ -15,31 +15,20 @@ import {
   withIsolatedGitDir,
 } from './run-rollback-check.mjs';
 import { records } from './utils/git.mjs';
+import { matchGlob } from './utils/glob.mjs';
 
+export { matchGlob };
+
+const defaultRules = '.ofidd/rules.md';
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const digest = value => createHash('sha256').update(value).digest('hex');
 
-// Track reachable offsets so repeated wildcards never cause exponential backtracking.
-export function matchGlob(pattern, file) {
-  const chars = [...file];
-  let offsets = new Set([0]);
-  for (const token of pattern.match(/(?:^|(?<=\/))\*\*\/|\*\*|./gsu) ?? []) {
-    const next = new Set();
-    for (const i of offsets) {
-      if (token === '**/') {
-        next.add(i);
-        for (let j = i; j < chars.length; j++) if (chars[j] === '/') next.add(j + 1);
-      } else if (token === '*' || token === '**') {
-        next.add(i);
-        for (let j = i; j < chars.length && (token === '**' || chars[j] !== '/'); j++) next.add(j + 1);
-      } else if (i < chars.length && (token === '?' ? chars[i] !== '/' : token === chars[i])) {
-        next.add(i + 1);
-      }
-    }
-    offsets = next;
-    if (!offsets.size) return false;
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (isPlainObject(value)) {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
   }
-  return offsets.has(chars.length);
+  return JSON.stringify(value ?? null);
 }
 
 function context(repoDir, options, runDir) {
@@ -143,7 +132,11 @@ function governancePaths(ctx, scope, inputs) {
   const live = scope.to ? null : parseConfig(worktreeBytes(root, configPath));
   const before = configAt(scope.start);
   const after = scope.to ? configAt(scope.to) : live;
-  const paths = new Set([inputs.policyPath ?? defaultPolicy, inputs.rollbackPath ?? defaultRollback]);
+  const paths = new Set([
+    inputs.policyPath ?? defaultPolicy,
+    inputs.rollbackPath ?? defaultRollback,
+    typeof inputs.config?.rulesFile === 'string' ? inputs.config.rulesFile : defaultRules,
+  ]);
   function includeGraph(script, graph) {
     for (const file of graph.keys()) paths.add(file);
     if (graph.size && maskKey(script).startsWith('.ofidd/scripts/')) paths.add('.ofidd/scripts');
@@ -152,15 +145,22 @@ function governancePaths(ctx, scope, inputs) {
   for (const [ref, { config }] of [[scope.start, before], [scope.to, after]]) {
     const policy = typeof config?.changeTieringPolicyFile === 'string' ? config.changeTieringPolicyFile : defaultPolicy;
     const script = typeof config?.rollbackCheckScript === 'string' ? config.rollbackCheckScript : defaultRollback;
+    const rules = typeof config?.rulesFile === 'string' ? config.rulesFile : defaultRules;
     paths.add(policy);
     paths.add(script);
+    paths.add(rules);
     if (ctx.external || (scope.baseCommit && ref === scope.baseCommit)) continue;
     if (!validateAgainstSchema(script, mainSchema.properties.rollbackCheckScript, mainSchema).valid) continue;
     const read = file => ref ? gitBytes(ref, file) : worktreeBytes(root, file);
     includeGraph(script, rollbackGraph(script, read(script), policy, policySchema, read));
   }
-  if (!before.valid || !after.valid || before.config.changeTieringPolicyFile !== after.config.changeTieringPolicyFile ||
-      before.config.rollbackCheckScript !== after.config.rollbackCheckScript) {
+  if (!before.valid || !after.valid ||
+      before.config.changeTieringPolicyFile !== after.config.changeTieringPolicyFile ||
+      before.config.rollbackCheckScript !== after.config.rollbackCheckScript ||
+      before.config.rulesFile !== after.config.rulesFile ||
+      canonicalJson(before.config.tracker) !== canonicalJson(after.config.tracker) ||
+      canonicalJson(before.config.templates) !== canonicalJson(after.config.templates) ||
+      canonicalJson(before.config.hygiene) !== canonicalJson(after.config.hygiene)) {
     paths.add(configPath);
   }
   return { paths: [...paths], configAt, live };
@@ -730,6 +730,10 @@ export async function scoreChangeTiering(repoDir, options = {}) {
   if (rollback.required) {
     signals.push(rollback.verified === true ? 'medium' : 'high');
     reasons.push(rollback.verified === true ? 'rollback_verified' : 'rollback_unverified');
+  }
+  if (governance.governanceModified) {
+    signals.push('high');
+    reasons.push('governance_modified');
   }
   const tier = signals.includes('high') ? 'high' : signals.includes('medium') ? 'medium' : 'low';
   if (!keepSnapshot) {

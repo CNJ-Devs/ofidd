@@ -605,6 +605,50 @@ test('external mode still flags committed entrypoint pointer and .ofidd/.gitigno
   assert.equal(divergedReport.exitCode, 0);
 });
 
+test('external diffs leaking .ofidd/config.json with hygiene still ignore leaked exemptions across all checks', async t => {
+  const { repo, home, write, commit, run } = fixture(t);
+  const externalDir = path.join(home, 'binding');
+  fs.mkdirSync(externalDir, { recursive: true });
+  fs.writeFileSync(path.join(externalDir, 'config.json'), JSON.stringify({
+    version: 1, ref: 'v0.1.0', repoId: 'local:' + repo,
+    tracker: { name: 'Team', keyPrefixes: ['ENG'] },
+  }));
+  write('README.md', '# Upstream\n');
+  const base = commit('upstream base');
+  // Leak an in-repo .ofidd/config.json declaring hygiene exemptions alongside defects under vendor/.
+  write('.ofidd/config.json', JSON.stringify({
+    version: 1, ref: 'v0.1.0', host: 'github', templates: { 'template.md': null },
+    hygiene: {
+      ignore: ['vendor/**'],
+      checks: {
+        'doc-headers': { exempt: ['vendor/**'] },
+        'doc-links': { exempt: ['vendor/**'] },
+        'empty-placeholders': { exempt: ['vendor/**'] },
+        'todo-anchors': { exempt: ['vendor/**'] },
+        'review-notes': { exempt: ['vendor/**'] },
+      },
+    },
+  }));
+  write('vendor/leaked-header.md', 'Owns: Scope\nExcludes: Other\nRecheck when: Changes\n\nBody.\n');
+  write('vendor/empty.md', 'TBD\n');
+  write('vendor/broken-link.md', '[dead](missing.md)\n');
+  write('vendor/todo.js', '// TODO: missing external issue key\n');
+  write('vendor/note.js', '// @review-note IO: leaks in external mode\n');
+  const head = commit('leak config and defects');
+  for (const extra of [{ base }, { base, head }]) {
+    const report = await run({ external: true, externalDir, scope: 'diff', ...extra });
+    assert.equal(report.activeMode, 'external');
+    assert.equal(report.exitCode, 1);
+    const byId = Object.fromEntries(report.results.map(r => [r.id, r]));
+    assert.equal(byId['external-footprint'].status, 'fail');
+    assert.deepEqual(byId['doc-headers'].findings.map(f => f.path), ['vendor/leaked-header.md']);
+    assert.deepEqual(byId['empty-placeholders'].findings.map(f => f.path), ['vendor/empty.md']);
+    assert.deepEqual(byId['doc-links'].findings.map(f => f.path), ['vendor/broken-link.md']);
+    assert.deepEqual(byId['todo-anchors'].findings.map(f => f.path), ['vendor/todo.js']);
+    assert.deepEqual(byId['review-notes'].findings.map(f => f.path), ['vendor/note.js']);
+  }
+});
+
 test('overlapping checks isolate noise without mutating globals at import or leaving them wrapped', async t => {
   const { node } = fixture(t);
   const child = await node('--input-type=module', '-e', `

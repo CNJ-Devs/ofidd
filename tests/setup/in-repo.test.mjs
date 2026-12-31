@@ -101,8 +101,17 @@ describe('in-repo setup inspection', () => {
     const r03 = assertIntact(ws.inspect(gh.dir), {
       recordedManifestVerified: true, gitignore: { status: 'ok' }, rootGitignore: { status: 'absent' },
       rulesFile: NONE_FILE, rollbackCheckScript: NONE_FILE, noExecutionSettings: true,
-      effective: { rulesFile: null, tracker: null, rollbackCheckScript: null },
+      effective: { rulesFile: null, tracker: null, hygiene: null, rollbackCheckScript: null },
     });
+    const hygiene = { ignore: ['vendor/**'], checks: { 'doc-headers': { exempt: ['prompts/*.md'] } } };
+    const hygCase = ws.seedIntact('s03-hygiene', 'github', { extraConfig: { hygiene } });
+    assertIntact(ws.inspect(hygCase.dir), { effective: { hygiene } });
+    assertReport(ws.inspect(hygCase.dir, { targetRef: 'v0.2.0' }), { state: 'outdated', effective: { hygiene } });
+    writeFile(hygCase.dir, '.ofidd/config.local.json', { hygiene });
+    assertBroken(ws.inspect(hygCase.dir), { reason: 'schema_invalid_local_config', effective: { hygiene } });
+    unlink(hygCase.dir, '.ofidd/config.local.json');
+    writeFile(hygCase.dir, '.ofidd/config.json', { ...hygCase.cfg, hygiene: { ignore: ['**'] } });
+    assertBroken(ws.inspect(hygCase.dir), { reason: 'schema_invalid_main_config', effective: null });
     assert.equal(Object.hasOwn(r03.effective, 'workspaceDir'), false);
     assertIntact(ws.inspect(ws.seedIntact('s03-benign-root', 'github', { rootGitignore: '.DS_Store\nnode_modules/\n' }).dir), { rootGitignore: { status: 'ok' } });
     assertIntact(ws.inspect(ws.seedIntact('s04-gitlab-ok', 'gitlab').dir));

@@ -68,18 +68,114 @@ describe('trusted governance boundaries', suiteOptions, () => {
   });
 
   test('skill preferences and key order do not change governance', async t => {
-    const { git, temp, prepare } = fixture(t, { config: null });
+    const { git, temp, prepare, score } = fixture(t);
     const original = JSON.parse(read(temp, config));
-    for (const skills of [
-      { alpha: 'enabled', beta: 'declined' },
-      { beta: 'declined', alpha: 'enabled' },
-      undefined,
+    const sha = 'sha256:' + 'a'.repeat(64);
+    const withGovernance = {
+      ...original,
+      templates: { 'a.md': null, 'b.md': sha },
+      tracker: { name: 'Team', keyPrefixes: ['ENG'], keySeparator: '-' },
+      hygiene: { ignore: ['vendor/**'], checks: { 'doc-headers': { exempt: ['prompts/*.md'] } } },
+    };
+    write(temp, config, withGovernance);
+    commit(git, 'seed tracker, templates, and hygiene');
+    for (const nextConfig of [
+      { ...withGovernance, skills: { alpha: 'enabled', beta: 'declined' } },
+      {
+        skills: { beta: 'declined', alpha: 'enabled' },
+        hygiene: { checks: { 'doc-headers': { exempt: ['prompts/*.md'] } }, ignore: ['vendor/**'] },
+        tracker: { keySeparator: '-', keyPrefixes: ['ENG'], name: 'Team' },
+        templates: { 'b.md': sha, 'a.md': null },
+        host: original.host,
+        ref: original.ref,
+        version: original.version,
+      },
+      { ...withGovernance, skills: undefined },
     ]) {
-      write(temp, config, { ...original, skills });
+      write(temp, config, nextConfig);
       const result = await prepare({ base: 'HEAD' });
       assert.deepEqual(result.governanceModifiedFiles, []);
       assert.equal(result.governanceModified, false);
-      commit(git, 'update skill preferences');
+      const scored = await score(result.runDir, reply(result));
+      assert.equal(scored.tier, 'low');
+      assert.deepEqual(scored.reasons, []);
+      commit(git, 'update skill preferences or key order');
+    }
+  });
+
+  test('adding hygiene, tracker, templates, rulesFile, rules doc, policy, or rollback floors tier to high', async t => {
+    const { git, temp, prepare, score } = fixture(t);
+    const original = JSON.parse(read(temp, config));
+    const shaA = 'sha256:' + 'a'.repeat(64);
+    write(temp, '.ofidd/rules.md', '# Default rules\n');
+    write(temp, 'docs/gov-rules.md', '# Custom rules\n');
+    const base = commit(git, 'seed rules');
+
+    const cases = [
+      ['hygiene add', { [config]: { ...original, hygiene: { ignore: ['vendor/**'] } } }, [config], true],
+      ['hygiene check exempt', { [config]: { ...original, hygiene: { checks: { 'doc-headers': { exempt: ['prompts/*.md'] } } } } }, [config], false],
+      ['tracker add', { [config]: { ...original, tracker: { name: 'Issues', keyPrefixes: ['ENG'] } } }, [config], true],
+      ['templates add', { [config]: { ...original, templates: { ...original.templates, 'docs/stub.md': shaA } } }, [config], true],
+      ['rulesFile config', { [config]: { ...original, rulesFile: 'docs/gov-rules.md' } }, [config], false],
+      ['default rules edit', { '.ofidd/rules.md': '# Updated rules\n' }, ['.ofidd/rules.md'], true],
+      ['policy edit', { [mapping]: { ...policy, protectedPaths: [] } }, [mapping], false],
+      ['rollback check add', { [script]: 'export default () => ({ required: false, reasons: [] });' }, [script], false],
+    ];
+    for (const [label, updates, expectedFiles, committed] of cases) {
+      git('reset', '--hard', base);
+      if (fs.existsSync(path.join(temp, script))) fs.unlinkSync(path.join(temp, script));
+      for (const [file, content] of Object.entries(updates)) write(temp, file, content);
+      const scope = committed ? { base, head: commit(git, label) } : { base };
+      const prepared = await prepare(scope);
+      assert.equal(prepared.governanceModified, true, label);
+      assert.deepEqual(prepared.governanceModifiedFiles, expectedFiles, label);
+      const scored = await score(prepared.runDir, reply(prepared));
+      assert.equal(scored.governanceModified, true, label);
+      assert.deepEqual(scored.governanceModifiedFiles, expectedFiles, label);
+      assert.equal(scored.tier, 'high', label);
+      assert.deepEqual(scored.reasons, ['governance_modified'], label);
+    }
+  });
+
+  test('editing or removing hygiene, tracker, rulesFile, templates, or custom rules doc floors tier to high across worktree and committed ranges', async t => {
+    const { git, temp, prepare, score } = fixture(t);
+    const original = JSON.parse(read(temp, config));
+    const shaA = 'sha256:' + 'a'.repeat(64);
+    const shaB = 'sha256:' + 'b'.repeat(64);
+    write(temp, 'docs/gov-rules.md', '# Custom rules\n');
+    write(temp, 'docs/alt-rules.md', '# Alternate rules\n');
+    const full = {
+      ...original,
+      rulesFile: 'docs/gov-rules.md',
+      tracker: { name: 'Issues', keyPrefixes: ['ENG'] },
+      templates: { 'template.md': null, 'docs/managed.md': shaA },
+      hygiene: { ignore: ['vendor/**'], checks: { 'doc-headers': { exempt: ['prompts/*.md'] } } },
+    };
+    write(temp, config, full);
+    const fullBase = commit(git, 'configure full governance');
+    const mutations = [
+      ['hygiene edit', { [config]: { ...full, hygiene: { ignore: ['third_party/**'] } } }, [config], false],
+      ['hygiene remove', { [config]: { ...full, hygiene: undefined } }, [config], true],
+      ['tracker edit', { [config]: { ...full, tracker: { name: 'Issues', keyPrefixes: ['OPS'] } } }, [config], false],
+      ['tracker remove', { [config]: { ...full, tracker: undefined } }, [config], true],
+      ['rulesFile edit', { [config]: { ...full, rulesFile: 'docs/alt-rules.md' } }, [config], false],
+      ['rulesFile remove', { [config]: { ...full, rulesFile: undefined } }, [config], true],
+      ['templates edit digest', { [config]: { ...full, templates: { 'template.md': null, 'docs/managed.md': shaB } } }, [config], false],
+      ['templates remove entry', { [config]: { ...full, templates: { 'template.md': null } } }, [config], true],
+      ['custom rulesFile doc edit', { 'docs/gov-rules.md': '# Tightened custom rules\n' }, ['docs/gov-rules.md'], true],
+    ];
+    for (const [label, updates, expectedFiles, committed] of mutations) {
+      git('reset', '--hard', fullBase);
+      for (const [file, content] of Object.entries(updates)) write(temp, file, content);
+      const scope = committed ? { base: fullBase, head: commit(git, label) } : { base: fullBase };
+      const prepared = await prepare(scope);
+      assert.equal(prepared.governanceModified, true, label);
+      assert.deepEqual(prepared.governanceModifiedFiles, expectedFiles, label);
+      const scored = await score(prepared.runDir, reply(prepared));
+      assert.equal(scored.governanceModified, true, label);
+      assert.deepEqual(scored.governanceModifiedFiles, expectedFiles, label);
+      assert.equal(scored.tier, 'high', label);
+      assert.deepEqual(scored.reasons, ['governance_modified'], label);
     }
   });
 
