@@ -623,8 +623,9 @@ function makeSlug(text, maxLen = 40, fallback = 'repo') {
 
 export function normalizeRepoId(rawUrl) {
   if (typeof rawUrl !== 'string') return null;
+  if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(rawUrl)) return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(trimmed)) return null;
+  if (!trimmed) return null;
 
   if (trimmed.startsWith('local:')) {
     const localBody = trimmed.slice('local:'.length);
@@ -696,10 +697,10 @@ export function normalizeRepoId(rawUrl) {
         const cleaned = trimmed.replace(/\/+$/g, '').replace(/\.git$/i, '');
         if (/\.git$/i.test(cleaned)) return null;
         const parts = cleaned.split('/').map(s => s.toLowerCase());
-        if (parts.length < 2 || parts.some(s => !s || s === '.' || s === '..' || !/^[a-z0-9._+-]+$/.test(s))) {
+        if (parts.length < 3 || parts.some(s => !s || s === '.' || s === '..' || !/^[a-z0-9._+-]+$/.test(s))) {
           return null;
         }
-        if (!/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/.test(parts[0])) return null;
+        if (parts[0] === 'local' || !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/.test(parts[0])) return null;
         return parts.join('/');
       } else {
         return null;
@@ -714,6 +715,9 @@ export function normalizeRepoId(rawUrl) {
   const segments = cleanedPath.split('/').map(s => s.toLowerCase());
   if (
     !hostPart ||
+    hostPart === 'local' ||
+    hostPart.startsWith('local:') ||
+    /^[a-z]:/.test(hostPart) ||
     !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]+)?$/.test(hostPart) ||
     segments.length < 2 ||
     segments.some(s => !s || s === '.' || s === '..' || !/^[a-z0-9._+-]+$/.test(s))
