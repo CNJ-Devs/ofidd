@@ -14,11 +14,11 @@
     "version": "8.21.0"
   },
   "comment-lexer.mjs": {
-    "bytes": 20347,
+    "bytes": 23961,
     "license": "MIT",
     "package": "comment-lexer",
-    "sha256": "e940e1eebde1a9537328999433583172481547783e4bb6ab05fae0ccab6a4a74",
-    "version": "0.1.0"
+    "sha256": "630e2ac9f3a002a871673a94b8c6301110966f6d6d007866fe44d733def47b1e",
+    "version": "0.2.0"
   },
   "ignore.mjs": {
     "bytes": 9544,

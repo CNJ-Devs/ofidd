@@ -12,7 +12,7 @@
   "devDependencies": {
     "acorn": "^8.19.2",
     "ajv": "^8.21.0",
-    "comment-lexer": "^0.1.0",
+    "comment-lexer": "^0.2.0",
     "decode-named-character-reference": "^1.1.0",
     "esbuild": "^0.25.12",
     "github-slugger": "^2.0.0",
