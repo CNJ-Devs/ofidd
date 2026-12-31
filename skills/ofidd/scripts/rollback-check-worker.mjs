@@ -81,8 +81,41 @@ async function runVerification(mod, input, shouldVerify, scriptRoot, trusted) {
   }
 }
 
+function sendMessage(message) {
+  if (!process.connected) return Promise.resolve(false);
+  return new Promise(resolve => {
+    try {
+      process.send(message, error => resolve(!error));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function nextMessage() {
+  const ac = new AbortController();
+  const onDisconnect = () => ac.abort();
+  process.once('disconnect', onDisconnect);
+  const pending = once(process, 'message', { signal: ac.signal });
+  pending.catch(() => {});
+  return {
+    abort: () => ac.abort(),
+    cleanup: () => process.off('disconnect', onDisconnect),
+    async value() {
+      if (!process.connected) ac.abort();
+      return (await pending)[0];
+    },
+  };
+}
+
 async function runChild() {
-  const [{ scriptRoot, scriptPath, input, trusted }] = await once(process, 'message');
+  const initial = nextMessage();
+  let scriptRoot, scriptPath, input, trusted;
+  try {
+    ({ scriptRoot, scriptPath, input, trusted } = await initial.value());
+  } finally {
+    initial.cleanup();
+  }
   await withCapturedOutput(async () => {
     const { state, absTarget } = inspectExistingTarget(assertValidOutDir(scriptRoot), scriptPath);
     if (state !== 'file') throw new Error(`Unsafe rollback check: ${scriptPath} (${state})`);
@@ -92,12 +125,22 @@ async function runChild() {
     const check = validateCheckResult(await mod.default(input));
     if (process.exitCode) throw new Error(`Rollback check exited with code ${process.exitCode}`);
     // Wait for the parent to validate the snapshot before running any verifier.
-    const decision = once(process, 'message');
-    process.send({ check, configured: mod.verifyRollback !== undefined });
-    const [shouldVerify] = await decision;
+    const decision = nextMessage();
+    let shouldVerify;
+    try {
+      if (!await sendMessage({ check, configured: mod.verifyRollback !== undefined })) {
+        decision.abort();
+        throw new Error('Rollback worker IPC channel closed');
+      }
+      shouldVerify = await decision.value();
+    } finally {
+      decision.cleanup();
+    }
     const verification = await runVerification(mod, verificationInput, shouldVerify, scriptRoot, trusted);
     if (process.exitCode) throw new Error(`verifyRollback exited with code ${process.exitCode}`);
-    process.send({ verification });
+    if (!await sendMessage({ verification })) {
+      throw new Error('Rollback worker IPC channel closed');
+    }
   }, process.stderr);
 }
 
@@ -107,7 +150,7 @@ if (isMainScript(import.meta.url)) {
     await runChild();
   } catch (error) {
     process.exitCode = 1;
-    process.send({ error: error instanceof Error ? error.message : String(error) });
+    await sendMessage({ error: error instanceof Error ? error.message : String(error) });
   } finally {
     if (process.connected) process.disconnect();
   }

@@ -355,7 +355,7 @@ function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onT
     const flushStdout = captureDiagnostics(child.stdout);
     const flushStderr = captureDiagnostics(child.stderr);
     let trigger, verification, failure, configured, shouldVerify, timer, cleanupSignal;
-    let drainTimer, settled = false;
+    let exited, ipcClosed = !child.connected, drainTimer, settled = false;
 
     // Allow a final report's diagnostics to drain. A hook may keep a timer open or ignore termination.
     function terminate() {
@@ -366,7 +366,16 @@ function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onT
     }
     function abort(error) {
       failure ??= error;
-      if (!timer) terminate();
+      if (!timer && !exited) terminate();
+    }
+    function scheduleDrain() {
+      if (settled || drainTimer || !exited || !ipcClosed) return;
+      // A detached descendant can keep stdio pipes open after exit without inheriting standard IPC.
+      drainTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle(exited.code, exited.signal);
+      }, 250).unref();
     }
     child.on('error', abort);
     child.on('message', message => {
@@ -382,12 +391,12 @@ function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onT
           trigger = triggerResult(scriptPath, validateCheckResult(message.check), prBodyFile, external);
           onTrigger?.(trigger);
           shouldVerify = trigger.required || forceVerify === true;
-          child.send(shouldVerify);
+          if (!exited && child.connected) child.send(shouldVerify);
           return;
         } else {
           verification = verificationReport(message.verification, configured, shouldVerify);
         }
-        timer = setTimeout(terminate, 500).unref();
+        if (!exited && !timer) timer = setTimeout(terminate, 500).unref();
       } catch (error) {
         abort(error);
       }
@@ -407,14 +416,16 @@ function invokeCheck(scriptRoot, scriptPath, input, { repoRoot, forceVerify, onT
       }
       resolve({ ...trigger, verified: verification.status === 'verified', verification });
     }
+    child.once('disconnect', () => {
+      ipcClosed = true;
+      if (settled) return;
+      if (!exited && !verification && !failure && !timer) timer = setTimeout(terminate, 500).unref();
+      scheduleDrain();
+    });
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
-      // A detached descendant can keep the pipes open long after the worker exits.
-      drainTimer = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        settle(code, signal);
-      }, 250).unref();
+      exited = { code, signal };
+      scheduleDrain();
     });
     child.once('close', settle);
     child.send({ scriptRoot, scriptPath, input, trusted });
