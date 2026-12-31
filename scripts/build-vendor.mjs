@@ -10,11 +10,12 @@ const vendor = path.join(root, 'skills/ofidd/scripts/utils/vendor');
 const packages = {
   acorn: 'acorn',
   ajv: 'ajv',
+  'comment-lexer': 'comment-lexer',
   ignore: 'ignore',
   markdown: 'mdast-util-from-markdown',
   yaml: 'yaml',
 };
-const entries = { ajv: 'dist/2020.js', yaml: 'browser/index.js' };
+const entries = { ajv: 'dist/2020.js', 'comment-lexer': 'src/index.mjs', yaml: 'browser/index.js' };
 const markdown = `
   export { fromMarkdown } from 'mdast-util-from-markdown';
   export { frontmatter } from 'micromark-extension-frontmatter';
