@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import {
   DEFAULT_CHECK, INVALID_REGEX_TRACKER, LEGACY_STAGES, PATTERN_TRACKER, POLICY_DIMENSION,
   POLICY_FLOOR, REPO_ROOT, SAMPLE_POLICY, TRACKER_BASE, TRACKER_CASES, VALID_EXTERNAL_BASE,
 } from '../helpers/setup-assertions.mjs';
-import { loadProjectSchemas, validateAgainstSchema } from '../../skills/ofidd/scripts/inspect-setup.mjs';
+import {
+  deriveRepoKey, loadProjectSchemas, normalizeRepoId, validateAgainstSchema,
+} from '../../skills/ofidd/scripts/inspect-setup.mjs';
 import Ajv2020 from '../../skills/ofidd/scripts/utils/vendor/ajv.mjs';
 
 const { mainSchema, localSchema, externalSchema, policySchema } = loadProjectSchemas();
@@ -107,6 +110,54 @@ describe('OFIDD project schemas', () => {
         { activeMode: 'external' }, { externalBindingDormant: true }, { dormantExternalDrafts: true }, { skills: { BadName: 'enabled' } },
       ].map(patch => ({ ...VALID_EXTERNAL_BASE, ...patch })),
     ]) assertValid(externalSchema, bad, false, `external reject ${JSON.stringify(bad)}`);
+  });
+
+  test('shared canonical repoId & repoKey conformance vectors match normalizeRepoId, deriveRepoKey, and externalSchema', () => {
+    const vectors = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests/fixtures/repo-id-vectors.json'), 'utf8'));
+    assert.equal(vectors.valid.length, 17);
+    assert.equal(vectors.invalid.length, 28);
+
+    for (const { input, expected, expectedRepoKey } of vectors.valid) {
+      const normalized = normalizeRepoId(input);
+      assert.equal(normalized, expected, `normalizeRepoId(${JSON.stringify(input)})`);
+      assert.equal(normalizeRepoId(expected), expected, `idempotent normalizeRepoId(${JSON.stringify(expected)})`);
+      assert.equal(deriveRepoKey(normalized), expectedRepoKey, `deriveRepoKey(${JSON.stringify(normalized)})`);
+      assertValid(externalSchema, { ...VALID_EXTERNAL_BASE, repoId: normalized }, true, `externalSchema accept ${JSON.stringify(normalized)}`);
+    }
+
+    for (const input of vectors.invalid) {
+      assert.equal(normalizeRepoId(input), null, `normalizeRepoId reject ${JSON.stringify(input)}`);
+      assertValid(externalSchema, { ...VALID_EXTERNAL_BASE, repoId: input }, false, `externalSchema reject ${JSON.stringify(input)}`);
+    }
+  });
+
+  test('supplementary repoId boundary cases guard single-letter host:port, local-prefixed hosts, and IPv6/drive roots', () => {
+    for (const [input, expected] of [
+      ['https://a/org/repo.git', 'a/org/repo'],
+      ['https://a:443/org/repo.git', 'a/org/repo'],
+      ['localhost/org/repo', 'localhost/org/repo'],
+      ['localhost:3000/org/repo', 'localhost:3000/org/repo'],
+      ['local.example.com/org/repo', 'local.example.com/org/repo'],
+    ]) {
+      const normalized = normalizeRepoId(input);
+      assert.equal(normalized, expected, `normalizeRepoId(${JSON.stringify(input)})`);
+      assert.equal(normalizeRepoId(expected), expected, `idempotent normalizeRepoId(${JSON.stringify(expected)})`);
+      assertValid(externalSchema, { ...VALID_EXTERNAL_BASE, repoId: normalized }, true, `externalSchema accept ${JSON.stringify(normalized)}`);
+    }
+
+    for (const input of [
+      'https://a:8080/org/repo.git',
+      'ssh://git@a:2222/org/repo.git',
+      'a:8080/org/repo',
+      'a:2222/org/repo',
+      'LOCAL/org/repo',
+      'LOCAL:80/org/repo',
+      'local:C:/',
+      'https://[::1]:8443/org/repo.git',
+    ]) {
+      assert.equal(normalizeRepoId(input), null, `normalizeRepoId reject ${JSON.stringify(input)}`);
+      assertValid(externalSchema, { ...VALID_EXTERNAL_BASE, repoId: input }, false, `externalSchema reject ${JSON.stringify(input)}`);
+    }
   });
 
   test('tracker, legacy autonomy, and change-tiering policy schemas validate cleanly', () => {

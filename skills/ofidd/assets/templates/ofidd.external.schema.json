@@ -10,12 +10,14 @@
       "type": "string",
       "anyOf": [
         {
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]+)?(?:/[a-z0-9._+-]+)+$",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]+)?(?:/[a-z0-9._+-]+){2,}$",
           "not": {
             "anyOf": [
               { "pattern": "(?:^|/)\\.\\.?(?:/|$)" },
               { "pattern": "\\.git$" },
-              { "pattern": "//" }
+              { "pattern": "//" },
+              { "pattern": "^local(?::|/)" },
+              { "pattern": "^[a-z]:" }
             ]
           }
         },
@@ -61,7 +63,7 @@
       }
     },
     "repoId": {
-      "description": "Canonical normalized repository identity: lowercase [host/]<full-repo-path> for remote repositories (preserving nested subgroups and self-hosted hosts) or local:<realpath> for local-only repositories (using the primary checkout path, or bare repository / shared Git anchor, across linked Git worktrees).",
+      "description": "Canonical normalized repository identity: lowercase host[:port]/<full-repo-path> (3+ segments, excluding reserved local host; preserving nested subgroups and self-hosted hosts) for remote repositories, or local:<realpath> for local-only repositories (using the primary checkout path, or bare repository / shared Git anchor, across linked Git worktrees).",
       "$ref": "#/$defs/repoId"
     },
     "host": {
