@@ -8,14 +8,15 @@ export const description = 'Local Markdown and MDX link targets and anchors';
 const format = file => /\.(?:md|markdown|mdx)$/i.test(file);
 
 function extract(file, source, previous) {
-  const { tree, tags, unresolved } = linkTree(source, /\.mdx$/i.test(file), previous?.definitions);
+  const { tree, tags, unresolved, parseError } = linkTree(source, /\.mdx$/i.test(file), previous?.definitions);
+  if (parseError) return { source, headings: new Set(), links: [], definitions: new Map(), parseError };
   const definitions = new Map();
   const headings = headingSlugs(tree);
   const links = [];
-  for (const { tag, key, raw, line, endLine } of tags) {
-    if (key === 'id' || (key === 'name' && tag === 'a')) headings.add(decodeEntities(raw));
+  for (const { tag, key, raw, line, endLine, decoded } of tags) {
+    if (key === 'id' || (key === 'name' && tag === 'a')) headings.add(decoded ? raw : decodeEntities(raw));
     else if (key === 'href' || key === 'src') {
-      links.push({ line, endLine, html: true, raw, ref: null, key: JSON.stringify([tag, key, raw]) });
+      links.push({ line, endLine, html: !decoded, raw, url: raw, ref: null, key: JSON.stringify([tag, key, raw]) });
     }
   }
   // Postorder keeps an image's finding before its enclosing link.
@@ -175,11 +176,12 @@ export async function run(ctx) {
     if (kind(file) !== 'file') continue;
     const before = baseline(file);
     const doc = document(file);
-    if (before) {
+    if (doc.parseError) continue;
+    if (before && !before.parseError) {
       const lost = new Set(before.headings);
       for (const anchor of doc.headings) lost.delete(anchor);
       if (lost.size) removedAnchors.set(file, lost);
-    } else {
+    } else if (!before) {
       // In-memory callers without a baseline can only identify touched headings.
       const edits = changed.get(file);
       const unchanged = doc.source.split(/\r\n?|\n/).map((line, i) => edits.has(i + 1) ? '' : line);
@@ -193,9 +195,20 @@ export async function run(ctx) {
   for (const file of changed.keys()) sources.add(file);
   for (const path of sources) {
     if (!format(path) || (removed.has(path) && !changed.has(path)) || kind(path) !== 'file') continue;
+    const doc = document(path);
+    if (doc.parseError) {
+      if (repo || changed.has(path)) {
+        findings.push({
+          severity: 'block', path, line: doc.parseError.line,
+          message: 'Invalid MDX syntax: ' + doc.parseError.message,
+          fix: 'Fix the MDX syntax error so the document parses cleanly.',
+        });
+      }
+      continue;
+    }
     const addedLines = changed.get(path);
     const before = addedLines ? baseline(path) : null;
-    for (const link of linksIn(document(path), addedLines, before)) {
+    for (const link of linksIn(doc, addedLines, before)) {
       const { line, raw } = link;
       const block = (message, fix) => findings.push({ severity: 'block', path, line, message, fix });
       if (link.unresolved) {
